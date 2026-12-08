@@ -2,6 +2,7 @@
 
 | Version | Phase | What and why |
 |---|---|---|
+| 2026.12.08.15 | 1 | Auto save reads "unknown" (line) and `{on: null, why}` (summary) when its panel is not built, instead of "off" (TESTING B10: the LLM had to hedge). **Phase 1 passed at the instrument: B1-B10.** Test: test_autosave_unknown_is_not_off (Nicola Ferralis, 2026-12-08) |
 | 2026.12.08.14 | 1 | A stopped bridge's last report on DSX-BSW is shown as `dsx_last_seen` with its age, not as current (TESTING B8; white paper: a stopped heartbeat is history). B8 and B9 passed. Test: test_stopped_bridge_report_is_history (Nicola Ferralis, 2026-12-08) |
 | 2026.12.08.13 | 1 | A minimized DSX-BSW is answered at once (TESTING B7: 105 controls read 4 times in 6.5 s, reported as busy): no re-reads, no "busy" warning, the line says to restore the window. The proposal's `proposed_from` names its discovery file (B5). Tests: test_minimized_is_warned, test_discover_writes_a_proposal (Nicola Ferralis, 2026-12-08) |
 | 2026.12.08.12 | 1 | `dsxt` writes UTF-8 whatever the console: over SSH Windows gave Python a code page without the micro sign and the line read "?m" (TESTING B4, Nicola Ferralis, 2026-12-08). Test: test_cli_writes_utf8_whatever_the_console (an ASCII console; fails without the fix) |

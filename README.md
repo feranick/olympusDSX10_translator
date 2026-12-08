@@ -16,7 +16,7 @@ and [planning.md](planning.md).
 | Phase | What | State |
 |---|---|---|
 | 0 | Discovery: what can be read, set or pressed, and from where (`tools/probe_dsx.py`) | **done** (rounds 1-6, 2026-12-08) |
-| 1 | Read only: the bridge and its file protocol, the simulator, the profile (propose / import / set), the study format and validation with estimates, CLI, MCP server, tests | **written** (2026.12.08.11), to test at the instrument (TESTING B1-B8) |
+| 1 | Read only: the bridge and its file protocol, the simulator, the profile (propose / import / set), the study format and validation with estimates, CLI, MCP server, tests | **passed at the instrument** (2026.12.08.15, TESTING B1-B10): over SSH from another computer, and from the Claude app through `dsxt-mcp`; reading works with Remote Desktop minimized, disconnected or locked |
 | 2 | `image` and `focus`: the runner, the go-ahead, STOP, restore, the checker on the `.dsx` | next |
 
 ## Install (phase 1, by hand)

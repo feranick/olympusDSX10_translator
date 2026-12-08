@@ -16,3 +16,6 @@
   SSH). B9 passed: with the PC used over Remote Desktop, reading through the bridge works with the RDP window
   minimized, the session disconnected, and the screen locked: UI Automation reads need no drawn desktop. To test
   in phase 2: pressing and setting while disconnected; screen captures (live frame) will be black then.
+- 2026-12-08: B10 passed: the Claude app on the Mac, with `dsxt-mcp` started over SSH, described the instrument in
+  plain words from `instrument`. It hedged on Auto save: the line said "off" where the panel was not built (fixed
+  in .15: "unknown"). **Phase 1 passed: B1-B10.**

@@ -117,7 +117,11 @@ def instrument(action: str = "status") -> dict:
                      and not res.get("partial")
                      and not st.get("tutorial_mode") and not st.get("cancel_buttons_on_screen"))
     out = {"ok": True, "line": res.get("line"), "state": st, "dsx": dsx,
-           "summary": {"can_image": can_image, "live": st.get("live"), "autosave": st.get("autosave"),
+           "summary": {"can_image": can_image, "live": st.get("live"),
+                       "autosave": st.get("autosave") or {"on": None, "why": "unknown: DSX-BSW builds its Auto save "
+                                                          "panel only when it is first opened (after a restart it "
+                                                          "is not built); dsxt sets it itself before capturing "
+                                                          "(phase 2)"},
                        "profile_reviewed": prof["reviewed"]},
            "warnings": warnings, "read": {"controls": res.get("controls"), "seconds": res.get("read_s"),
                                           "reads": res.get("reads"), "partial": res.get("partial")}}

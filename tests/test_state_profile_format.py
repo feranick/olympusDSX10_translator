@@ -124,3 +124,14 @@ def test_estimates():
                        "images": True})
     assert e["seconds"] > 20 and "zoom" in e["parts"] and "snap x2" in e["parts"] and "png" in e["assumed"]
     assert plan.estimate({"kind": "efi"})["minutes"] is None
+
+
+def test_autosave_unknown_is_not_off():
+    """B10: after a restart the Auto save panel is not built: the line must not say "off"."""
+    tree = [r for r in TREE if not (r.get("automation_id") or "").startswith("txtAutoSave")
+            and r.get("name") != "Enable auto save"]
+    st = uia.extract_state(tree)
+    assert "autosave" not in st and uia.state_line(st).endswith("autosave unknown")
+    st = uia.extract_state(TREE)
+    st["autosave"]["on"] = False
+    assert uia.state_line(st).endswith("autosave off")

@@ -119,7 +119,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 
 | Phase | What | Gate |
 |---|---|---|
-| 1 | Read only: the bridge (tier 0) and its protocol, the simulator, the profile (default, propose from discovery, import, set), the study format and validation with estimates, CLI, MCP server, tests | the bridge at the PC: `dsxt instrument status` over SSH shows the state the UI shows (TESTING B1-B6) |
+| 1 | Read only: the bridge (tier 0) and its protocol, the simulator, the profile (default, propose from discovery, import, set), the study format and validation with estimates, CLI, MCP server, tests | **passed** (B1-B10, 2026-12-08): over SSH and from the Claude app |
 | 2 | `image` and `focus`: the runner (a process per request), the go-ahead, STOP, restore at the end, tier 1-2 verbs, the checker on the `.dsx`, the status window | images at the instrument with every check |
 | 3 | `efi`, `series`, `move`, `panorama`, `calibration`, `measure`; learned scales | values against standards |
 | 4-7 | facility, sessions and clients, installers and CI, user-mode acceptance (as the white paper) | as the white paper |

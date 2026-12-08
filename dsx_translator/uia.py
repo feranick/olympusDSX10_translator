@@ -329,7 +329,9 @@ def state_line(st):
                 {True: "on", False: "off"}.get(st.get("live"), "?"),
                 ("on -> %s\\%s" % ((st.get("autosave") or {}).get("folder"),
                                     (st.get("autosave") or {}).get("name")))
-                if (st.get("autosave") or {}).get("on") else "off"))
+                if (st.get("autosave") or {}).get("on")
+                else "off" if (st.get("autosave") or {}).get("on") is False
+                else "unknown"))  # B10: its panel is not built until opened (after a restart): not "off"
 
 
 def flat(d, prefix=""):
