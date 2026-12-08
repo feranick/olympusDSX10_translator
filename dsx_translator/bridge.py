@@ -121,9 +121,12 @@ class Bridge:
 
     # ---------------------------------------------------------------- verbs
     def read_tree(self) -> tuple[list[dict], bool, int]:
-        """The whole tree; read again (up to 3 times) when it comes back partial."""
+        """The whole tree; read again (up to 3 times) when it comes back partial. A minimized window is partial
+        by nature (B7: 105 controls, read 4 times in 6.5 s for nothing): answered at once."""
         for attempt in range(4):
             recs = self.b.snapshot()
+            if uia.minimized(recs):
+                return recs, True, attempt + 1
             if not self.last_full or len(recs) >= PARTIAL * self.last_full:
                 self.last_full = max(len(recs), int(self.last_full * 0.9)) if self.last_full else len(recs)
                 return recs, False, attempt + 1
@@ -139,7 +142,8 @@ class Bridge:
         recs, partial, reads = self.read_tree()
         st = uia.extract_state(recs)
         return {"state": st, "line": uia.state_line(st), "controls": len(recs), "partial": partial,
-                "reads": reads, "read_s": round(time.time() - t, 2), "dsx": self.b.info()}
+                "minimized": uia.minimized(recs), "reads": reads, "read_s": round(time.time() - t, 2),
+                "dsx": self.b.info()}
 
     def v_discover(self, args):
         t = time.time()

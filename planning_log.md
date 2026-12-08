@@ -7,3 +7,8 @@
 - 2026-12-08: TESTING B2-B4 passed (2026.12.08.11): the bridge at the PC reads DSX-BSW; from the Mac,
   `ssh -T -x <user>@<pc> "dsxt instrument status --line"` gives the same line through the bridge: the design works
   end to end. Seen: "?m" for um over SSH (fixed in 2026.12.08.12).
+- 2026-12-08: B5 passed (discovery in 4.5 s, 1,079 controls; the proposal right; imported, reviewed). B6 passed
+  (zoom x1.4 / view 4373 um, DF, AUTO off, exposure by hand 1.82 ms, AUTO on: each seen). B7: the restart warned
+  once; minimized warned with can_image false, but read 4 times (6.5 s) and called busy (fixed in .13). Seen:
+  in DF the line's brightness is blank (DF's light is another control: P1.11); `lblOverallValue` went 57 -> 24
+  when DSX-BSW restarted at the same zoom (it includes something DSX-BSW resets: use the status bar's zoom).

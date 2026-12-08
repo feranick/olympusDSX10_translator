@@ -138,3 +138,5 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 | P1.8 | The live frame: crop of `imgImageLiveCCD` (needs a drawn desktop) | probe |
 | P1.9 | Read-only look for a COM / .NET interface in DSX-BSW's folder | a listing script |
 | P1.10 | Ask Evident for an SDK or remote-control kit for DSX-BSW / PRECiV DSX | e-mail |
+| P1.11 | The light level in DF, MIX, OBQ (the line shows only the coaxial BF brightness) | the discovery tree in each method |
+| P1.12 | Exposure slider -> ms: 40 = 1.58, 74 = 3.57, 149 = 21.5, 152 = 23.2, 158 = 26.7 fit ms = 1.58 e^(0.024 (pos - 40)) (doubles every ~29) | read ms at a few positions with AUTO off |

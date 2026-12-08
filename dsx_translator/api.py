@@ -66,9 +66,9 @@ def validate(studies) -> dict:
 def _warnings(res: dict, prof: dict) -> list[str]:
     w = []
     st, dsx = res.get("state") or {}, res.get("dsx") or {}
-    if res.get("partial"):
+    if res.get("partial") and not (res.get("minimized") or dsx.get("minimized")):
         w.append("DSX-BSW answered with only part of its controls (busy): the state is incomplete; ask again")
-    if dsx.get("minimized"):
+    if res.get("minimized") or dsx.get("minimized"):
         w.append("DSX-BSW is minimized: restore its window (a minimized window shows almost none of its controls)")
     if st.get("tutorial_mode"):
         w.append("DSX-BSW is in Tutorial mode: switch it back to the normal mode")
@@ -99,6 +99,7 @@ def instrument(action: str = "status") -> dict:
             path = config.discovery_dir() / f"discovery_{time.strftime('%Y%m%d_%H%M%S')}.json"
             res = bridge_client.call("discover", {"save": str(path)}, timeout_s=120)
             disc = store.read_json(path)
+            disc["saved"] = str(path)                 # the proposal names the discovery it came from
             proposal = profile.propose(disc)
             ppath = store.write_json(config.home() / "profile.proposed.json",
                                      {k: v for k, v in proposal.items() if k not in ("path", "exists", "problems")})
@@ -109,7 +110,8 @@ def instrument(action: str = "status") -> dict:
     st = res.get("state") or {}
     dsx = res.get("dsx") or {}
     warnings = _warnings(res, prof)
-    can_image = bool(dsx.get("reachable") and not dsx.get("minimized") and not res.get("partial")
+    can_image = bool(dsx.get("reachable") and not dsx.get("minimized") and not res.get("minimized")
+                     and not res.get("partial")
                      and not st.get("tutorial_mode") and not st.get("cancel_buttons_on_screen"))
     out = {"ok": True, "line": res.get("line"), "state": st, "dsx": dsx,
            "summary": {"can_image": can_image, "live": st.get("live"), "autosave": st.get("autosave"),

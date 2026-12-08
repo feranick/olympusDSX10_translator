@@ -42,8 +42,10 @@ class SimBackend:
         if self.faults.get("missing"):
             raise RuntimeError("DSX-BSW is not running")
         time.sleep(0.02)
-        if self.faults.get("minimized"):
-            return copy.deepcopy(self.tree[:1])
+        if self.faults.get("minimized"):       # what B7 saw: the root, marked minimized, and next to nothing
+            root = copy.deepcopy(self.tree[0])
+            root["window"] = {"modal": False, "state": "minimized"}
+            return [root]
         busy = int(self.faults.get("busy") or 0)
         if busy:
             self.faults["busy"] = busy - 1

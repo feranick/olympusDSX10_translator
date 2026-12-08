@@ -24,6 +24,9 @@ def test_minimized_is_warned(sim_bridge):
     sim_bridge.dsx = {}                     # the heartbeat's next read of DSX-BSW
     r = api.instrument("status")
     assert r["ok"] and not r["summary"]["can_image"] and any("minimized" in w for w in r["warnings"])
+    assert r["read"]["reads"] == 1                                   # B7: not read 4 times for nothing
+    assert not any("busy" in w for w in r["warnings"])               # minimized is not busy
+    assert r["line"].startswith("DSX-BSW is minimized")
 
 
 def test_restart_is_warned(sim_bridge):
@@ -46,6 +49,7 @@ def test_discover_writes_a_proposal(sim_bridge):
     assert r["ok"] and r["saved"] and r["proposal"]["path"]
     prop = store.read_json(config.home() / "profile.proposed.json")
     assert prop["methods"] == ["BF", "OBQ", "DF", "MIX", "DIC"] and not prop["reviewed"]
+    assert prop["proposed_from"] == r["saved"]                       # the discovery file, not only a time
 
 
 def test_validate_api():

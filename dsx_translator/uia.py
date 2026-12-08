@@ -300,7 +300,15 @@ def extract_state(recs):
     return st
 
 
+def minimized(recs):
+    w = recs[0].get("window") if recs else None
+    return (w.get("state") if isinstance(w, dict) else w) == "minimized"
+
+
 def state_line(st):
+    w = st.get("window")
+    if (w.get("state") if isinstance(w, dict) else w) == "minimized":
+        return "DSX-BSW is minimized: restore its window to read the instrument"
     sel = st.get("selected", {})
     obs = [v for k, v in sel.items() if k.startswith("rbtnMicroscopy")]
     mode = [v for k, v in sel.items() if k in ("rbtnSnap", "rbtnThreeDimensional", "rbtnMovingImage")]
