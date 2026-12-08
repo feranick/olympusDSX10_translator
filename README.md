@@ -12,7 +12,7 @@ controls carry automation IDs); whether that is enough for a translator is what 
 
 | Phase | What | State |
 |---|---|---|
-| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | round 1 done (2026-12-08); probe 2026.12.08.3 for round 2 |
+| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1 and 2 done (2026-12-08); open: SSH, setting values, the Live switch |
 
 ## What round 1 found (DSX-BSW 1.2.5.46, Python 3.14, session 1 Console)
 
@@ -34,6 +34,31 @@ controls carry automation IDs); whether that is enough for a translator is what 
 - **Cautions.** Selecting the `tbiMainPanelEasy` tab switches DSX-BSW to Tutorial mode (probe 2026.12.08.1's
   `--reveal` did; 2026.12.08.2 never selects tabs). A minimized window shows almost none of its controls.
   UI Automation calls wait while DSX-BSW is busy (during a capture).
+
+## What round 2 found (probe 2026.12.08.3)
+
+- **Speed.** One cached read of the whole tree: 4 s for 1,079 controls, about 2 s for the watch's lighter read.
+  While DSX-BSW is busy (autofocus, moves, capture) a read can come back with only part of the tree for a
+  few seconds: an adapter must treat a much smaller read as "busy, read again", not as controls gone.
+- **What each action shows** (guided watch, one step at a time):
+  - zoom: `lblOverallValue` (57, 61, 82, 102), the status bar `Zoom:x1.8` and `View:3498x3498um`;
+  - Z (UI buttons and the knob alike): the status bar Z and the "Current Z position" box, in um;
+    during a move `btnFocusMenuAF` and the image area's Cancel are disabled;
+  - autofocus (pressed by the probe): Z 45856 -> 45421 um within about 7 s; meanwhile the header bar and
+    AF are disabled and AUTO exposure is off (5.38 ms), then back as before;
+  - XY (UI and joystick): the status bar `(X,Y):(+4365, -2597) um`;
+  - observation method: `rbtnMicroscopyBf`/`Df` selected; in DF the brightness reads 0, sliders disabled;
+  - brightness: the slider (10000 -> 3995 -> 10000) and its label;
+  - exposure: `tglbAutoExposure...` on/off and the label (70.00 ms by hand);
+  - live: `lblLive` reads "Live" when live is on and is empty when it is off;
+  - 2D capture: `btnAcquisitionSnapCancel` comes on screen while acquiring (about 13 s), a full-screen
+    window opens while saving, AF and the menu's Live come back after about 25 s.
+- **Live switch.** `btnLiveState` is not the live on/off switch: pressing it changed nothing. The switch is
+  the menu's LIVE button (the Button holding the Text `btnMenuLive`).
+- **File and UI agree.** `StagePositionX/Y` is in nm (4365313 = +4365 um), `Zposition` in um (45856.61),
+  `ImageDataPerPixelX` in pm (5.026 um/px at zoom 1.07, 5.385 at zoom 1.0); the UI's "View" is
+  (1200 - 2 x 20 px shake margin) x pixel size (1160 x 5.026 = 5830 um).
+- **Screenshots.** PrintWindow draws only DSX-BSW's frame, not the microscope panel: capture the screen.
 
 ## The discovery probe
 
