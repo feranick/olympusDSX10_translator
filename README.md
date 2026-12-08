@@ -68,13 +68,20 @@ command prints its progress; Ctrl+C ends any of them and still writes the result
 
 | Step | Command | Answers |
 |---|---|---|
-| D0 | `session` (over SSH from another computer) | Can an SSH session reach DSX-BSW's UI |
+| D0 | `session` | Can this session reach DSX-BSW's UI (round 3: run it over SSH) |
 | D1 | `read` (`--every 2 --count 30` to follow changes) | The instrument's state as the UI shows it, in seconds |
 | D2 | `discover --reveal` | Every control and value, also inside every collapsed group (collapsed again after) |
-| D3 | `watch` (guided: one step at a time, Enter when done) | Which controls change for each step: zoom, Z, AF, XY, method, light, exposure, live, capture |
-| D4 | `action live` / `action snap --save-dir DIR` / `action af` | One whitelisted press each: what changes, the saved file |
-| D5 | `dsxfile FILE.dsx` | The `.dsx` file's TIFF tags and XML metadata (any OS) |
+| D3 | `watch` (guided: one step at a time, Enter when done) | Which controls change for each step |
+| D4 | `action live` / `action snap --save-dir DIR` / `action af` / `action zfar` | One whitelisted press each: what changes, the saved file |
+| D5 | `set brightness` / `set zoom` / `set exposure` | Setting a slider through UI Automation: read back, then put back |
+| D6 | `dsxfile FILE.dsx` | The `.dsx` file's TIFF tags and XML metadata (any OS) |
 
-Only `action` presses anything, and only `btnAcquisitionSnapStart`, `btnFocusMenuAF` or `btnLiveState`, after
-the name is typed, and only when exactly one enabled on-screen instance exists. `--reveal` expands groups
+Round 3 (probe 2026.12.08.5): `session` over SSH; `action live` twice (the menu's LIVE button now);
+`action snap --save-dir "<Auto Save folder, full path>"`; `set brightness`, `set zoom`, `set exposure`;
+`action zfar`.
+
+Only `action` and `set` change anything. `action` presses only `btnAcquisitionSnapStart`, `btnFocusMenuAF`,
+`btnFarSampleDetailMove` or the menu's LIVE button; `set` moves only the brightness, zoom or exposure slider (and
+the AUTO exposure toggle), then puts them back. Each asks for a typed word first and needs exactly one enabled
+on-screen target. `--reveal` expands groups
 (WPF expanders) and nothing else.

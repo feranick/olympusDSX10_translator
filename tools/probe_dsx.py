@@ -24,21 +24,23 @@ writes the results. Results go to ~/dsx_probe/<time>_<command>/, zipped beside i
   watch [--free]             Guides you through a checklist, one step at a time (Enter when
                              each is done), and logs every change of readable state under
                              its step. Read only. --free: no steps, just watch --seconds.
-  action snap|af|live        Presses ONE whitelisted control (2D Acquisition, Autofocus, Live)
-        [--save-dir DIR]     after you type its name, then logs what changes, new windows,
-                             and new files in DIR (the Auto Save folder); snap stops once
-                             the file is written.
+  action snap|af|live|zfar   Presses ONE whitelisted control after you type its name, then logs
+        [--save-dir DIR]     what changes, new windows and new files in DIR (the Auto Save
+                             folder, full path); snap stops once the file is written. live is
+                             the menu bar's LIVE button; zfar one fine Z step away from the sample.
+  set brightness|zoom|exposure [VALUE] [--keep]
+                             Sets ONE whitelisted slider through UI Automation (exposure: AUTO
+                             off first), reads back the slider, its label and the state, then
+                             puts the value (and AUTO) back and compares the state with before.
   dsxfile PATH               Structure and metadata of a saved .dsx file (TIFF tags, XML).
 
-Session at the DSX PC (DSX-BSW open in its normal mode, not minimized; send back the zips):
-  D0  python probe_dsx.py session              (over SSH from another computer; the run at
-                                                the PC is done: reachable, session 1)
-  D1  python probe_dsx.py read
-  D2  python probe_dsx.py discover --reveal
-  D3  python probe_dsx.py watch     (it shows each step and waits for Enter)
-  D4  python probe_dsx.py action live   (twice: off, then on again)
-      python probe_dsx.py action snap --save-dir "<Auto Save folder>"
-      python probe_dsx.py action af
+Round 3 at the DSX PC (DSX-BSW in its normal mode, not minimized; send back the zips):
+  R0  over SSH from the Mac:  ssh <user>@<pc> "python C:\\Users\\<user>\\probe_dsx.py session"
+  R1  python probe_dsx.py action live        (twice: off, then on; watch the live image)
+  R2  python probe_dsx.py action snap --save-dir "<Auto Save folder, full path>"
+  R3  python probe_dsx.py set brightness ;  set zoom ;  set exposure
+  R4  python probe_dsx.py action zfar        (watch which way Z moves)
+Earlier rounds: session, read, discover --reveal, watch (guided), action af.
 """
 
 import argparse
@@ -60,7 +62,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "2026.12.08.3"
+VERSION = "2026.12.08.5"
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
 
@@ -69,7 +71,20 @@ ACTIONS = {
     "snap": {"aid": "btnAcquisitionSnapStart", "what": "2D Acquisition: takes one image "
              "(Auto Save writes a file)", "seconds": 90, "until_file": True},
     "af": {"aid": "btnFocusMenuAF", "what": "Autofocus: MOVES THE FOCUS (Z) AXIS", "seconds": 60},
-    "live": {"aid": "btnLiveState", "what": "Live: starts or stops the live view", "seconds": 15},
+    "live": {"child_aid": "btnMenuLive", "what": "Live: the LIVE button of the menu bar "
+             "(starts or stops the live view)", "seconds": 15},
+    "zfar": {"aid": "btnFarSampleDetailMove", "what": "Z: one fine step with the button "
+             "'away from the sample' (btnFarSampleDetailMove): MOVES Z", "seconds": 15},
+}
+
+# The only sliders `set` will move, and how to find their labels and AUTO toggles.
+SETTABLE = {
+    "brightness": {"slider": "sldBrightness", "label": "lblBrightnessValue",
+                   "what": "sets the light's brightness slider"},
+    "zoom": {"slider": "sldOverall", "label": "lblOverallValue",
+             "what": "sets the zoom slider: MOVES THE ZOOM"},
+    "exposure": {"slider": "sldExposure", "label": "lblExposureValue", "auto": "tglbAutoExposure",
+                 "what": "turns AUTO exposure off and sets the exposure slider"},
 }
 
 TOGGLE = ["off", "on", "indeterminate"]
@@ -797,10 +812,14 @@ def tree_summary(recs):
     lines.append("")
     lines.append("Whitelisted action controls:")
     for name, spec in ACTIONS.items():
-        inst = [r for r in recs if r.get("automation_id") == spec["aid"]]
+        if spec.get("child_aid"):
+            inst = [recs[r["parent"]] for r in recs if r.get("automation_id") == spec["child_aid"]
+                    and r["parent"] >= 0 and recs[r["parent"]].get("type") == "Button"]
+        else:
+            inst = [r for r in recs if r.get("automation_id") == spec["aid"]]
         ok = [r for r in inst if r.get("enabled") and not r.get("offscreen")]
         lines.append("  %-5s %-28s %d instance(s), %d enabled on screen" %
-                     (name, spec["aid"], len(inst), len(ok)))
+                     (name, spec.get("aid") or "Button of " + spec["child_aid"], len(inst), len(ok)))
     return lines
 
 
@@ -967,7 +986,8 @@ class Ctx:
 def shoot_windows(c, tag):
     for k, w in enumerate(c.wins):
         if not w["minimized"]:
-            screenshot(w["rect"], c.out / ("screen_%s_w%d.png" % (tag, k)), hwnd=w["hwnd"])
+            screenshot(w["rect"], c.out / ("screen_%s_w%d.png" % (tag, k)))  # screen: PrintWindow
+            # draws only DSX-BSW's frame (round 2)
 
 
 def cmd_session(args):
@@ -1148,6 +1168,11 @@ class Watcher:
         cur = index(recs)
         if self.prev is None:
             self.prev = cur
+        if len(cur) < 0.6 * len(self.prev):  # DSX-BSW busy: only part of the tree came back
+            self.busy_reads = getattr(self, "busy_reads", 0) + 1
+            self.log("incomplete read: %d of %d controls (DSX-BSW busy); read again"
+                     % (len(cur), len(self.prev)), console=self.busy_reads <= 3)
+            return len(recs), dur
         changed = []
         for k in cur.keys() & self.prev.keys():
             a, b = self.prev[k], cur[k]
@@ -1295,7 +1320,12 @@ def cmd_action(args):
     write_tree(c.out, "before", recs)
     st = extract_state(recs)
     c.say("before: " + state_line(st))
-    inst = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == spec["aid"]]
+    if spec.get("child_aid"):  # the button that holds the Text with this id
+        inst = [(elems[r["parent"]], recs[r["parent"]]) for r in recs
+                if r.get("automation_id") == spec["child_aid"] and r["parent"] >= 0
+                and recs[r["parent"]].get("type") == "Button"]
+    else:
+        inst = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == spec["aid"]]
     ok = [(e, r) for e, r in inst if r.get("enabled") and not r.get("offscreen")
           and "Invoke" in r.get("patterns", [])]
     for _, r in inst:
@@ -1303,7 +1333,7 @@ def cmd_action(args):
             label(r), r.get("enabled"), r.get("offscreen"), r.get("rect")))
     if len(ok) != 1:
         c.say("REFUSED: %d enabled on-screen instance(s) of %s; exactly one is needed."
-              % (len(ok), spec["aid"]))
+              % (len(ok), spec.get("aid") or "the Button of " + spec["child_aid"]))
         return c.finish()
     save_dir = Path(args.save_dir) if args.save_dir else None
     before = {}
@@ -1313,7 +1343,8 @@ def cmd_action(args):
             return c.finish()
         before = {p: p.stat().st_mtime for p in save_dir.rglob("*") if p.is_file()}
         c.say("watching %s for new files (%d files now)" % (save_dir, len(before)))
-    if not confirm("About to press %s (%s): %s." % (args.name, spec["aid"], spec["what"]),
+    if not confirm("About to press %s (%s): %s." % (args.name, spec.get("aid") or
+                                                   "the Button of " + spec["child_aid"], spec["what"]),
                    args.name, args.yes):
         c.say("not confirmed: nothing pressed")
         return c.finish()
@@ -1368,6 +1399,150 @@ def cmd_action(args):
     c.finish(lines)
 
 
+def light_rec(w, aid):
+    """The latest light record of the on-screen control with this id."""
+    for r in (w.prev or {}).values():
+        if r.get("automation_id") == aid and not r.get("offscreen"):
+            return r
+    return None
+
+
+def wait_until(c, w, cond, seconds, every):
+    hit = {"ok": False}
+
+    def stop(wt):
+        if cond(wt):
+            hit["ok"] = True
+            return True
+        return False
+    t = time.time()
+    run_watch(c, w, seconds, every, stop=stop, beat=5.0)
+    return hit["ok"], time.time() - t
+
+
+def cmd_set(args):
+    spec = SETTABLE[args.name]
+    c = Ctx(args, "set_" + args.name)
+    if not c.uia:
+        return c.finish()
+    recs, elems = c.snap()
+    write_tree(c.out, "before", recs)
+    st0 = extract_state(recs)
+    c.say("before: " + state_line(st0))
+    sl = [(e, r) for e, r in zip(elems, recs) if r.get("type") == "Slider" and not r.get("offscreen")
+          and (r.get("automation_id") or "").startswith(spec["slider"])]
+    for _, r in sl:
+        c.say("  slider %s enabled %s range %s" % (label(r), r.get("enabled"),
+                                                    json.dumps(r.get("range"))))
+    if len(sl) != 1:
+        c.say("REFUSED: %d on-screen sliders %s*; exactly one is needed." % (len(sl), spec["slider"]))
+        return c.finish()
+    se, sr = sl[0]
+    aid = sr["automation_id"]
+    suffix = aid[len(spec["slider"]):]
+    lab_aid = spec["label"] + suffix if suffix else spec["label"]
+    rng = sr.get("range") or {}
+    orig, lo, hi = rng.get("value"), rng.get("min"), rng.get("max")
+    step = rng.get("small") or 1.0
+    if None in (orig, lo, hi):
+        c.say("REFUSED: the slider reports no range")
+        return c.finish()
+    auto = None
+    if spec.get("auto"):
+        au = [(e, r) for e, r in zip(elems, recs) if not r.get("offscreen")
+              and r.get("automation_id") == spec["auto"] + suffix and "Toggle" in r.get("patterns", [])]
+        if len(au) != 1:
+            c.say("REFUSED: %d on-screen %s%s; exactly one is needed." % (len(au), spec["auto"], suffix))
+            return c.finish()
+        auto = au[0]
+    elif rng.get("readonly") or not sr.get("enabled"):
+        c.say("REFUSED: the slider is read-only or disabled now")
+        return c.finish()
+    target = args.value
+    if target is None:  # a nearby value: half way down, or a few steps up for the zoom
+        if args.name == "zoom":
+            target = orig + 2 * step if orig + 2 * step <= hi else orig - 2 * step
+        else:
+            target = round((orig + lo) / 2 / step) * step if orig - lo > 2 * step else orig + 2 * step
+    if not lo <= target <= hi:
+        c.say("REFUSED: %s is outside %s..%s" % (target, lo, hi))
+        return c.finish()
+    auto_was = auto[1].get("toggle") if auto else None
+    if not confirm("About to %s: %s from %s to %s (range %s..%s)%s%s." % (
+            spec["what"], aid, orig, target, lo, hi,
+            "" if args.keep else ", then back to %s" % orig,
+            "; AUTO exposure is %s and is turned off first%s" % (
+                auto_was, "" if args.keep else ", then on again") if auto_was == "on" else ""),
+            "set", args.yes):
+        c.say("not confirmed: nothing changed")
+        return c.finish()
+    shoot_windows(c, "before")
+    close = lambda v, t: v is not None and abs(float(v) - float(t)) <= step / 2
+    res = {"slider": aid, "label": lab_aid, "from": orig, "to": target, "auto_was": auto_was}
+    with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
+        w = Watcher(c, logf, time.time())
+        w.baseline()
+        lab0 = (light_rec(w, lab_aid) or {}).get("name")
+        try:
+            if auto_was == "on":
+                c.uia.pattern(auto[0], "Toggle").Toggle()
+                w.log("AUTO exposure toggled")
+                ok, dt_ = wait_until(c, w, lambda wt: (light_rec(wt, aid) or {}).get("enabled") and
+                                     (light_rec(wt, auto[1]["automation_id"]) or {}).get("toggle") == "off",
+                                     args.seconds, args.every)
+                c.say("AUTO off: %s after %.1f s" % ("seen" if ok else "NOT seen", dt_))
+                res["auto_off_s"] = round(dt_, 1) if ok else None
+            t0 = time.time()
+            c.uia.pattern(se, "RangeValue").SetValue(float(target))
+            w.log("SetValue(%s) on %s" % (target, aid))
+            ok, dt_ = wait_until(c, w, lambda wt: close((light_rec(wt, aid) or {}).get("range"), target),
+                                 args.seconds, args.every)
+            run_watch(c, w, 2.5, args.every, beat=99)  # let the label and the optics settle
+            r = light_rec(w, aid) or {}
+            res.update({"read_back": r.get("range"), "reached": ok, "seconds": round(dt_, 1),
+                        "label_before": lab0, "label_after": (light_rec(w, lab_aid) or {}).get("name")})
+            c.say("set %s: %s -> %s; read back %s %s after %.1f s; label %s -> %s" % (
+                aid, orig, target, r.get("range"), "(reached)" if ok else "(NOT reached)",
+                time.time() - t0, lab0, res["label_after"]))
+            recs1, _ = c.snap(what="reading the new state")
+            write_tree(c.out, "set", recs1)
+            st1 = extract_state(recs1)
+            c.say("set:    " + state_line(st1))
+            shoot_windows(c, "set")
+            if not args.keep:
+                c.uia.pattern(se, "RangeValue").SetValue(float(orig))
+                w.log("SetValue(%s) on %s (back)" % (orig, aid))
+                ok, dt_ = wait_until(c, w, lambda wt: close((light_rec(wt, aid) or {}).get("range"), orig),
+                                     args.seconds, args.every)
+                res["put_back"] = ok
+                c.say("back to %s: %s after %.1f s" % (orig, "reached" if ok else "NOT reached", dt_))
+                if auto_was == "on":
+                    c.uia.pattern(auto[0], "Toggle").Toggle()
+                    w.log("AUTO exposure toggled back")
+                    ok, dt_ = wait_until(c, w, lambda wt: (light_rec(wt, auto[1]["automation_id"]) or {})
+                                         .get("toggle") == "on", args.seconds, args.every)
+                    res["auto_back"] = ok
+                    c.say("AUTO on again: %s after %.1f s" % ("seen" if ok else "NOT seen", dt_))
+                run_watch(c, w, 2.5, args.every, beat=99)
+        except KeyboardInterrupt:
+            c.say("stopped with Ctrl+C: check %s in DSX-BSW" % aid)
+        except Exception as ex:
+            c.say("ERROR: %s" % str(ex)[:200])
+            res["error"] = str(ex)[:200]
+    recs2, _ = c.snap(what="reading after")
+    write_tree(c.out, "after", recs2)
+    st2 = extract_state(recs2)
+    c.say("after:  " + state_line(st2))
+    a, b = flat(st0), flat(st2)
+    volatile = ("labels.lblExposureValue", "sliders.sldExposure")  # AUTO exposure moves these
+    diff_ = ["%s: %s -> %s" % (k, a.get(k), b.get(k)) for k in sorted(set(a) | set(b))
+             if a.get(k) != b.get(k) and not k.startswith(volatile)]
+    c.say("compared with before: %s" % ("; ".join(diff_) if diff_ else "the same"))
+    res["differences_after"] = diff_
+    write_json(c.out / "set.json", res)
+    c.finish([""] + w.summary())
+
+
 def cmd_dsxfile(args):
     out = make_out("dsxfile", args.out)
     info = inspect_dsx(args.path, out)
@@ -1402,6 +1577,11 @@ def main(argv=None):
     p.add_argument("name", choices=sorted(ACTIONS))
     p.add_argument("--save-dir", help="the Auto Save folder, to see the file appear")
     p.add_argument("--seconds", type=float, default=0, help="longest watch afterwards")
+    p = common(sub.add_parser("set", help="set one whitelisted slider, read it back, put it back"))
+    p.add_argument("name", choices=sorted(SETTABLE))
+    p.add_argument("value", nargs="?", type=float, help="slider value (default: a nearby one)")
+    p.add_argument("--keep", action="store_true", help="leave the new value (default: put back)")
+    p.add_argument("--seconds", type=float, default=15, help="longest wait for each change")
     p = sub.add_parser("dsxfile", help="metadata of a saved .dsx file (any OS)")
     p.add_argument("path")
     p.add_argument("--out")
@@ -1410,7 +1590,7 @@ def main(argv=None):
         sys.exit("%s needs Windows (dsxfile runs anywhere)" % args.cmd)
     try:
         {"session": cmd_session, "read": cmd_read, "discover": cmd_discover, "watch": cmd_watch,
-         "action": cmd_action, "dsxfile": cmd_dsxfile}[args.cmd](args)
+         "action": cmd_action, "set": cmd_set, "dsxfile": cmd_dsxfile}[args.cmd](args)
     except KeyboardInterrupt:
         if CURRENT and not CURRENT[-1].finished:
             CURRENT[-1].finish(["", "stopped with Ctrl+C"])
