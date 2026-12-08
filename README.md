@@ -32,6 +32,17 @@ If `dsxt` is not on the PATH (over SSH in particular), `python -m dsx_translator
 (development, the tests), with the simulator: `pip install -e ".[mcp,test]"`, `DSXT_MODE=sim dsxt bridge` in one
 terminal, `DSXT_MODE=sim dsxt instrument status --line` in another, `pytest`.
 
+## Updating (phase 1, by hand)
+
+The install is editable: the PC runs the code from the repository's folder. **Most updates: `git pull`, then
+restart what runs the old code**: the bridge (Ctrl+C, `dsxt bridge`) and the chat app's connector (quit and reopen
+the app, or turn the connector off and on): a running process keeps the code it started with.
+
+`pip install -e ".[mcp]"` again only when `pyproject.toml` changed (dependencies, commands; the release notes say
+so). Windows locks a running program's files: first quit the chat app, then end the MCP servers it left on the PC
+(a dropped SSH connection can leave one running): `Stop-Process -Name dsxt-mcp -Force -ErrorAction
+SilentlyContinue`. The installer (phase 6) will do this itself, as phnt's does.
+
 ## Use
 
 | Command | What it does |
