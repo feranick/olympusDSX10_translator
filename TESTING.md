@@ -18,3 +18,24 @@ One row per test, run with the maintainer at the DSX PC; results go in [planning
 | B8 | Ctrl+C in the bridge's window, then B4 again; start the bridge again | "the dsxt bridge was stopped ... s ago: start it again" |
 | B9 | If the PC is used over Remote Desktop: with the bridge running, minimize the RDP window, then disconnect it, then lock the screen; each time B4 from the Mac | record what happens (planning P1.1) |
 | B10 | The Claude app on the Mac with an MCP entry `{"command": "ssh", "args": ["-T", "-x", "-o", "BatchMode=yes", "<user>@<pc>", "dsxt-mcp"]}`: ask "what is the microscope set to?" | the tools are listed; `instrument status` answers with the line |
+
+## Phase 2: images and autofocus (2026.12.08.17)
+
+Before: `git pull`; restart the bridge (Ctrl+C, `dsxt bridge`) and the chat app. Something flat and with contrast
+under the objective (a coin, a printed page), DSX-BSW in BF, live on, not minimized. Requests write to
+`~\dsxt_runs\run_<id>\`. Run the commands at the PC or from the Mac over SSH (`ssh -T -x <user>@<pc> "..."`).
+
+| Test | Steps | Expected |
+|---|---|---|
+| C1 | `dsxt run c1.json` with `{"c1": {"kind": "image", "images": true}}`, then `dsxt study-status <id> --wait 40` | finished; one `c1_0001.dsx` and its PNG in the study's folder; `reliable` true or a failed check that says why; DSX-BSW's Auto save as it was before (`restored`); no analysis software opened |
+| C2 | `{"c2": {"kind": "image", "setup": {"zoom": 2.5, "method": "MIX", "brightness": 6000, "exposure_ms": 6.65}}}` | each setting seen in DSX-BSW while it runs and read back (`setup.*.reached`); the file says MIX, zoom 2.5, pixel ~2.154 um; afterwards zoom, method, brightness and AUTO back as before |
+| C3 | Watch the screen during C1 and C2 | no Save As dialog, no analysis software window (`no_dialog` passes) |
+| C4 | `dsxt profile set limits.z_travel_um 3000`; `{"c4": {"kind": "focus", "focus": {"method": "auto"}}}` | `awaiting_confirmation`; a window at the PC with the question, Yes / No / STOP; Yes: autofocus runs, `focus.found`, Z before and after |
+| C5 | C4 with nothing in focus at x1 (as round 7) | DSX-BSW's "Focus point was not found." closed by dsxt; `reliable` false with that sentence |
+| C6 | C4, answered with `dsxt confirm <id> no` from the Mac | the window closes; the study skipped ("the go-ahead was 'no'"); nothing moved |
+| C7 | `{"a": {"kind": "image", "acquire": {"count": 3}}}` and, while it runs, STOP in the window at the PC (then again with `dsxt cancel <id>`) | `stopped` within one step; `stopped_from` says where; set-up restored; the lock released (`dsxt jobs`: no holder) |
+| C8 | A request while another runs | refused: busy, naming the other request |
+| C9 | Tutorial mode selected, or DSX-BSW minimized, then C1 | refused before anything changes, saying why |
+| C10 | With the Remote Desktop session disconnected: C1 | as C1 (P1.1: setting and pressing without a drawn desktop) |
+| C11 | The Claude app: "take an image at x2.5 in BF and show it to me" | `run_studies`, `study_status`, `get_image`; the reliability reported |
+

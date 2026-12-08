@@ -11,7 +11,8 @@ runner; over SSH too) talks to it through files in its folder (config.bridge_dir
                    reachable, drawn, pid, start time, version)
   bridge.log       one line per command
 
-It acts only on the verbs in VERBS, each with its tier; phase 1 has tier 0 (reading) only. A read that comes back
+It acts only on the verbs in verbs.TABLE, each with its tier (0 reads, 1 sets, 2 moves); handle() is the shim
+that checks and dispatches, each verb is a small function in verbs.py. A read that comes back
 much smaller than the last full one (DSX-BSW busy, phase 0 round 2) is read again, then reported as partial.
 """
 from __future__ import annotations
@@ -23,16 +24,9 @@ import time
 import traceback
 from pathlib import Path
 
-from . import PROTOCOL, __version__, config, store, uia
+from . import PROTOCOL, __version__, actions, config, store, uia, verbs
 
-# verb -> (tier, allowance in s: how long the bridge may be busy with it before the heartbeat looks stuck)
-VERBS = {
-    "ping": (0, 5),
-    "state": (0, 60),
-    "discover": (0, 120),
-    "windows": (0, 10),
-}
-PHASE_TIERS = {0}           # tiers this phase's bridge acts on
+PHASE_TIERS = {0, 1, 2}     # tiers this phase's bridge acts on (verbs.TABLE has each verb's tier)
 HEARTBEAT_S = 1.0
 INFO_EVERY_S = 5.0          # how often the heartbeat re-reads DSX-BSW's process and windows
 PARTIAL = 0.6               # a read under 60 % of the last full one is partial
@@ -67,15 +61,22 @@ class UIABackend:
                 "session": p.get("session"), "session_name": p.get("session_name"), "windows": len(wins),
                 "minimized": bool(wins and wins[0].get("minimized")), "title": wins[0]["title"] if wins else None}
 
-    def snapshot(self) -> list[dict]:
+    def read(self) -> tuple[list[dict], list]:
+        """Every window's records and their elements (the handles act() takes)."""
         procs, wins = self._procs_wins()
         if not wins:
             raise RuntimeError("DSX-BSW has no visible window in this session")
         if self._uia is None:
             self._uia = uia.UIA()
         roots = [self._uia.from_hwnd(w["hwnd"]) for w in wins]
-        recs, _ = self._uia.snapshot(roots, full=True)
-        return recs
+        return self._uia.snapshot(roots, full=True)
+
+    def snapshot(self) -> list[dict]:
+        return self.read()[0]
+
+    def act(self, handle, op: str, value=None):
+        """The one access call that changes DSX-BSW (actions.OPS)."""
+        return actions.act(self._uia, handle, op, value)
 
 
 class Bridge:
@@ -87,6 +88,7 @@ class Bridge:
         self.instance = f"{os.getpid()}-{time.time_ns()}"   # pid alone is not enough: tests run two in one process
         self.state, self.verb, self.seq, self.since, self.allowance = "idle", None, None, None, None
         self.last_full = 0          # controls in the last full read
+        self.last_recs: list[dict] = []
         self.dsx: dict = {}
         self._dsx_at = 0.0
         self._stop = threading.Event()
@@ -119,79 +121,63 @@ class Bridge:
                 pass
             self._stop.wait(HEARTBEAT_S)
 
-    # ---------------------------------------------------------------- verbs
-    def read_tree(self) -> tuple[list[dict], bool, int]:
-        """The whole tree; read again (up to 3 times) when it comes back partial. A minimized window is partial
-        by nature (B7: 105 controls, read 4 times in 6.5 s for nothing): answered at once."""
+    # ---------------------------------------------------------------- reading
+    def read_tree(self) -> tuple[list[dict], list, bool, int]:
+        """The whole tree and its handles; read again (up to 3 times) when it comes back partial. A minimized
+        window is partial by nature (B7: 105 controls, read 4 times in 6.5 s for nothing): answered at once."""
         for attempt in range(4):
-            recs = self.b.snapshot()
+            recs, handles = self.b.read()
+            self.last_recs = recs
             if uia.minimized(recs):
-                return recs, True, attempt + 1
+                return recs, handles, True, attempt + 1
             if not self.last_full or len(recs) >= PARTIAL * self.last_full:
                 self.last_full = max(len(recs), int(self.last_full * 0.9)) if self.last_full else len(recs)
-                return recs, False, attempt + 1
-            time.sleep(1.0)
-        return recs, True, attempt + 1
-
-    def v_ping(self, args):
-        return {"pong": True, "bridge": __version__, "protocol": PROTOCOL, "mode": self.b.mode,
-                "session": self.b.session(), "dsx": self.b.info()}
-
-    def v_state(self, args):
-        t = time.time()
-        recs, partial, reads = self.read_tree()
-        st = uia.extract_state(recs)
-        return {"state": st, "line": uia.state_line(st), "controls": len(recs), "partial": partial,
-                "minimized": uia.minimized(recs), "reads": reads, "read_s": round(time.time() - t, 2),
-                "dsx": self.b.info()}
-
-    def v_discover(self, args):
-        t = time.time()
-        recs, partial, reads = self.read_tree()
-        st = uia.extract_state(recs)
-        out = {"controls": len(recs), "partial": partial, "reads": reads, "read_s": round(time.time() - t, 2),
-               "state": st, "line": uia.state_line(st), "dsx": self.b.info(), "session": self.b.session()}
-        save = args.get("save")
-        if save:  # the tree can be ~1 MB: written where the caller asked (the same account), not in the answer
-            store.write_json(Path(save), {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), **out, "tree": recs})
-            out["saved"] = str(save)
-        else:
-            out["tree"] = recs
-        return out
-
-    def v_windows(self, args):
-        return {"dsx": self.b.info()}
+                return recs, handles, False, attempt + 1
+            time.sleep(1.0 * float(getattr(self.b, "settle_scale", 1.0)))
+        return recs, handles, True, attempt + 1
 
     # ---------------------------------------------------------------- commands
     def handle(self, cmd: dict) -> dict:
+        """The shim: protocol, verb and tier checked here; the verb itself is verbs.TABLE[verb].fn."""
         seq, verb = cmd.get("seq"), cmd.get("verb")
         t0 = time.time()
         res = {"protocol": PROTOCOL, "seq": seq, "verb": verb}
-        if cmd.get("protocol") != PROTOCOL:
-            return {**res, "ok": False, "error": f"protocol {cmd.get('protocol')} (this bridge speaks {PROTOCOL}): "
-                                                 "update dsxt on both sides"}
-        if verb not in VERBS:
-            return {**res, "ok": False, "error": f"unknown verb {verb!r}: this bridge does {', '.join(VERBS)}"}
-        tier, allowance = VERBS[verb]
-        if tier not in PHASE_TIERS:
-            return {**res, "ok": False, "error": f"{verb} is tier {tier}: not in this phase's bridge"}
-        timeout = float(cmd.get("timeout_s") or allowance)
-        with self._lock:
-            self.state, self.verb, self.seq, self.since, self.allowance = "busy", verb, seq, round(t0, 3), allowance
+        refused = self.refuse(cmd)
+        if refused:
+            return {**res, "ok": False, "error": refused}
+        v = verbs.TABLE[verb]
+        timeout = float(cmd.get("timeout_s") or v.allowance_s)
+        ctx = verbs.Ctx(self, dict(cmd.get("args") or {}), deadline=t0 + 0.95 * timeout)
+        self._busy(verb, seq, t0, v.allowance_s)
         try:
-            out = getattr(self, "v_" + verb)(dict(cmd.get("args") or {}))
-            res.update(ok=True, result=out)
+            res.update(ok=True, result=verbs.run(ctx, verb))
         except Exception as ex:  # noqa: BLE001
-            res.update(ok=False, error=f"{type(ex).__name__}: {ex}"[:1000],
+            res.update(ok=False, error=f"{type(ex).__name__}: {ex}"[:1000], did=ctx.done,
                        trace=traceback.format_exc()[-2000:])
         finally:
-            with self._lock:
-                self.state, self.verb, self.seq, self.since, self.allowance = "idle", None, None, None, None
-                self.handled += 1
+            self._busy(None, None, None, None)
         dt = time.time() - t0
         res["seconds"] = round(dt, 3)
         res["late"] = dt > 0.95 * timeout
         return res
+
+    def refuse(self, cmd: dict) -> str | None:
+        verb = cmd.get("verb")
+        if cmd.get("protocol") != PROTOCOL:
+            return f"protocol {cmd.get('protocol')} (this bridge speaks {PROTOCOL}): update dsxt on both sides"
+        if verb not in verbs.TABLE:
+            return f"unknown verb {verb!r}: this bridge does {', '.join(verbs.TABLE)}"
+        if verbs.TABLE[verb].tier not in PHASE_TIERS:
+            return f"{verb} is tier {verbs.TABLE[verb].tier}: not in this phase's bridge"
+        return None
+
+    def _busy(self, verb, seq, since, allowance) -> None:
+        with self._lock:
+            if verb is None:
+                self.handled += 1
+            self.state = "busy" if verb else "idle"
+            self.verb, self.seq, self.allowance = verb, seq, allowance
+            self.since = round(since, 3) if since else None
 
     def pending(self) -> list[Path]:
         try:

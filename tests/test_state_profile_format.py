@@ -82,7 +82,11 @@ def test_example_validates(prof):
 
 @pytest.mark.parametrize("st,needle", [
     ({"kind": "photo"}, "kind 'photo'"),
-    ({"kind": "image", "setup": {"zoom": 2}}, "setup.zoom: unknown"),
+    ({"kind": "image", "setup": {"zoomx": 2}}, "setup.zoomx: unknown"),
+    ({"kind": "image", "setup": {"zoom": 2}}, "setup.zoom = 2: one of 1, 1.1"),
+    ({"kind": "image", "setup": {"zoom": 2.1, "zoom_position": 4}}, "not both"),
+    ({"kind": "image", "setup": {"exposure_ms": 20000}}, "0.04..8660 ms"),
+    ({"kind": "image", "setup": {"method": "DF", "brightness": 100}}, "DF has no brightness"),
     ({"kind": "image", "setup": {"zoom_position": 16}}, "0..15"),
     ({"kind": "image", "setup": {"method": "XX"}}, "one of BF, OBQ, DF, MIX, DIC"),
     ({"kind": "image", "setup": {"brightness": 20000}}, "setup.brightness = 20000"),
@@ -107,7 +111,15 @@ def test_sensitive_halves_the_light_cap(prof):
 
 def test_warnings(prof):
     r = fmt.validate_study("s", {"kind": "image", "setup": {"exposure": 100}, "acquire": {"autofocus": True}}, prof)
-    assert r["ok"] and any("not ms" in w for w in r["warnings"]) and any("z_travel_um" in w for w in r["warnings"])
+    assert r["ok"] and any("z_travel_um" in w for w in r["warnings"])
+
+
+def test_autofocus_needs_z_travel_on_the_instrument(prof, monkeypatch):
+    monkeypatch.setenv("DSXT_MODE", "instrument")
+    r = fmt.validate_study("s", {"kind": "focus", "focus": {"method": "auto"}}, prof)
+    assert not r["ok"] and "z_travel_um" in r["errors"][0]
+    prof["limits"]["z_travel_um"] = 3000
+    assert fmt.validate_study("s", {"kind": "focus", "focus": {"method": "auto"}}, prof)["ok"]
 
 
 def test_bad_name(prof):

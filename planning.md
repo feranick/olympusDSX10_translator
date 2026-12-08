@@ -88,7 +88,7 @@ never done by dsxt.
 | Tier | Verbs | Phase |
 |---|---|---|
 | 0 | `ping`, `state` (the instrument as the UI shows it), `discover` (every control and value: for the profile), `windows`, `live_frame` (a crop of the live image region) | 1 |
-| 1 | `set_zoom`, `set_brightness`, `set_exposure` (AUTO off) / `auto_exposure`, `set_method` (BF, DF, MIX, OBQ, DIC, PO), `set_live`, `set_autosave` (folder), `snap` (2D capture, until the file is written), `stop` (the capture's Stop) | 2 |
+| 1 | `set_zoom`, `set_brightness`, `set_exposure` (AUTO off) / `auto_exposure`, `set_method` (BF, DF, MIX, OBQ, DIC, PO), `set_live`, `set_autosave` (folder), `snap` (2D capture, until the file is written), `dismiss` (a DSX-BSW message window); no `stop` (P1.5) | 2 |
 | 2 | `autofocus`, `z_step` (both directions, within the profile's Z limits), XY moves (to discover), `efi` / `3d` (moves Z through a range) | 2-3 |
 | 3 | never: Tutorial mode, conditions load / save / reset, calibration, tilt, objective change, exit / log off, deleting images, the analysis software | - |
 
@@ -120,7 +120,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 | Phase | What | Gate |
 |---|---|---|
 | 1 | Read only: the bridge (tier 0) and its protocol, the simulator, the profile (default, propose from discovery, import, set), the study format and validation with estimates, CLI, MCP server, tests | **passed** (B1-B10, 2026-12-08): over SSH and from the Claude app |
-| 2 | `image` and `focus`: the runner (a process per request), the go-ahead, STOP, restore at the end, tier 1-2 verbs, the checker on the `.dsx`, the status window | images at the instrument with every check |
+| 2 | `image` and `focus`: the runner (a process per request), the go-ahead, STOP, restore at the end, tier 1-2 verbs, the checker on the `.dsx`, the windows at the PC | **written** (2026.12.08.17, section 7); gate: TESTING C1-C11 |
 | 3 | `efi`, `series`, `move`, `panorama`, `calibration`, `measure`; learned scales | values against standards |
 | 4-7 | facility, sessions and clients, installers and CI, user-mode acceptance (as the white paper) | as the white paper |
 
@@ -129,14 +129,104 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 | Id | What | How |
 |---|---|---|
 | P1.1 | ~~Reading with Remote Desktop minimized, disconnected, the screen locked~~: **works** (B9). Still: the bridge at logon; pressing and setting while disconnected (phase 2); screen captures are black then | TESTING B9; phase 2 |
-| P1.2 | `set_method`: does selecting `rbtnMicroscopyDf` (SelectionItemPattern) switch the method | probe, round 7 |
+| P1.2 | ~~`set_method` by `SelectionItemPattern.Select`~~: **works** (round 7: BF, DF, MIX, OBQ, BF each in ~1 s). Each method shows its own light controls, by suffix: BF `UprightHighMagBFCoaxial`, MIX `...MIXCoaxial`, OBQ `...PBFCoaxial`, DF `UprightHighMagDF` (exposure only; DF's light is `grpbIlluminationUprightHighMagDF`, a segment ring, no brightness slider) | done |
 | P1.3 | Z toward the sample: step sizes, the limit (`ZLowerLimitPosition` -25250 µm), what 50500 µm is | probe, with the operator |
 | P1.4 | XY moves: the jog buttons (`cmdUp` ...), the distance box, the map | probe, with the operator |
-| P1.5 | Stopping: the capture's Stop (`btnAcquisitionSnapCancel`), stopping autofocus | probe |
-| P1.6 | The Auto save file name (SetValue did not hold; the folder did); the Save As dialog; turning off the transfer to the analysis software | probe |
-| P1.7 | Zoom positions 0-15 -> magnification (label, status bar zoom, file); exposure slider -> ms | from reads at each position |
+| P1.5 | Stopping. A 2D capture with Auto save writes its file 3.5 s after the press and its Cancel never showed (round 7): nothing to stop. Autofocus has no Stop on screen (round 7: only the exposure slider's buttons and the end dialog appeared); it lasts ~7 s. STOP therefore acts between steps, never inside one (said in the go-ahead) | done |
+| P1.6 | ~~The Auto save file name~~: **holds with focus in, SetValue, focus out** (round 7). "Do not transfer images" (`lblIsTransferToOLS`) and "Do not display analysis software on the front" (`lblIsMakeOLSTop`) toggle and hold. "Enable the Save as Dialog box" is **greyed while Auto save is on** (round 7: toggling it then failed, UIA_E_ELEMENTNOTENABLED); with Auto save on the capture wrote its file with no dialog. dsxt turns it off before Auto save when it can, and checks after every capture that no new window appeared | done; TESTING C3 confirms no dialog |
+| P1.7 | ~~Zoom positions -> magnification~~: **measured** (round 7, `curve zoom`): 0-15 -> x1.0, 1.1, 1.4, 1.8, 2.1, 2.5, 2.9, 3.6, 4.3, 5.0, 5.7, 6.6, 7.1, 8.6, 9.3, 10.0; view 6247 ... 625 um; ~5 s a step. In the profile (`zoom.table`) | done |
 | P1.8 | The live frame: crop of `imgImageLiveCCD` (needs a drawn desktop) | probe |
 | P1.9 | Read-only look for a COM / .NET interface in DSX-BSW's folder | a listing script |
 | P1.10 | Ask Evident for an SDK or remote-control kit for DSX-BSW / PRECiV DSX | e-mail |
-| P1.11 | The light level in DF, MIX, OBQ (the line shows only the coaxial BF brightness) | the discovery tree in each method |
-| P1.12 | Exposure slider -> ms: 40 = 1.58, 74 = 3.57, 149 = 21.5, 152 = 23.2, 158 = 26.7 fit ms = 1.58 e^(0.024 (pos - 40)) (doubles every ~29) | read ms at a few positions with AUTO off |
+| P1.11 | The light in DF (a segment ring and its mode, no level) and MIX / OBQ (their own brightness slider, same ids by suffix): phase 2 sets the brightness of BF, MIX, OBQ, DIC; DF's ring is left as it is (recorded) | phase 3 for DF's ring |
+| P1.12 | ~~Exposure slider -> ms~~: **measured** (round 7, `curve exposure`): 0 -> 0.04 ms, 25 -> 1.10, 50 -> 2.00, 75 -> 3.65, 100 -> 6.65, 150 -> 22.1, 200 -> 73.2, 250 -> 680, 300 -> 8660 (the label switches to seconds: "0.68s"); not one exponential. A table in the profile (`exposure.table`), interpolated in log(ms); ~3 s to settle | done |
+| P1.13 | Autofocus (round 7, nothing in focus at zoom x1): Z went 50500 -> 48275 um (-2225) and back in ~2 s, then DSX-BSW showed a message window (`UiMessageDialog`: "Focus point was not found.", OK = `cmdFirst`) that stays until OK is pressed; DSX-BSW's controls stay greyed until then. Which way is toward the sample (P1.3) is still open | phase 2 reads the dialog, presses OK, reports it; TESTING C5 |
+
+## 7. Phase 2: how it is built
+
+The rule for this phase and after: **no large functions**. Each function does one thing and is called through a thin
+access layer (a table or a dispatcher), so a new verb, step, check or kind is one small function and one table row.
+
+### 7.1 The layers
+
+```
+ MCP tools / CLI            mcp_server.py, cli.py          thin: argument parsing, one api call each
+        |
+ api                        api.py                         run_studies, study_status, confirm, cancel, jobs, get_image
+        |
+ request folder + runner    requests.py, lock.py, runner.py   a detached process per request; runner.run() is a list
+        |                                                     of steps (STEPS), each a small function
+ kinds                      kinds.py                       KINDS = {kind: [step, ...]}; image and focus
+        |
+ steps                      steps.py                       one bridge call or one decision each (set the zoom,
+        |                                                  point Auto save at the study, capture, autofocus, restore)
+ bridge client              bridge_client.call(verb, args)     the files, the timeout, the heartbeat
+        |
+ ===== the bridge (desktop session) ===================================================================
+ verb table                 verbs.TABLE = {verb: (tier, allowance, function)}   Bridge.handle() is the shim
+        |
+ verb functions             verbs.py                       find -> act -> wait -> read back, each a few lines
+        |
+ finders (pure)             controls.py                    which control, from the records; no I/O
+        |
+ backend.act(handle, op, value)                            the one access call to DSX-BSW
+        |
+ primitives                 actions.py (UI Automation), sim.py (the simulator)
+                            ops: invoke, toggle, select, set_range, set_value, set_value_focus, expand, collapse
+```
+
+- **The backend's whole surface** is `read()` (records and handles), `act(handle, op, value)`, `info()`,
+  `session()`. The simulator implements the same four, so every verb runs in the tests.
+- **Finders are pure** (records in, an index or a clear error out): "exactly one enabled control on screen" is one
+  function (`controls.one`), used by every verb.
+- **Checks** are one function each (`checks.py`), named in a table per kind; `verdict()` turns them into `reliable`
+  and `unreliable_because`.
+
+### 7.2 Verbs (tier 1 and 2)
+
+| Verb | Tier | What, from round 7 |
+|---|---|---|
+| `set_zoom {position}` | 1 | `sldOverall` SetValue; waits for the read-back (~5 s a step) |
+| `set_method {method}` | 1 | `rbtnMicroscopy*` Select; ~1 s |
+| `set_brightness {value}` | 1 | `sldBrightness<suffix>` of the method on screen (not DF) |
+| `set_exposure {position}` | 1 | AUTO off (`tglbAutoExposure<suffix>`), then `sldExposure<suffix>`; ~3 s |
+| `auto_exposure {on}` | 1 | the AUTO toggle of the method on screen |
+| `set_live {on}` | 1 | the Button holding `btnMenuLive` |
+| `set_autosave {on, folder, name, no_transfer}` | 1 | opens the lazy panels, Save As off while it can be, transfer off, Auto save on, folder, name (focus in / out), closes the panels again |
+| `snap {folder, timeout_s}` | 1 | `btnAcquisitionSnapStart`; done when a new `.dsx` in the folder stops growing; any new window is reported |
+| `autofocus {timeout_s}` | 2 | `btnFocusMenuAF`; done when the AF button is enabled again; DSX-BSW's message (focus not found) is read, OK pressed, reported |
+| `dialogs` / `dismiss {button}` | 0 / 1 | DSX-BSW's message windows: text and buttons; press one |
+
+Every tier 1-2 verb is refused when DSX-BSW's version is not in `profile.dsx.versions`, when DSX-BSW is minimized,
+when Tutorial mode is selected, or when a message window is open (it names it).
+
+### 7.3 A request
+
+`run_studies` validates, writes `<out>/run_<date>_<time>_<id>/` (`request.json`, `studies.json`, `state.json`, one
+folder per study) and starts the runner (`dsxt run-request <folder>`, detached as phnt). The runner:
+
+1. takes the instrument lock (one file in the home folder; taken over only when its holder's process is gone);
+2. preflight: the bridge alive, DSX-BSW reachable, drawn, the tested version, not in Tutorial mode, no message window;
+3. records the set-up it found (zoom, method, brightness, exposure and AUTO, live, Auto save);
+4. **the go-ahead** when a study moves Z (autofocus): one question for the request, answered at the PC (a window
+   the bridge opens in the desktop session), with `dsxt confirm` (the operator over SSH), or in the chat only when
+   `profile.operator.chat_answers` is true; recorded as `go_ahead {answer, answered_in, waited_s}`;
+5. each study: its kind's steps; between every step the `cancel` file is looked for (STOP acts between steps:
+   DSX-BSW's capture and autofocus have no Stop of their own, P1.5);
+6. **restore** what it found (Auto save included), always, also after STOP or an error;
+7. the result per study with `reliable`, `unreliable_because`, `warnings`, `checks`, `execution`, `seconds`.
+
+### 7.4 The checks (image)
+
+| Check | Pass when |
+|---|---|
+| `readback.<setting>` | each setting asked reads back (zoom position, method, brightness, exposure position / AUTO) |
+| `file.written` | one new `.dsx` per capture, stable size |
+| `file.conditions` | its XML agrees: `ObservationMethod`, `OpiticalZoomMagnification` with the zoom table, `ImageDataPerPixelX` (pm) with the table's um per pixel (2 %), brightness (`BFLightBrightnessLevel` in BF), objective |
+| `image.exposure` | under 1 % of the pixels saturated and the mean above 5 % of full scale |
+| `no_dialog` | no new window during the capture (Save As, a message) |
+| `dsx.same_process` | DSX-BSW's process start time unchanged during the request |
+| `no_other_change` | nothing in the state changed that the request did not set (AUTO's own exposure excepted) |
+| `tutorial_off` | Tutorial mode not selected |
+| `focus.found` (focus, autofocus) | no "Focus point was not found." |
+

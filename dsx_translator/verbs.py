@@ -1,0 +1,485 @@
+"""verbs.py: what the bridge does, one small function per verb, found through TABLE.
+
+Bridge.handle() (bridge.py) is the shim: it checks the protocol and the tier, builds a Ctx and calls
+`run(ctx, verb)`. Every verb is the same few moves, each its own helper:
+
+    find (controls.py)  ->  ctx.act(index, op, value)  ->  ctx.wait(predicate)  ->  read back
+
+Tier 0 reads, tier 1 changes the imaging but moves nothing, tier 2 moves (autofocus moves Z). A tier 1-2 verb is
+refused (`guard`) when DSX-BSW is not a tested version, is minimized, is in Tutorial mode, or shows a message
+window (except `dismiss`, which closes one).
+"""
+from __future__ import annotations
+
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from . import PROTOCOL, __version__, controls as C, store, uia
+
+
+# ================================================================ the context of one command
+class Ctx:
+    def __init__(self, bridge, args: dict, deadline: float):
+        self.br, self.b, self.args, self.deadline = bridge, bridge.b, args, deadline
+        self.recs: list[dict] = []
+        self.handles: list = []
+        self.partial = False
+        self.done: list[str] = []
+        self.t0 = time.time()
+        self.every = float(getattr(self.b, "every_s", 0.3))
+        self.settle_scale = float(getattr(self.b, "settle_scale", 1.0))
+
+    def read(self) -> list[dict]:
+        self.recs, self.handles, self.partial, _ = self.br.read_tree()
+        return self.recs
+
+    def state(self) -> dict:
+        return uia.extract_state(self.recs)
+
+    def act(self, i: int, op: str, value=None) -> None:
+        self.b.act(self.handles[i], op, value)
+        r = self.recs[i]
+        self.done.append(f"{time.time() - self.t0:.1f}s {op} {r.get('automation_id') or r.get('name')}"
+                         + ("" if value is None else f" = {value}"))
+
+    def left(self) -> float:
+        return self.deadline - time.time()
+
+    def wait(self, pred: Callable[[list[dict]], bool], timeout: float) -> bool:
+        """Read until pred(records) holds (partial reads never count), timeout or the command's deadline."""
+        end = min(time.time() + timeout, self.deadline)
+        while True:
+            recs = self.read()
+            if not self.partial and pred(recs):
+                return True
+            if time.time() >= end:
+                return False
+            time.sleep(self.every)
+
+    def settle(self, seconds: float) -> None:
+        if seconds * self.settle_scale > 0:
+            time.sleep(min(seconds * self.settle_scale, max(0.0, self.left())))
+        self.read()
+
+
+def _result(ctx: Ctx, **out) -> dict:
+    return {**out, "did": ctx.done, "seconds": round(time.time() - ctx.t0, 2)}
+
+
+# ================================================================ the guard for tier 1-2
+def tested_versions() -> list[str]:
+    from . import profile
+    return profile.load()["dsx"]["versions"]
+
+
+def guard(ctx: Ctx, verb: str) -> None:
+    info = ctx.b.info()
+    if not info.get("reachable"):
+        raise C.ControlError(f"DSX-BSW is not reachable: {info.get('why')}")
+    if info.get("version") not in tested_versions():
+        raise C.ControlError(f"DSX-BSW {info.get('version')} is not a version dsxt was tested on "
+                             f"({', '.join(tested_versions())}): dsxt only reads it")
+    recs = ctx.read()
+    if uia.minimized(recs):
+        raise C.ControlError("DSX-BSW is minimized: restore its window first")
+    if ctx.state().get("tutorial_mode"):
+        raise C.ControlError("DSX-BSW is in Tutorial mode: switch it back to the normal mode first")
+    dlg = C.dialogs(recs)
+    if dlg and verb != "dismiss":
+        raise C.ControlError(f"DSX-BSW shows a message: {dlg[0]['text']!r}: answer it first (dismiss)")
+
+
+# ================================================================ tier 0
+def v_ping(ctx, a):
+    return {"pong": True, "bridge": __version__, "protocol": PROTOCOL, "mode": ctx.b.mode,
+            "session": ctx.b.session(), "dsx": ctx.b.info()}
+
+
+def v_state(ctx, a):
+    t = time.time()
+    recs, _, partial, reads = ctx.br.read_tree()
+    st = uia.extract_state(recs)
+    return {"state": st, "line": uia.state_line(st), "controls": len(recs), "partial": partial,
+            "minimized": uia.minimized(recs), "reads": reads, "read_s": round(time.time() - t, 2),
+            "imaging": C.imaging(recs, st), "dialogs": C.dialogs(recs), "windows": C.windows(recs),
+            "dsx": ctx.b.info()}
+
+
+def v_discover(ctx, a):
+    out = v_state(ctx, a)
+    recs = ctx.br.last_recs
+    out["session"] = ctx.b.session()
+    if a.get("save"):  # the tree can be ~1 MB: written where the caller asked, not in the answer
+        store.write_json(Path(a["save"]), {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), **out, "tree": recs})
+        out["saved"] = str(a["save"])
+    else:
+        out["tree"] = recs
+    return out
+
+
+def v_windows(ctx, a):
+    return {"dsx": ctx.b.info()}
+
+
+def v_dialogs(ctx, a):
+    ctx.read()
+    return {"dialogs": C.dialogs(ctx.recs), "windows": C.windows(ctx.recs)}
+
+
+def v_show_window(ctx, a):
+    """A small window at the PC (the go-ahead question, the STOP button), in this desktop session."""
+    from . import window
+    return window.spawn(a.get("kind", "ask"), a["folder"], simulated=ctx.b.mode == "sim")
+
+
+# ================================================================ sliders
+def _check_range(r: dict, value: float, what: str) -> None:
+    rng = r.get("range") if isinstance(r.get("range"), dict) else {}
+    lo, hi = rng.get("min"), rng.get("max")
+    if lo is not None and hi is not None and not lo <= value <= hi:
+        raise C.ControlError(f"{what} = {value:g}: outside {lo:g}..{hi:g}")
+    if rng.get("readonly"):
+        raise C.ControlError(f"{what}: the slider is read-only now")
+
+
+def _close(v, target: float, tol: float) -> bool:
+    return v is not None and abs(float(v) - float(target)) <= tol
+
+
+def set_slider(ctx: Ctx, aid: str, value: float, tol: float, settle_s: float, timeout: float = 30) -> dict:
+    i = C.one(ctx.recs, aid, aid=aid, type_="Slider", pattern="RangeValue")
+    before = C.slider_value(ctx.recs[i])
+    _check_range(ctx.recs[i], value, aid)
+    if _close(before, value, tol):
+        return {"control": aid, "before": before, "asked": value, "after": before, "reached": True,
+                "changed": False}
+    ctx.act(i, "set_range", value)
+    ok = ctx.wait(lambda recs: _close(C.slider_value(C.by_aid(recs, aid, True)), value, tol), timeout)
+    ctx.settle(settle_s)
+    after = C.slider_value(C.by_aid(ctx.recs, aid, True))
+    return {"control": aid, "before": before, "asked": value, "after": after,
+            "reached": ok and _close(after, value, tol), "changed": True}
+
+
+def _suffix(ctx: Ctx) -> str:
+    return C.light_suffix(ctx.recs)
+
+
+def _label(ctx: Ctx, aid: str) -> str | None:
+    return (C.by_aid(ctx.recs, aid, True) or {}).get("name")
+
+
+def v_set_zoom(ctx, a):
+    out = set_slider(ctx, "sldOverall", float(a["position"]), 0.5, settle_s=1.0, timeout=60)
+    st = ctx.state()
+    return _result(ctx, **out, zoom=st.get("zoom"), view=st.get("view"), label=_label(ctx, "lblOverallValue"))
+
+
+def v_set_brightness(ctx, a):
+    sfx = _suffix(ctx)
+    if not C.first(ctx.recs, aid="sldBrightness" + sfx):
+        raise C.ControlError(f"this method ({sfx}) has no brightness slider (DF's light is a ring: P1.11)")
+    out = set_slider(ctx, "sldBrightness" + sfx, float(a["value"]), 50, settle_s=0.5)
+    return _result(ctx, **out, label=_label(ctx, "lblBrightnessValue" + sfx))
+
+
+# ================================================================ toggles
+def set_toggle(ctx: Ctx, i: int, want: bool, aid: str | None = None, timeout: float = 15) -> dict:
+    """Toggle control i to `want`; aid (or the control's own) finds it again after each read."""
+    r = ctx.recs[i]
+    find = (lambda recs: C.by_aid(recs, aid, True)) if aid else None
+    before = C.toggle_on(r)
+    if before == want:
+        return {"before": before, "after": before, "changed": False, "reached": True}
+    if not r.get("enabled"):
+        return {"before": before, "after": before, "changed": False, "reached": False, "disabled": True}
+    ctx.act(i, "toggle")
+    ok = ctx.wait(lambda recs: C.toggle_on(find(recs)) == want, timeout) if find else True
+    after = C.toggle_on(find(ctx.recs)) if find else None
+    return {"before": before, "after": after, "changed": True, "reached": ok}
+
+
+def auto_exposure(ctx: Ctx, want: bool) -> dict:
+    aid = "tglbAutoExposure" + _suffix(ctx)
+    i = C.one(ctx.recs, "AUTO exposure", aid=aid, pattern="Toggle")
+    return {"control": aid, **set_toggle(ctx, i, want, aid)}
+
+
+def v_auto_exposure(ctx, a):
+    out = auto_exposure(ctx, bool(a.get("on", True)))
+    ctx.settle(2.0)
+    lab = _label(ctx, "lblExposureValue" + _suffix(ctx))
+    return _result(ctx, **out, label=lab, ms=C.exposure_ms(lab))
+
+
+def v_set_exposure(ctx, a):
+    auto = auto_exposure(ctx, False)
+    if not auto["reached"]:
+        raise C.ControlError("AUTO exposure did not turn off")
+    sfx = _suffix(ctx)
+    out = set_slider(ctx, "sldExposure" + sfx, float(a["position"]), 0.5, settle_s=3.0)
+    lab = _label(ctx, "lblExposureValue" + sfx)
+    return _result(ctx, **out, auto=auto, label=lab, ms=C.exposure_ms(lab))
+
+
+def v_set_live(ctx, a):
+    i = C.live_button(ctx.recs)
+    want = bool(a.get("on", True))
+    before = C.toggle_on(ctx.recs[i])
+    if before == want:
+        return _result(ctx, before=before, after=before, changed=False, reached=True)
+    ctx.act(i, "toggle")
+    ok = ctx.wait(lambda recs: C.toggle_on(recs[C.live_button(recs)]) == want, 15)
+    return _result(ctx, before=before, after=C.toggle_on(ctx.recs[C.live_button(ctx.recs)]), changed=True,
+                   reached=ok)
+
+
+def v_set_method(ctx, a):
+    m = a["method"]
+    i = C.method_radio(ctx.recs, m)
+    aid = C.METHOD_RADIOS[m]
+    before = C.imaging(ctx.recs, ctx.state()).get("method")
+    if ctx.recs[i].get("selected"):
+        return _result(ctx, method=m, before=before, changed=False, reached=True, suffix=_suffix(ctx))
+    ctx.act(i, "select")
+    ok = ctx.wait(lambda recs: bool((C.first(recs, aid=aid, where="frmSpeculum") or {}).get("selected")), 20)
+    ctx.settle(1.0)
+    return _result(ctx, method=m, before=before, changed=True, reached=ok, suffix=_suffix(ctx))
+
+
+# ================================================================ Auto save (lazy panels)
+def _expand(ctx: Ctx, panel: str) -> bool:
+    r = C.expander(ctx.recs, panel)
+    if r is None or r.get("expand") != "collapsed":
+        return False
+    i = C.one(ctx.recs, panel, aid=C.EXPANDERS[panel], pattern="ExpandCollapse")
+    ctx.act(i, "expand")
+    ctx.wait(lambda recs: (C.expander(recs, panel) or {}).get("expand") == "expanded"
+             and (panel != "page" or C.built(recs, "page")), 8)
+    return True
+
+
+def open_panels(ctx: Ctx, panels: list[str]) -> list[str]:
+    """Opens the acquisition settings page, then each section (DSX-BSW builds them when first opened)."""
+    opened = [p for p in ["page"] + panels if _expand(ctx, p)]
+    ctx.wait(lambda recs: all(C.built(recs, p) for p in panels), 8)
+    return opened
+
+
+def close_panels(ctx: Ctx, opened: list[str]) -> None:
+    for p in reversed(opened):
+        r = C.expander(ctx.read(), p)
+        hits = C.find(ctx.recs, aid=C.EXPANDERS[p], pattern="ExpandCollapse")
+        if r and r.get("expand") == "expanded" and len(hits) == 1:
+            try:
+                ctx.act(hits[0], "collapse")
+            except Exception:  # noqa: BLE001  (a panel left open is cosmetic)
+                pass
+
+
+def _box(ctx: Ctx, aid: str | None = None, name: str | None = None) -> int:
+    crit = {"aid": aid} if aid else {"name": name, "type_": "CheckBox"}
+    return C.one(ctx.recs, aid or name, pattern="Toggle", enabled=None, **crit)
+
+
+def set_box(ctx: Ctx, want: bool | None, aid: str | None = None, name: str | None = None) -> dict | None:
+    if want is None:
+        return None
+    i = _box(ctx, aid, name)
+    out = set_toggle(ctx, i, want, aid)
+    if not aid and out["changed"]:
+        ctx.wait(lambda recs: C.toggle_on(recs[_box(ctx, None, name)]) == want, 10)
+        out["after"] = C.toggle_on(ctx.recs[_box(ctx, None, name)])
+        out["reached"] = out["after"] == want
+    return out
+
+
+def set_text(ctx: Ctx, aid: str, text: str, focus_out: str | None = None, timeout: float = 10) -> dict:
+    """SetValue; with focus_out, focus in first and move the focus to that control after (round 7: the file name
+    holds only so; the folder holds with SetValue alone)."""
+    i = C.one(ctx.recs, aid, aid=aid, pattern="Value")
+    before = ctx.recs[i].get("value")
+    if before == text:
+        return {"before": before, "after": before, "changed": False, "reached": True}
+    if focus_out:
+        ctx.act(i, "focus")
+    ctx.act(i, "set_value", text)
+    if focus_out:
+        ctx.act(C.one(ctx.recs, focus_out, aid=focus_out), "focus")
+    ok = ctx.wait(lambda recs: (C.by_aid(recs, aid) or {}).get("value") == text, timeout)
+    return {"before": before, "after": (C.by_aid(ctx.recs, aid) or {}).get("value"), "changed": True,
+            "reached": ok}
+
+
+def autosave_now(recs: list[dict]) -> dict:
+    """Auto save as the panels show it (they must be built)."""
+    box = C.first(recs, type_="CheckBox", name=C.AUTOSAVE_BOX, on_screen=False)
+    out = {"on": C.toggle_on(box), "folder": (C.by_aid(recs, "txtAutoSaveFolder") or {}).get("value"),
+           "name": (C.by_aid(recs, "txtAutoSaveFileName") or {}).get("value"),
+           "counter": (C.by_aid(recs, "txtAutoSaveFileCounter") or {}).get("value")}
+    nt = [C.toggle_on(C.by_aid(recs, a)) for a in C.NO_TRANSFER]
+    out["no_transfer"] = nt[0] if nt[0] == nt[1] else None
+    sa = C.by_aid(recs, C.SAVEAS)
+    out["saveas"] = C.toggle_on(sa)
+    out["saveas_enabled"] = bool(sa and sa.get("enabled"))
+    return out
+
+
+def v_set_autosave(ctx, a):
+    """on, folder, name; no_transfer (true: no analysis software after each capture), saveas (false: the Save As
+    dialog off while it can be, i.e. before Auto save is on). A key left out or null is left as it is."""
+    opened = open_panels(ctx, ["autosave", "transfer", "saveas"])
+    try:
+        before = autosave_now(ctx.recs)
+        done = {"no_transfer": [set_box(ctx, a.get("no_transfer"), aid=x) for x in C.NO_TRANSFER]}
+        # Save As is greyed while Auto save is on (round 7): changed before Auto save turns on, after it turns off
+        if a.get("on") is False:
+            done["on"] = set_box(ctx, False, name=C.AUTOSAVE_BOX)
+        if a.get("saveas") is not None and C.toggle_on(C.by_aid(ctx.recs, C.SAVEAS)) != a["saveas"]:
+            done["saveas"] = set_box(ctx, a["saveas"], aid=C.SAVEAS)
+        if a.get("on"):
+            done["on"] = set_box(ctx, True, name=C.AUTOSAVE_BOX)
+        if a.get("on"):
+            ctx.wait(lambda recs: bool((C.by_aid(recs, "txtAutoSaveFolder", True) or {}).get("enabled")), 10)
+            if a.get("folder"):
+                done["folder"] = set_text(ctx, "txtAutoSaveFolder", str(a["folder"]))
+            if a.get("name") is not None:
+                done["name"] = set_text(ctx, "txtAutoSaveFileName", str(a["name"]), focus_out="txtAutoSaveFolder")
+        after = autosave_now(ctx.read())
+    finally:
+        close_panels(ctx, opened)
+    return _result(ctx, before=before, after=after, steps=done, opened=opened, ok=_autosave_ok(a, after))
+
+
+def _autosave_ok(a: dict, after: dict) -> bool:
+    same = lambda x, y: os.path.normcase(str(x or "")).rstrip("\\/") == os.path.normcase(str(y or "")).rstrip("\\/")
+    ok = a.get("on") is None or after["on"] == a["on"]
+    if a.get("on") and a.get("folder"):
+        ok = ok and same(after["folder"], a["folder"])
+    if a.get("on") and a.get("name") is not None:
+        ok = ok and after["name"] == a["name"]
+    if a.get("no_transfer") is not None:
+        ok = ok and after["no_transfer"] == a["no_transfer"]
+    return ok
+
+
+# ================================================================ capture
+def dsx_files(folder: Path) -> dict[str, int]:
+    try:
+        return {e.name: e.stat().st_size for e in os.scandir(folder) if e.name.lower().endswith(".dsx")}
+    except OSError:
+        return {}
+
+
+def wait_new_file(ctx: Ctx, folder: Path, before: dict, timeout: float, stable_s: float) -> str | None:
+    """A new .dsx in the folder whose size has stopped changing for stable_s."""
+    end = min(time.time() + timeout, ctx.deadline)
+    seen: dict[str, tuple[int, float]] = {}
+    while time.time() < end:
+        for n, size in dsx_files(folder).items():
+            if n in before and before[n] == size:
+                continue
+            if seen.get(n, (None,))[0] != size:
+                seen[n] = (size, time.time())
+            elif size > 0 and time.time() - seen[n][1] >= stable_s:
+                return n
+        time.sleep(0.1)
+    return None
+
+
+def v_snap(ctx, a):
+    folder = Path(a["folder"])
+    before, wins = dsx_files(folder), C.windows(ctx.recs)
+    i = C.one(ctx.recs, "2D capture", aid="btnAcquisitionSnapStart", pattern="Invoke")
+    ctx.act(i, "invoke")
+    t = time.time()
+    name = wait_new_file(ctx, folder, before, float(a.get("timeout_s", 90)), float(a.get("stable_s", 2.0)))
+    secs = round(time.time() - t, 2)
+    ctx.read()
+    new_windows = sorted(set(C.windows(ctx.recs)) - set(wins))
+    return _result(ctx, file=str(folder / name) if name else None, to_file_s=secs, new_windows=new_windows,
+                   dialogs=C.dialogs(ctx.recs))
+
+
+# ================================================================ autofocus (tier 2: moves Z)
+def _af_done(seen: dict):
+    def pred(recs):
+        af = C.by_aid(recs, "btnFocusMenuAF", True) or {}
+        if not af.get("enabled"):
+            seen["disabled"] = True
+        return bool(C.dialogs(recs)) or (af.get("enabled") and (seen.get("disabled")
+                                                                 or time.time() - seen["t"] > seen["min_s"]))
+    return pred
+
+
+def dismiss(ctx: Ctx, button: str = "cmdFirst") -> dict:
+    dlg = C.dialogs(ctx.recs)
+    if not dlg:
+        return {"dismissed": False, "why": "no message window"}
+    kids = C.descendants(ctx.recs, dlg[0]["index"])
+    hit = [k for k in kids if ctx.recs[k].get("automation_id") == button and ctx.recs[k].get("enabled")]
+    if len(hit) != 1:
+        raise C.ControlError(f"the message window's {button}: {len(hit)} found")
+    ctx.act(hit[0], "invoke")
+    ok = ctx.wait(lambda recs: not C.dialogs(recs), 10)
+    return {"dismissed": ok, "text": dlg[0]["text"], "button": dlg[0]["buttons"].get(button)}
+
+
+def v_dismiss(ctx, a):
+    return _result(ctx, **dismiss(ctx, a.get("button", "cmdFirst")))
+
+
+def v_autofocus(ctx, a):
+    z0 = ctx.state().get("z")
+    i = C.one(ctx.recs, "AF", aid="btnFocusMenuAF", pattern="Invoke")
+    ctx.act(i, "invoke")
+    seen = {"t": time.time(), "min_s": 3.0 * ctx.settle_scale}
+    ended = ctx.wait(_af_done(seen), float(a.get("timeout_s", 60)))
+    dlg = C.dialogs(ctx.recs)
+    msg = dlg[0]["text"] if dlg else None
+    closed = dismiss(ctx) if dlg and a.get("dismiss", True) else None
+    ctx.settle(1.0)
+    z1 = ctx.state().get("z")
+    return _result(ctx, ended=ended, z_before=z0, z_after=z1, message=msg, found=ended and not msg,
+                   dismissed=closed)
+
+
+# ================================================================ the table: the only verbs there are
+@dataclass(frozen=True)
+class Verb:
+    tier: int
+    allowance_s: float
+    fn: Callable
+    reads_first: bool = True     # read the tree before the verb (tier 1-2 read it in the guard anyway)
+
+
+TABLE: dict[str, Verb] = {
+    "ping": Verb(0, 5, v_ping, False),
+    "state": Verb(0, 60, v_state, False),
+    "discover": Verb(0, 120, v_discover, False),
+    "windows": Verb(0, 10, v_windows, False),
+    "dialogs": Verb(0, 30, v_dialogs, False),
+    "show_window": Verb(0, 10, v_show_window, False),
+    "set_zoom": Verb(1, 90, v_set_zoom),
+    "set_method": Verb(1, 40, v_set_method),
+    "set_brightness": Verb(1, 40, v_set_brightness),
+    "set_exposure": Verb(1, 60, v_set_exposure),
+    "auto_exposure": Verb(1, 40, v_auto_exposure),
+    "set_live": Verb(1, 30, v_set_live),
+    "set_autosave": Verb(1, 120, v_set_autosave),
+    "snap": Verb(1, 150, v_snap),
+    "dismiss": Verb(1, 30, v_dismiss),
+    "autofocus": Verb(2, 120, v_autofocus),
+}
+
+
+def run(ctx: Ctx, verb: str) -> dict:
+    v = TABLE[verb]
+    if v.tier >= 1:
+        guard(ctx, verb)
+    elif v.reads_first:
+        ctx.read()
+    return v.fn(ctx, ctx.args)

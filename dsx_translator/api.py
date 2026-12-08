@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import platform
 import sys
+import threading
 import time
+from pathlib import Path
 
-from . import PHASE, PROTOCOL, __version__, bridge_client, config, format as fmt, plan, profile, store
+from . import (PHASE, PROTOCOL, __version__, bridge_client, config, format as fmt, goahead, lock, plan, profile,
+               requests, runner, store)
 
 
 def status() -> dict:
@@ -138,3 +141,116 @@ def profile_show() -> dict:
 def profile_default() -> dict:
     p = profile.save(profile.default())
     return {"ok": True, "saved": str(p), "note": "the built-in defaults, not reviewed"}
+
+
+# ================================================================ phase 2: requests
+def _runnable(v: dict) -> list[str]:
+    return [f"{n}: {r['kind']} runs from phase {r['runs_from_phase']} (this is phase {PHASE})"
+            for n, r in v["studies"].items() if r.get("runs_from_phase", 99) > PHASE]
+
+
+def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = False) -> dict:
+    """Validate, write the request folder, start its runner; return within wait_s with the progress so far."""
+    v = validate(studies)
+    errors = ([f"{n}: {e}" for n, r in v.get("studies", {}).items() for e in r.get("errors", [])]
+              + v.get("errors", []) + (_runnable(v) if v.get("studies") else []))
+    if errors:
+        return {"ok": False, "started": False, "errors": errors, "validation": v}
+    held = lock.holder()
+    if held and lock.pid_alive(held.get("pid")):
+        return {"ok": False, "started": False, "errors": [f"the instrument is busy with request "
+                                                          f"{held.get('request')}: wait, or cancel it"]}
+    f = requests.create(studies, v["order"], by)
+    if inline:      # tests and the simulator: the runner in a thread of this process
+        threading.Thread(target=runner.run, args=(f,), daemon=True).start()
+        how = "in this process (inline)"
+    else:
+        how = runner.spawn(f)
+    out = study_status(f.name[4:], wait_s=wait_s, _since_queued=True)
+    return {"ok": True, "started": True, "request": f.name[4:], "runner": how, **out}
+
+
+def _summary(res: dict) -> dict:
+    keep = ("complete", "reliable", "unreliable_because", "skipped", "error", "seconds", "setup", "focus", "files",
+            "after")
+    out = {k: res.get(k) for k in keep if res.get(k) is not None}
+    if "files" in out:
+        out["files"] = [{"file": f["file"], "png": (f.get("png") or {}).get("path"),
+                         "conditions": {k: f["conditions"].get(k) for k in ("ObservationMethod", "zoom", "pixel_um",
+                                                                            "Zposition", "stage_x_um", "stage_y_um")},
+                         "image": f.get("image")} for f in out["files"]]
+    out["checks_failed"] = [c for c in res.get("checks", []) if c.get("pass") is False]
+    out["checks_passed"] = sum(1 for c in res.get("checks", []) if c.get("pass") is True)
+    return out
+
+
+def study_status(request: str, wait_s: float = 0, _since_queued: bool = False) -> dict:
+    """Results or progress; waits up to wait_s (<= 50) for the request to finish or to ask a question."""
+    f = requests.find(request)
+    if not f:
+        return {"ok": False, "errors": [f"request {request!r} not found (jobs lists them)"]}
+    end = time.time() + min(float(wait_s or 0), 50)
+    while True:
+        st = requests.state(f)
+        q = goahead.pending(f)
+        if st.get("state") in requests.FINISHED or q or time.time() >= end:
+            break
+        time.sleep(0.2)
+    out = {"ok": True, "request": f.name[4:], "state": st.get("state"), "stage": st.get("stage"),
+           "study": st.get("study"), "study_index": st.get("study_index"), "studies": st.get("studies"),
+           "eta_s": st.get("eta_s"), "error": st.get("error"), "folder": str(f)}
+    if q:
+        op = profile.load()["operator"]
+        where = ["the window at the PC" if op.get("window") else None, f"dsxt confirm {f.name[4:]} yes|no",
+                 "the chat (confirm, with the person's own answer)" if op.get("chat_answers") else None]
+        out["awaiting_confirmation"] = {"question_id": q["id"], "question": q["text"],
+                                        "answer_in": [w for w in where if w]}
+    if st.get("state") in requests.FINISHED:
+        out.update({k: st.get(k) for k in ("restored", "go_ahead", "stopped_from", "seconds")})
+        out["results"] = {n: _summary(requests.result(f, n)) for n in requests.request(f).get("order", [])
+                          if requests.result(f, n)}
+    return out
+
+
+def confirm(request: str, answer: str, question_id: str | None = None, by: str = "chat") -> dict:
+    """The person's own answer to the go-ahead. From the chat only when profile operator.chat_answers is on."""
+    f = requests.find(request)
+    if not f:
+        return {"ok": False, "errors": [f"request {request!r} not found"]}
+    if by == "chat" and not profile.load()["operator"].get("chat_answers"):
+        return {"ok": False, "errors": ["answers from the chat are off on this instrument (profile "
+                                        "operator.chat_answers): the person answers in the window at the PC or with "
+                                        f"dsxt confirm {f.name[4:]} yes|no"]}
+    return goahead.answer(f, question_id, answer, by)
+
+
+def cancel(request: str, by: str = "chat") -> dict:
+    """STOP: the runner stops between steps, restores the set-up and keeps partial results."""
+    f = requests.find(request)
+    if not f:
+        return {"ok": False, "errors": [f"request {request!r} not found"]}
+    if requests.state(f).get("state") in requests.FINISHED:
+        return {"ok": True, "note": "the request had already ended", "state": requests.state(f).get("state")}
+    return {"ok": True, "stop": requests.cancel(f, by)}
+
+
+def jobs(n: int = 10) -> dict:
+    rows = []
+    for f in requests.recent(n):
+        st, rq = requests.state(f), requests.request(f)
+        rows.append({"request": f.name[4:], "state": st.get("state"), "by": rq.get("by"), "user": rq.get("user"),
+                     "studies": rq.get("order"), "created": rq.get("created")})
+    return {"ok": True, "holder": lock.holder() or None, "requests": rows}
+
+
+def get_image(request: str, study: str, index: int = 0) -> dict:
+    """The PNG of a study's image (index among its captures): its path, for the MCP server to send as an image."""
+    f = requests.find(request)
+    res = requests.result(f, study) if f else {}
+    files = res.get("files") or []
+    if not files or index >= len(files):
+        return {"ok": False, "errors": [f"no image {index} in {request}/{study} (images: true makes PNGs)"]}
+    png = (files[index].get("png") or {}).get("path")
+    if not png or not Path(png).exists():
+        return {"ok": False, "errors": [f"{request}/{study} has no PNG: ask with images: true"]}
+    return {"ok": True, "path": png, "file": files[index]["file"]}

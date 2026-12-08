@@ -11,12 +11,12 @@ def test_ping_state_discover(sim_bridge):
     r = bc.call("ping")
     assert r["pong"] and r["mode"] == "sim" and r["protocol"] == PROTOCOL
     s = bc.call("state")
-    assert s["controls"] == 153 and not s["partial"]
+    assert s["controls"] == 155 and not s["partial"]
     assert s["state"]["objective"] == "DSX10-SXLOB3X" and s["state"]["z"] == 50500.0
     path = config.discovery_dir() / "d.json"
     d = bc.call("discover", {"save": str(path)})
     assert d["saved"] == str(path) and "tree" not in d
-    assert len(store.read_json(path)["tree"]) == 153
+    assert len(store.read_json(path)["tree"]) == 155
 
 
 def test_heartbeat_says_dsx_and_state(sim_bridge):
@@ -29,7 +29,7 @@ def test_partial_read_is_read_again(sim_bridge):
     bc.call("state")                      # a full read first: the reference size
     sim_bridge.b.fault("busy", 2)         # the next two reads come back with 5 controls
     s = bc.call("state")
-    assert not s["partial"] and s["reads"] == 3 and s["controls"] == 153
+    assert not s["partial"] and s["reads"] == 3 and s["controls"] == 155
 
 
 def test_still_busy_is_reported_partial(sim_bridge):
@@ -39,9 +39,10 @@ def test_still_busy_is_reported_partial(sim_bridge):
     assert s["partial"] and s["controls"] == 5
 
 
-@pytest.mark.parametrize("verb", ["snap", "set_zoom", "nonsense"])
-def test_unknown_or_later_verbs_refused_and_bridge_keeps_serving(sim_bridge, verb):
-    with pytest.raises(bc.BridgeError, match="unknown verb"):
+@pytest.mark.parametrize("verb,said", [("nonsense", "unknown verb"), ("set_zoom", "position"),
+                                       ("snap", "folder")])
+def test_bad_verbs_refused_and_bridge_keeps_serving(sim_bridge, verb, said):
+    with pytest.raises(bc.BridgeError, match=said):
         bc.call(verb)
     assert bc.call("ping")["pong"]
 
@@ -63,7 +64,7 @@ def test_missing_dsx_is_an_answer_not_a_crash(sim_bridge):
     with pytest.raises(bc.BridgeError, match="not running"):
         bc.call("state")
     sim_bridge.b.fault("missing", False)
-    assert bc.call("state")["controls"] == 153
+    assert bc.call("state")["controls"] == 155
 
 
 def test_no_bridge():

@@ -226,77 +226,101 @@ def _num(s):
     return safe(lambda: float(s.replace(",", "")))
 
 
-def extract_state(recs):
-    """The instrument as DSX-BSW shows it, from the on-screen controls."""
-    on = [r for r in recs if not r.get("offscreen") and r.get("enabled") is not None]
-    st = {"window": recs[0].get("window") if recs else None}
+def _texts(on, where):
+    """The on-screen texts inside `where`, in tree order, without immediate repeats (a Text and its child)."""
+    out = []
+    for r in on:
+        n = (r.get("name") or "").strip()
+        if r.get("type") == "Text" and n and where in (r.get("path") or "") and (not out or out[-1] != n):
+            out.append(n)
+    return out
 
-    def texts(where):
-        out = []
-        for r in on:
-            n = (r.get("name") or "").strip()
-            if r.get("type") == "Text" and n and where in (r.get("path") or "") \
-                    and (not out or out[-1] != n):
-                out.append(n)
-        return out
-    obj = [n for n in texts("frmLensSetting") if n.startswith("DSX")]
-    st["objective"] = obj[0] if obj else None
-    sb = texts("frmStatusBar")
-    st["status_bar"] = sb
+
+STATUS_PATTERNS = [
+    (r"\(X,Y\):\(\s*([-+\d.,]+)\s*,\s*([-+\d.,]+)\s*\)\s*(\S+)",
+     lambda m: {"stage_xy": [_num(m.group(1)), _num(m.group(2))], "stage_xy_unit": m.group(3)}),
+    (r"View:\s*([\d.,]+)\s*[x\u00d7]\s*([\d.,]+)\s*(\S+)",
+     lambda m: {"view": [_num(m.group(1)), _num(m.group(2))], "view_unit": m.group(3)}),
+    (r"Zoom:\s*x?([\d.]+)", lambda m: {"zoom": _num(m.group(1))}),
+    (r"Rotate:\s*([-\d.]+)", lambda m: {"rotate_deg": _num(m.group(1))}),
+]
+
+
+def status_bar(sb):
+    """The status bar's texts -> stage XY, view, zoom, rotation, and Z (a bare number followed by its unit)."""
+    st = {}
     for k, n in enumerate(sb):
-        m = re.match(r"\(X,Y\):\(\s*([-+\d.,]+)\s*,\s*([-+\d.,]+)\s*\)\s*(\S+)", n)
-        if m:
-            st["stage_xy"] = [_num(m.group(1)), _num(m.group(2))]
-            st["stage_xy_unit"] = m.group(3)
-        m = re.match(r"View:\s*([\d.,]+)\s*[x\u00d7]\s*([\d.,]+)\s*(\S+)", n)
-        if m:
-            st["view"] = [_num(m.group(1)), _num(m.group(2))]
-            st["view_unit"] = m.group(3)
-        m = re.match(r"Zoom:\s*x?([\d.]+)", n)
-        if m:
-            st["zoom"] = _num(m.group(1))
-        m = re.match(r"Rotate:\s*([-\d.]+)", n)
-        if m:
-            st["rotate_deg"] = _num(m.group(1))
+        for pat, conv in STATUS_PATTERNS:
+            m = re.match(pat, n)
+            if m:
+                st.update(conv(m))
         if re.fullmatch(r"-?[\d.,]+", n) and k + 1 < len(sb) and not re.search(r"\d", sb[k + 1]):
-            st["z"] = _num(n)          # a bare number followed by its unit: Z
-            st["z_unit"] = sb[k + 1]
-    radios, toggles, labels, combos, sliders, busy = {}, {}, {}, {}, {}, []
+            st.update(z=_num(n), z_unit=sb[k + 1])
+    return st
+
+
+def _kind_of(r):
+    """Which group of the state an on-screen control with an id belongs to, if any."""
+    aid = r.get("automation_id") or ""
+    if r.get("type") == "RadioButton" and r.get("selected"):
+        return "selected", r.get("name")
+    if "toggle" in r and aid != "HeaderSite":
+        return "toggles", r["toggle"]
+    if r.get("type") == "Text" and aid.startswith("lbl") and re.search(r"\d", r.get("name") or ""):
+        return "labels", r.get("name")
+    if r.get("type") == "ComboBox" and r.get("selection"):
+        return "combos", [s.strip() for s in r["selection"]]
+    if r.get("type") == "Slider" and isinstance(r.get("range"), dict):
+        return "sliders", r["range"].get("value")
+    return None, None
+
+
+def controls_state(on):
+    out = {"selected": {}, "toggles": {}, "labels": {}, "combos": {}, "sliders": {}, "cancel_buttons_on_screen": []}
     for r in on:
         aid = r.get("automation_id") or ""
         if not aid:
             continue
-        if r.get("type") == "RadioButton" and r.get("selected"):
-            radios[aid] = r.get("name")
-        elif "toggle" in r and aid not in ("HeaderSite",):
-            toggles[aid] = r["toggle"]
-        elif r.get("type") == "Text" and aid.startswith("lbl") and re.search(r"\d", r.get("name") or ""):
-            labels[aid] = r.get("name")
-        elif r.get("type") == "ComboBox" and r.get("selection"):
-            combos[aid] = [s.strip() for s in r["selection"]]
-        elif r.get("type") == "Slider" and isinstance(r.get("range"), dict):
-            sliders[aid] = r["range"].get("value")
+        group, value = _kind_of(r)
+        if group:
+            out[group][aid] = value
         if aid.endswith("Cancel") and r.get("enabled"):
-            busy.append(aid)
-    st.update({"selected": radios, "toggles": toggles, "labels": labels,
-               "combos": combos, "sliders": sliders, "cancel_buttons_on_screen": busy})
-    au = {}
-    for r in recs:  # on screen or not: the Auto save panel is usually collapsed
+            out["cancel_buttons_on_screen"].append(aid)
+    return out
+
+
+AUTOSAVE_FIELDS = {"txtAutoSaveFolder": "folder", "txtAutoSaveFileName": "name", "txtAutoSaveFileCounter": "counter"}
+
+
+def offscreen_state(recs):
+    """Auto save (its panel is usually collapsed), LIVE (the Button holding btnMenuLive) and Tutorial mode, read on
+    screen or not."""
+    st, au = {}, {}
+    for r in recs:
         a = r.get("automation_id") or ""
         if r.get("type") == "CheckBox" and r.get("name") == "Enable auto save":
             au["on"] = r.get("toggle") == "on"
-        elif a == "txtAutoSaveFolder":
-            au["folder"] = r.get("value")
-        elif a == "txtAutoSaveFileName":
-            au["name"] = r.get("value")
-        elif a == "txtAutoSaveFileCounter":
-            au["counter"] = r.get("value")
+        elif a in AUTOSAVE_FIELDS:
+            au[AUTOSAVE_FIELDS[a]] = r.get("value")
         elif a == "btnMenuLive" and r["parent"] >= 0 and "toggle" in recs[r["parent"]]:
             st["live"] = recs[r["parent"]]["toggle"] == "on"
         elif a == "tbiMainPanelEasy" and "selected" in r:
             st["tutorial_mode"] = bool(r["selected"])  # round 1: selecting it switches DSX-BSW's whole UI
     if au:
         st["autosave"] = au
+    return st
+
+
+def extract_state(recs):
+    """The instrument as DSX-BSW shows it, from the on-screen controls."""
+    on = [r for r in recs if not r.get("offscreen") and r.get("enabled") is not None]
+    obj = [n for n in _texts(on, "frmLensSetting") if n.startswith("DSX")]
+    sb = _texts(on, "frmStatusBar")
+    st = {"window": recs[0].get("window") if recs else None, "objective": obj[0] if obj else None,
+          "status_bar": sb}
+    st.update(status_bar(sb))
+    st.update(controls_state(on))
+    st.update(offscreen_state(recs))
     return st
 
 

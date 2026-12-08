@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from . import config, optics
+
 KINDS = {
     "image": {"phase": 2, "blocks": ["sample", "setup", "acquire", "expect", "images", "order"],
               "what": "a 2D image at the current spot (the stage is not moved), with the set-up asked; optionally "
@@ -32,11 +34,15 @@ BLOCKS = {
     "sample": {"name": ("str", "what the sample is"), "notes": ("str", "anything the operator should know"),
                "sensitive": ("bool", "lowers the light cap (profile limits.brightness_max / 2)")},
     "setup": {
-        "zoom_position": ("int", "DSX-BSW's zoom slider position (profile zoom.positions); left out: as it is"),
+        "zoom_position": ("int", "DSX-BSW's zoom slider position 0-15 (profile zoom.table); left out: as it is"),
+        "zoom": ("num", "the zoom factor as DSX-BSW's status bar shows it (x1.0 ... x10.0, one of profile "
+                        "zoom.table); instead of zoom_position"),
         "method": ("enum:methods", "observation method; left out: as it is"),
         "brightness": ("num", "the light's level (profile brightness.min..max, step); left out: as it is"),
         "exposure": ("auto|num", "\"auto\" (DSX-BSW's AE) or the exposure slider position (profile exposure.slider); "
                                  "left out: as it is"),
+        "exposure_ms": ("num", "the exposure in ms (AUTO off), turned into a slider position with profile "
+                               "exposure.table; instead of exposure"),
     },
     "acquire": {"autofocus": ("bool", "DSX-BSW's autofocus before the image (moves Z); default false"),
                 "count": ("int", "images in a row at the spot (1..10); default 1")},
@@ -57,7 +63,7 @@ TOP = {"kind", "sample", "setup", "acquire", "focus", "efi", "series", "move", "
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 EXAMPLE = {
     "1_overview": {"kind": "image", "sample": {"name": "solder joint"},
-                   "setup": {"zoom_position": 0, "method": "BF", "exposure": "auto"},
+                   "setup": {"zoom": 1.0, "method": "BF", "exposure": "auto"},
                    "acquire": {"autofocus": True}, "images": True},
     "2_focus": {"kind": "focus", "focus": {"method": "auto"}},
 }
@@ -79,8 +85,12 @@ def describe(prof: dict) -> dict:
                        "stage; Z from the operator's focus. A setup key left out keeps what DSX-BSW has (recorded "
                        "in the result).",
         "this_instrument": {"objectives": prof["objectives"], "methods": prof["methods"],
-                            "zoom_positions": prof["zoom"]["positions"], "brightness": prof["brightness"],
-                            "exposure_slider": prof["exposure"]["slider"], "limits": prof["limits"]},
+                            "zoom": [{k: r[k] for k in ("position", "zoom", "view_um", "pixel_um")}
+                                     for r in prof["zoom"]["table"]],
+                            "brightness": prof["brightness"], "brightness_note": "not in DF (its light is a ring)",
+                            "exposure_slider": prof["exposure"]["slider"],
+                            "exposure_ms": list(optics.ms_range(prof["exposure"]["table"])),
+                            "limits": prof["limits"]},
         "example": EXAMPLE,
     }
 
@@ -103,76 +113,128 @@ def _type_ok(t: str, v, prof: dict) -> str | None:
     return None
 
 
+def _top_keys(kind: str, st: dict) -> list[str]:
+    allowed = set(KINDS[kind]["blocks"]) | {"kind"}
+    errs = []
+    for k in st:
+        if k not in TOP:
+            errs.append(f"{k}: not a study key; a {kind} study takes {', '.join(sorted(allowed))}")
+        elif k not in allowed:
+            errs.append(f"{k}: a {kind} study does not take it; it takes {', '.join(sorted(allowed))}")
+    return errs
+
+
+def _block_keys(kind: str, st: dict, prof: dict) -> list[str]:
+    errs = []
+    for blk, keys in BLOCKS.items():
+        if blk not in st or blk not in KINDS[kind]["blocks"]:
+            continue
+        if not isinstance(st[blk], dict):
+            errs.append(f"{blk}: an object with {', '.join(keys)}")
+            continue
+        for k, v in st[blk].items():
+            bad = f"unknown; {blk} takes {', '.join(keys)}" if k not in keys else _type_ok(keys[k][0], v, prof)
+            if bad:
+                errs.append(f"{blk}.{k}: {bad}" if k not in keys else f"{blk}.{k} = {v!r}: {bad}")
+    return errs
+
+
+def _acquire(kind: str, st: dict, prof: dict) -> tuple[list[str], list[str]]:
+    acq = st.get("acquire") if isinstance(st.get("acquire"), dict) else {}
+    errs, warns = [], []
+    cnt = acq.get("count", 1)
+    if isinstance(cnt, int) and not 1 <= cnt <= 10:
+        errs.append(f"acquire.count = {cnt}: 1..10")
+    if (acq.get("autofocus") or kind == "focus") and not prof["limits"].get("z_travel_um"):
+        msg = ("autofocus moves Z (round 7: 2225 um one way and back): profile limits.z_travel_um is 0; a person "
+               "sets it (dsxt profile set limits.z_travel_um 3000)")
+        (warns if config.simulated() else errs).append(msg)
+    return errs, warns
+
+
+def _other(kind: str, st: dict) -> list[str]:
+    errs = []
+    if kind == "focus" and not isinstance(st.get("focus"), dict):
+        errs.append("focus: {\"method\": \"auto\"}")
+    exp = st.get("expect")
+    if exp is not None and not (isinstance(exp, list) and all(isinstance(e, dict) and "quantity" in e
+                                                               and "value" in e for e in exp)):
+        errs.append("expect: [{\"quantity\": \"<dotted result path>\", \"value\": ..., \"tol\": ...}]")
+    if "images" in st and not isinstance(st["images"], bool):
+        errs.append("images: true or false")
+    if "order" in st and not (isinstance(st["order"], int) and not isinstance(st["order"], bool)):
+        errs.append("order: a whole number (studies run in this order)")
+    return errs
+
+
 def validate_study(name: str, st, prof: dict) -> dict:
-    errors, warnings = [], []
-    if not NAME_RE.match(str(name)):
-        errors.append(f"name {name!r}: use letters, digits, _ and - (1-64 characters)")
+    errors = [] if NAME_RE.match(str(name)) else [f"name {name!r}: use letters, digits, _ and - (1-64 characters)"]
     if not isinstance(st, dict):
         return {"ok": False, "errors": errors + ["a study is an object: {\"kind\": ..., blocks}"], "warnings": []}
     kind = st.get("kind")
     if kind not in KINDS:
         return {"ok": False, "errors": errors + [f"kind {kind!r}: one of {', '.join(KINDS)}"], "warnings": [],
                 "kind": kind}
-    allowed = set(KINDS[kind]["blocks"]) | {"kind"}
-    for k in st:
-        if k not in TOP:
-            errors.append(f"{k}: not a study key; a {kind} study takes {', '.join(sorted(allowed))}")
-        elif k not in allowed:
-            errors.append(f"{k}: a {kind} study does not take it; it takes {', '.join(sorted(allowed))}")
-    for blk, keys in BLOCKS.items():
-        if blk not in st or blk not in allowed:
-            continue
-        val = st[blk]
-        if not isinstance(val, dict):
-            errors.append(f"{blk}: an object with {', '.join(keys)}")
-            continue
-        for k, v in val.items():
-            if k not in keys:
-                errors.append(f"{blk}.{k}: unknown; {blk} takes {', '.join(keys)}")
-                continue
-            bad = _type_ok(keys[k][0], v, prof)
-            if bad:
-                errors.append(f"{blk}.{k} = {v!r}: {bad}")
     setup = st.get("setup") if isinstance(st.get("setup"), dict) else {}
-    lim = prof["limits"]
-    zp = setup.get("zoom_position")
-    if isinstance(zp, int) and not (prof["zoom"]["positions"][0] <= zp <= prof["zoom"]["positions"][1]):
-        errors.append(f"setup.zoom_position = {zp}: {prof['zoom']['positions'][0]}..{prof['zoom']['positions'][1]}")
-    br = setup.get("brightness")
-    if isinstance(br, (int, float)) and not isinstance(br, bool):
-        cap = min(prof["brightness"]["max"], lim["brightness_max"])
-        if isinstance(st.get("sample"), dict) and st["sample"].get("sensitive"):
-            cap = cap / 2
-        if not prof["brightness"]["min"] <= br <= cap:
-            errors.append(f"setup.brightness = {br}: {prof['brightness']['min']}..{cap:g}"
-                          + (" (a sensitive sample halves the cap)" if cap < prof["brightness"]["max"] else ""))
-    ex = setup.get("exposure")
-    if isinstance(ex, (int, float)) and not isinstance(ex, bool):
-        lo, hi = prof["exposure"]["slider"]
-        if not lo <= ex <= hi:
-            errors.append(f"setup.exposure = {ex}: \"auto\" or a slider position {lo:g}..{hi:g}")
-        warnings.append("setup.exposure is DSX-BSW's slider position, not ms (the slider is not linear: "
-                        "position 149 was 21.5 ms, 74 was 3.57 ms); the result records the ms it gave")
-    acq = st.get("acquire") if isinstance(st.get("acquire"), dict) else {}
-    cnt = acq.get("count", 1)
-    if isinstance(cnt, int) and not 1 <= cnt <= 10:
-        errors.append(f"acquire.count = {cnt}: 1..10")
-    if (acq.get("autofocus") or kind == "focus") and not lim.get("z_travel_um"):
-        warnings.append("autofocus moves Z: on the instrument it needs profile limits.z_travel_um > 0, set by a "
-                        "person (dsxt profile set limits.z_travel_um 2000)")
-    if kind == "focus" and not isinstance(st.get("focus"), dict):
-        errors.append("focus: {\"method\": \"auto\"}")
-    exp = st.get("expect")
-    if exp is not None:
-        if not isinstance(exp, list) or not all(isinstance(e, dict) and "quantity" in e and "value" in e
-                                                for e in exp):
-            errors.append("expect: [{\"quantity\": \"<dotted result path>\", \"value\": ..., \"tol\": ...}]")
-    if "images" in st and not isinstance(st["images"], bool):
-        errors.append("images: true or false")
-    if "order" in st and not (isinstance(st["order"], int) and not isinstance(st["order"], bool)):
-        errors.append("order: a whole number (studies run in this order)")
+    errors += _top_keys(kind, st) + _block_keys(kind, st, prof)
+    for check in SETUP_CHECKS:
+        errors += check(setup, st, prof)
+    acq_errors, warnings = _acquire(kind, st, prof)
+    errors += acq_errors + _other(kind, st)
     return {"ok": not errors, "kind": kind, "errors": errors, "warnings": warnings,
             "runs_from_phase": KINDS[kind]["phase"]}
+
+
+# ---------------------------------------------------------------- setup checks: one small function each
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _one_of(setup, a, b) -> list[str]:
+    return [f"setup: {a} or {b}, not both"] if a in setup and b in setup else []
+
+
+def check_zoom(setup, st, prof) -> list[str]:
+    errs = _one_of(setup, "zoom", "zoom_position")
+    lo, hi = prof["zoom"]["positions"]
+    zp = setup.get("zoom_position")
+    if isinstance(zp, int) and not isinstance(zp, bool) and not lo <= zp <= hi:
+        errs.append(f"setup.zoom_position = {zp}: {lo}..{hi}")
+    z = setup.get("zoom")
+    if _num(z) and optics.position_for_zoom(prof["zoom"]["table"], z) is None:
+        errs.append(f"setup.zoom = {z}: one of " + ", ".join(f"{r['zoom']:g}" for r in prof["zoom"]["table"]))
+    return errs
+
+
+def check_brightness(setup, st, prof) -> list[str]:
+    br = setup.get("brightness")
+    if not _num(br):
+        return []
+    if setup.get("method") == "DF":
+        return ["setup.brightness: DF has no brightness slider (its light is a ring): leave brightness out"]
+    cap = min(prof["brightness"]["max"], prof["limits"]["brightness_max"])
+    if isinstance(st.get("sample"), dict) and st["sample"].get("sensitive"):
+        cap = cap / 2
+    if not prof["brightness"]["min"] <= br <= cap:
+        return [f"setup.brightness = {br}: {prof['brightness']['min']}..{cap:g}"
+                + (" (a sensitive sample halves the cap)" if cap < prof["brightness"]["max"] else "")]
+    return []
+
+
+def check_exposure(setup, st, prof) -> list[str]:
+    errs = _one_of(setup, "exposure", "exposure_ms")
+    ex = setup.get("exposure")
+    lo, hi = prof["exposure"]["slider"]
+    if _num(ex) and not lo <= ex <= hi:
+        errs.append(f"setup.exposure = {ex}: \"auto\" or a slider position {lo:g}..{hi:g}")
+    ms = setup.get("exposure_ms")
+    a, b = optics.ms_range(prof["exposure"]["table"])
+    if _num(ms) and not a <= ms <= b:
+        errs.append(f"setup.exposure_ms = {ms}: {a:g}..{b:g} ms (profile exposure.table)")
+    return errs
+
+
+SETUP_CHECKS = [check_zoom, check_brightness, check_exposure]
 
 
 def order(studies: dict) -> list[str]:

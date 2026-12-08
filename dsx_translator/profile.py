@@ -1,6 +1,6 @@
 """profile.py: the machine profile: this DSX's real choices and limits, reviewed by a person.
 
-Built-in defaults are what phase 0 measured on one DSX10-UZH (DSX-BSW 1.2.5.46, README rounds 1-6) and serve the
+Built-in defaults are what phase 0 measured on one DSX10-UZH (DSX-BSW 1.2.5.46, README rounds 1-7) and serve the
 simulator; on the instrument nothing that changes or moves anything runs without a reviewed profile (phase 2).
 `propose` makes a profile from a discovery (the bridge's `discover`), `import_` takes a reviewed one (checked,
 marked reviewed with the date), `set_value` changes one value. The LLM never changes it.
@@ -13,7 +13,7 @@ import re
 import time
 from pathlib import Path
 
-from . import config, store
+from . import config, optics, store
 
 METHOD_IDS = {"rbtnMicroscopyBf": "BF", "rbtnMicroscopyPbf": "OBQ", "rbtnMicroscopyDf": "DF",
               "rbtnMicroscopyMix": "MIX", "rbtnMicroscopyPo": "PO", "rbtnMicroscopyDic": "DIC"}
@@ -25,20 +25,27 @@ DEFAULT = {
     "source": "built-in defaults (phase 0, one DSX10-UZH, DSX-BSW 1.2.5.46)",
     "dsx": {"process": "DSX-BSW-APP.exe", "versions": ["1.2.5.46"]},
     "objectives": {"DSX10-SXLOB3X": {"magnification": 3, "working_distance_mm": None}},
-    "zoom": {"positions": [0, 15], "pixel_um": {"0": 5.385}},   # slider position -> um per image pixel (P1.7)
+    "zoom": {"positions": [0, 15], "pixel_um": {"0": 5.385},     # slider position -> um per image pixel (P1.7)
+             "table": optics.zoom_table()},                       # round 7: position -> zoom, view, um/pixel
     "methods": ["BF", "OBQ", "DF", "MIX", "DIC"],                 # PO was disabled with SXLOB3X
     "brightness": {"min": 0, "max": 10000, "step": 100},
-    "exposure": {"slider": [0, 373], "ms": [None, None]},         # slider -> ms is not linear (P1.7)
+    "exposure": {"slider": [0, 373], "ms": [None, None],          # slider -> ms is not linear (P1.12)
+                 "table": optics.exposure_table()},               # round 7: [position, ms], log-interpolated
     "iso": ["400"],
     "image": {"width_px": 1200, "height_px": 1200, "shake_margin_px": 20},
     "stage": {"motorized": True},
     "z": {"lower_limit_um": -25250, "limit_on": True, "start_um": 50500},
+    "operator": {"chat_answers": False,   # the go-ahead may be answered in the chat (confirm): a person turns it on
+                 "window": True,          # the go-ahead and STOP in a window at the PC (opened by the bridge)
+                 "answer_wait_min": 10},  # no answer by then: the request ends without moving anything
+    "checks": {"saturated_max": 0.01, "mean_min": 0.05, "pixel_tol": 0.02, "zoom_tol": 0.05},
     "limits": {
         "study_minutes_max": 60,
         "request_minutes_max": 240,
         "images_max": 200,
         "brightness_max": 10000,
-        "z_travel_um": 0,          # how far dsxt may move Z from where the operator left it (phase 2: set by a person)
+        "z_travel_um": 0,          # how far Z may move from where the operator left it; autofocus needs > 0
+                                   # (round 7: DSX-BSW's AF went 2225 um one way and back): set by a person
         "xy_travel_mm": 0,         # how far from home (phase 3)
     },
 }

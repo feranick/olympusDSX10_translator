@@ -5,13 +5,13 @@ from dsx_translator import api, cli, config, store
 
 def test_status_without_bridge():
     s = api.status()
-    assert s["phase"] == 1 and not s["bridge"]["alive"] and s["settings"]["DSXT_MODE"] == "sim"
+    assert s["phase"] == 2 and not s["bridge"]["alive"] and s["settings"]["DSXT_MODE"] == "sim"
 
 
 def test_instrument_status(sim_bridge):
     r = api.instrument("status")
     assert r["ok"] and r["summary"]["can_image"] and r["warnings"] == []
-    assert r["state"]["objective"] == "DSX10-SXLOB3X" and r["read"]["controls"] == 153
+    assert r["state"]["objective"] == "DSX10-SXLOB3X" and r["read"]["controls"] == 155
 
 
 def test_instrument_without_bridge():
@@ -53,9 +53,11 @@ def test_discover_writes_a_proposal(sim_bridge):
 
 
 def test_validate_api():
-    r = api.validate({"1_img": {"kind": "image", "setup": {"zoom_position": 2}}, "2_bad": {"kind": "x"}})
+    r = api.validate({"1_img": {"kind": "image", "setup": {"zoom_position": 2}}, "2_bad": {"kind": "x"},
+                      "3_efi": {"kind": "efi"}})
     assert not r["ok"] and r["studies"]["1_img"]["ok"] and r["studies"]["1_img"]["estimate"]["minutes"]
-    assert any("phase 2" in w for w in r["studies"]["1_img"]["warnings"])
+    assert not r["studies"]["1_img"]["warnings"]
+    assert any("phase 3" in w for w in r["studies"]["3_efi"]["warnings"])
     assert api.validate({})["errors"]
 
 

@@ -1,0 +1,221 @@
+"""Phase 2 on the simulator: the finders, the tables, each verb, a whole request (go-ahead, checks, restore, STOP)."""
+import json
+import os
+import time
+
+import pytest
+
+from dsx_translator import (PROTOCOL, api, bridge, cli, controls as C, dsximage, goahead, lock, optics, profile,
+                            requests, sim)
+
+
+# ---------------------------------------------------------------- pure parts
+def test_exposure_label_in_ms_and_s():
+    assert C.exposure_ms("1.58ms") == 1.58 and C.exposure_ms("0.68s") == 680.0 and C.exposure_ms("") is None
+
+
+def test_tables_round_7():
+    t = optics.exposure_table()
+    assert optics.position_for_ms(t, 6.65) == 100 and round(optics.ms_at(t, 250)) == 680
+    assert optics.position_for_ms(t, 20000) is None and optics.ms_at(t, 320) is None
+    z = optics.zoom_table()
+    assert optics.position_for_zoom(z, 2.5) == 5 and optics.position_for_zoom(z, 2.0) is None
+    assert optics.zoom_row(z, 0)["pixel_um"] == pytest.approx(5.3853, abs=1e-4)
+
+
+def test_dsx_test_file_round_trip(tmp_path):
+    p = dsximage.write_test(tmp_path / "a.dsx", {"ObservationMethod": "BF", "OpiticalZoomMagnification": 2.5,
+                                                 "ImageDataPerPixelX": 2154310.3, "Zposition": 50500})
+    c = dsximage.conditions(p)
+    assert c["ObservationMethod"] == "BF" and c["zoom"] == 2.5 and c["pixel_um"] == pytest.approx(2.1543, 1e-3)
+    w, h, rgb = dsximage.pixels(p)
+    assert (w, h, len(rgb)) == (240, 240, 240 * 240 * 3) and dsximage.stats(rgb)["saturated"] == 0
+    assert dsximage.preview(p, tmp_path / "a.png", max_px=100)["width"] == 80
+
+
+# ---------------------------------------------------------------- the verbs, through the bridge's shim
+@pytest.fixture
+def b():
+    return bridge.Bridge(bridge.make_backend(sim=True))
+
+
+def call(br, verb, **args):
+    r = br.handle({"protocol": PROTOCOL, "seq": "1", "verb": verb, "args": args, "timeout_s": 60})
+    if not r["ok"]:
+        raise RuntimeError(r["error"])
+    return r["result"]
+
+
+def test_set_zoom_method_brightness_exposure(b):
+    r = call(b, "set_zoom", position=5)
+    assert r["reached"] and r["zoom"] == 2.5 and r["label"] == "62" and r["before"] == 0
+    assert call(b, "set_method", method="MIX")["suffix"] == "UprightHighMagMIXCoaxial"
+    assert call(b, "set_brightness", value=4000)["after"] == 4000
+    r = call(b, "set_exposure", position=250)
+    assert r["auto"]["changed"] and r["ms"] == 680.0 and r["label"] == "0.68s"
+    assert call(b, "auto_exposure", on=True)["after"] is True
+    call(b, "set_method", method="DF")
+    with pytest.raises(RuntimeError, match="no brightness slider"):
+        call(b, "set_brightness", value=100)
+
+
+def test_autosave_lazy_panels_and_file_name_focus(b, tmp_path):
+    b.b.fault("restart")                        # panels not built, Auto save off: DSX-BSW's own
+    assert "autosave unknown" in call(b, "state")["line"]
+    r = call(b, "set_autosave", on=True, folder=str(tmp_path), name="s1", no_transfer=True, saveas=False)
+    assert r["ok"] and r["after"]["name"] == "s1" and r["after"]["no_transfer"] and r["after"]["saveas"] is False
+    assert set(r["opened"]) >= {"page", "autosave", "transfer", "saveas"}
+    assert not b.b.m.expanded                   # closed again
+    r = call(b, "snap", folder=str(tmp_path), stable_s=0.05)
+    assert r["file"].endswith("s1_0001.dsx") and not r["new_windows"]
+
+
+def test_name_without_focus_does_not_hold(b, tmp_path):
+    """Round 7: SetValue alone on the file name reads '' afterwards."""
+    from dsx_translator import verbs
+    ctx = verbs.Ctx(b, {}, time.time() + 30)
+    ctx.read()
+    verbs.open_panels(ctx, ["autosave"])
+    verbs.set_box(ctx, True, name=C.AUTOSAVE_BOX)
+    assert not verbs.set_text(ctx, "txtAutoSaveFileName", "x", timeout=0.2)["reached"]
+    assert verbs.set_text(ctx, "txtAutoSaveFileName", "x", focus_out="txtAutoSaveFolder")["reached"]
+
+
+def test_autofocus_found_and_not_found(b):
+    r = call(b, "autofocus")
+    assert r["found"] and r["z_after"] == r["z_before"] - 125
+    b.b.fault("af_fail")
+    r = call(b, "autofocus")
+    assert not r["found"] and r["message"] == "Focus point was not found." and r["dismissed"]["dismissed"]
+    assert not C.dialogs(call(b, "state") and b.last_recs)
+
+
+@pytest.mark.parametrize("fault,said", [("tutorial", "Tutorial mode"), ("minimized", "minimized")])
+def test_guard_refuses_changes(b, fault, said):
+    b.b.fault(fault)
+    with pytest.raises(RuntimeError, match=said):
+        call(b, "set_zoom", position=2)
+
+
+def test_guard_refuses_while_a_message_is_open_and_dismiss_closes_it(b):
+    b.b.m.dialog = "Focus point was not found."
+    with pytest.raises(RuntimeError, match="shows a message"):
+        call(b, "set_zoom", position=2)
+    assert call(b, "dismiss")["dismissed"] and call(b, "set_zoom", position=2)["reached"]
+
+
+def test_guard_refuses_an_untested_version(b, monkeypatch):
+    monkeypatch.setattr(sim, "VERSION", "9.9")
+    with pytest.raises(RuntimeError, match="not a version dsxt was tested on"):
+        call(b, "set_method", method="DF")
+
+
+# ---------------------------------------------------------------- whole requests
+STUDIES = {"1_img": {"kind": "image", "setup": {"zoom": 2.5, "method": "MIX", "brightness": 6000,
+                                                 "exposure_ms": 6.65},
+                     "acquire": {"autofocus": True, "count": 2}, "images": True},
+           "2_focus": {"kind": "focus", "focus": {"method": "auto"}},
+           "3_plain": {"kind": "image", "setup": {"exposure": "auto"}}}
+
+
+def _answer_when_asked(req, said):
+    f = requests.find(req)
+    for _ in range(200):
+        if goahead.pending(f):
+            return goahead.answer(f, None, said, "cli")
+        time.sleep(0.02)
+    raise AssertionError("no question")
+
+
+def test_request_runs_checks_and_restores(sim_bridge):
+    m0 = json.dumps(sim_bridge.b.m.__dict__, default=sorted, sort_keys=True)
+    r = api.run_studies(STUDIES, wait_s=2, inline=True)
+    assert r["ok"] and r["state"] == "awaiting_confirmation"
+    assert "MOVES Z" in r["awaiting_confirmation"]["question"]
+    assert _answer_when_asked(r["request"], "yes")["ok"]
+    s = api.study_status(r["request"], wait_s=30)
+    assert s["state"] == "finished", s
+    for name in STUDIES:
+        assert s["results"][name]["reliable"], s["results"][name]
+    img = s["results"]["1_img"]
+    assert len(img["files"]) == 2 and img["files"][0]["conditions"]["ObservationMethod"] == "MIX"
+    assert img["setup"]["exposure_ms"]["read"]["ms"] == 6.65 and img["focus"]["found"]
+    assert all(x["ok"] for x in s["restored"])
+    m = sim_bridge.b.m
+    assert (m.method, m.zoom, m.brightness["UprightHighMagMIXCoaxial"], m.auto["UprightHighMagMIXCoaxial"],
+            m.autosave) == ("BF", 0, 10000.0, True, False)
+    assert api.get_image(r["request"], "1_img", 1)["ok"] and not api.get_image(r["request"], "3_plain")["ok"]
+    assert not lock.holder()
+    assert m0  # the model before, for a reader of a failure
+
+
+def test_go_ahead_no_skips_what_moves_z(sim_bridge):
+    r = api.run_studies(STUDIES, wait_s=2, inline=True)
+    _answer_when_asked(r["request"], "no")
+    s = api.study_status(r["request"], wait_s=30)
+    assert s["state"] == "finished"
+    assert "go-ahead was 'no'" in s["results"]["2_focus"]["skipped"] and not s["results"]["1_img"]["reliable"]
+    assert s["results"]["3_plain"]["reliable"]
+
+
+def test_stop_while_waiting_restores_and_releases(sim_bridge):
+    r = api.run_studies(STUDIES, wait_s=2, inline=True)
+    assert api.cancel(r["request"])["ok"]
+    s = api.study_status(r["request"], wait_s=30)
+    assert s["state"] == "stopped" and s["stopped_from"] == "chat" and not lock.holder()
+
+
+def test_a_saturated_image_is_unreliable(sim_bridge):
+    sim_bridge.b.fault("level", 255)
+    r = api.run_studies({"a": {"kind": "image"}}, wait_s=20, inline=True)
+    s = api.study_status(r["request"], wait_s=30)
+    res = s["results"]["a"]
+    assert not res["reliable"] and any("saturated" in w for w in res["unreliable_because"])
+
+
+def test_af_not_found_is_unreliable_and_said(sim_bridge):
+    sim_bridge.b.fault("af_fail")
+    r = api.run_studies({"f": {"kind": "focus", "focus": {"method": "auto"}}}, wait_s=2, inline=True)
+    _answer_when_asked(r["request"], "yes")
+    s = api.study_status(r["request"], wait_s=30)
+    assert any("Focus point was not found" in w for w in s["results"]["f"]["unreliable_because"])
+
+
+def test_chat_answers_only_when_allowed(sim_bridge):
+    r = api.run_studies({"f": {"kind": "focus", "focus": {"method": "auto"}}}, wait_s=2, inline=True)
+    assert "chat" in api.confirm(r["request"], "yes")["errors"][0]
+    p = profile.load()
+    p["operator"]["chat_answers"] = True
+    profile.save(p)
+    assert api.confirm(r["request"], "yes")["ok"]
+    assert api.study_status(r["request"], wait_s=30)["state"] == "finished"
+
+
+def test_busy_instrument_refuses_a_second_request(sim_bridge):
+    assert lock.acquire("other")[0]
+    r = api.run_studies({"a": {"kind": "image"}}, wait_s=1, inline=True)
+    assert not r["ok"] and "busy" in r["errors"][0]
+    lock.release("other")
+
+
+def test_stale_lock_is_taken_over():
+    lock.path().parent.mkdir(parents=True, exist_ok=True)
+    lock.path().write_text(json.dumps({"request": "old", "pid": 999999, "host": os.uname().nodename}))
+    ok, h = lock.acquire("new")
+    assert ok and h["took_over_from"]["request"] == "old"
+
+
+def test_later_kinds_are_refused_to_run(sim_bridge):
+    r = api.run_studies({"e": {"kind": "efi"}}, wait_s=1, inline=True)
+    assert not r["ok"] and "phase 3" in r["errors"][0]
+
+
+def test_cli_jobs_and_confirm(sim_bridge, capsys):
+    r = api.run_studies({"f": {"kind": "focus", "focus": {"method": "auto"}}}, wait_s=2, inline=True)
+    for _ in range(100):
+        if goahead.pending(requests.find(r["request"])):
+            break
+        time.sleep(0.02)
+    assert cli.main(["confirm", r["request"], "yes"]) == 0
+    assert cli.main(["jobs"]) == 0
+    assert r["request"] in capsys.readouterr().out

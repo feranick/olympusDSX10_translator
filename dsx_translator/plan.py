@@ -1,4 +1,4 @@
-"""plan.py: time estimates, from what phase 0 measured on the instrument (README rounds 2-6).
+"""plan.py: time estimates, from what phase 0 measured on the instrument (README rounds 2-7).
 
 Each estimate lists its parts and which timings are still assumed; phase 2 replaces them with learned ones.
 """
@@ -8,10 +8,12 @@ from __future__ import annotations
 TIMES = {
     "read": (3.0, "measured: one cached read of DSX-BSW's tree, 2-4 s"),
     "setting": (2.0, "measured: a slider or toggle set and read back, 1-4 s"),
-    "zoom": (5.0, "measured: zoom 0 -> 2 reached in 4.2 s"),
-    "method": (8.0, "assumed: BF -> DF by hand took ~6 s in round 2"),
-    "autofocus": (8.0, "measured: about 7 s (round 2)"),
-    "snap": (6.0, "measured: 3.5 s to the file with Auto save on (round 6); 13.5 s without (round 4)"),
+    "zoom": (15.0, "measured: ~5 s a step (round 7); three steps assumed"),
+    "method": (4.0, "measured: ~1 s to select, plus a read (round 7)"),
+    "exposure": (6.0, "measured: AUTO off, then ~3 s to settle (round 7)"),
+    "autosave": (12.0, "assumed: the settings panels opened, set, closed (round 7: each step 1-2 s)"),
+    "autofocus": (10.0, "measured: 7 s, with its message when it fails (round 7)"),
+    "snap": (6.0, "measured: 3.5 s to the file with Auto save on (round 7)"),
     "png": (1.0, "assumed: the PNG preview from the .dsx"),
     "go_ahead": (0.0, "the operator's time is not part of the estimate"),
     "restore": (6.0, "assumed: putting the set-up back"),
@@ -23,16 +25,14 @@ def estimate(st: dict) -> dict:
     setup = st.get("setup") if isinstance(st.get("setup"), dict) else {}
     acq = st.get("acquire") if isinstance(st.get("acquire"), dict) else {}
     parts: list[tuple[str, float]] = [("read", TIMES["read"][0])]
-    if "zoom_position" in setup:
-        parts.append(("zoom", TIMES["zoom"][0]))
-    if "method" in setup:
-        parts.append(("method", TIMES["method"][0]))
-    for k in ("brightness", "exposure"):
-        if k in setup:
-            parts.append((k, TIMES["setting"][0]))
+    for keys, part in ((("zoom", "zoom_position"), "zoom"), (("method",), "method"), (("brightness",), "setting"),
+                       (("exposure", "exposure_ms"), "exposure")):
+        if any(k in setup for k in keys):
+            parts.append((part if part != "setting" else "brightness", TIMES[part][0]))
     if kind == "image":
         if acq.get("autofocus"):
             parts.append(("autofocus", TIMES["autofocus"][0]))
+        parts.append(("autosave", TIMES["autosave"][0]))
         n = acq.get("count", 1) if isinstance(acq.get("count", 1), int) else 1
         parts.append((f"snap x{n}", n * TIMES["snap"][0]))
         if st.get("images"):

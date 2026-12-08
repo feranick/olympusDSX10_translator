@@ -1,13 +1,20 @@
-"""cli.py: the `dsxt` command.
+"""cli.py: the `dsxt` command. One small function per command, found through COMMANDS.
 
   dsxt status                         versions, settings, profile, the bridge (JSON)
   dsxt format                         the study format with this instrument's choices and limits
   dsxt validate FILE|-                {name: study} checked, with estimates; exit 1 if any fails
+  dsxt run FILE|- [--wait S]          validate and start a request (its own runner process)
+  dsxt study-status REQUEST [--wait S]  progress or results
+  dsxt confirm REQUEST yes|no         the go-ahead, typed by a person (at the PC or over SSH)
+  dsxt cancel REQUEST                 STOP
+  dsxt jobs                           recent requests and who holds the instrument
   dsxt instrument status [--line]     the instrument as DSX-BSW shows it (through the bridge), read only
   dsxt instrument discover            the same plus every control, saved, and a profile proposal
   dsxt profile show|default|propose [DISCOVERY]|import FILE|set KEY VALUE
   dsxt bridge [--sim] [--folder DIR]  run the bridge here: in the desktop session where DSX-BSW runs
   dsxt bridge status|ping             the bridge's heartbeat; one round trip
+  dsxt run-request FOLDER             (internal) the runner of one request
+  dsxt window ask|stop FOLDER         (internal) the go-ahead / STOP window at the PC
 """
 from __future__ import annotations
 
@@ -17,110 +24,204 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, api, bridge, bridge_client, config, profile, store
+from . import __version__, api, bridge, bridge_client, config, profile, runner, store, window
 
 
-def _out(obj) -> None:
+def _out(obj) -> int:
     print(json.dumps(obj, indent=1, ensure_ascii=False, default=str))
+    return 0 if not isinstance(obj, dict) or obj.get("ok", True) else 1
+
+
+def _studies(file: str):
+    text = sys.stdin.read() if file == "-" else Path(file).read_text(encoding="utf-8")
+    return json.loads(text)
+
+
+# ================================================================ commands
+def cmd_status(a):
+    return _out(api.status())
+
+
+def cmd_format(a):
+    return _out(api.study_format())
+
+
+def cmd_validate(a):
+    try:
+        return _out(api.validate(_studies(a.file)))
+    except ValueError as ex:
+        return _out({"ok": False, "errors": [f"not JSON: {ex}"]})
+
+
+def cmd_run(a):
+    try:
+        return _out(api.run_studies(_studies(a.file), wait_s=a.wait, by="cli"))
+    except ValueError as ex:
+        return _out({"ok": False, "errors": [f"not JSON: {ex}"]})
+
+
+def cmd_study_status(a):
+    return _out(api.study_status(a.request, wait_s=a.wait))
+
+
+def cmd_confirm(a):
+    return _out(api.confirm(a.request, a.answer, by="cli"))
+
+
+def cmd_cancel(a):
+    return _out(api.cancel(a.request, by="dsxt cancel"))
+
+
+def cmd_jobs(a):
+    return _out(api.jobs())
+
+
+def cmd_instrument(a):
+    r = api.instrument(a.action)
+    if not (a.line and r.get("ok")):
+        return _out(r)
+    print(r["line"])
+    for w in r["warnings"]:
+        print("warning:", w)
+    return 0
+
+
+def _profile_propose(args):
+    if args:
+        disc = store.read_json(Path(args[0]))
+    else:
+        found = sorted(config.discovery_dir().glob("discovery_*.json"))
+        if not found:
+            return {"ok": False, "errors": ["no discovery yet: dsxt instrument discover"]}
+        disc = store.read_json(found[-1])
+    prop = profile.propose(disc)
+    p = store.write_json(config.home() / "profile.proposed.json", prop)
+    return {"ok": True, "saved": str(p), "notes": prop.get("notes"), "next": f"review it, then: dsxt profile import {p}"}
+
+
+def _profile_import(args):
+    if len(args) != 1:
+        return {"ok": False, "errors": ["dsxt profile import FILE"]}
+    return profile.import_(Path(args[0]), who=getpass.getuser())
+
+
+def _profile_set(args):
+    if len(args) != 2:
+        return {"ok": False, "errors": ["dsxt profile set KEY VALUE (e.g. limits.z_travel_um 3000)"]}
+    return profile.set_value(args[0], args[1])
+
+
+PROFILE = {"show": lambda args: api.profile_show(), "default": lambda args: api.profile_default(),
+           "propose": _profile_propose, "import": _profile_import, "set": _profile_set}
+
+
+def cmd_profile(a):
+    return _out(PROFILE[a.action](a.args))
+
+
+def _bridge_status(folder):
+    hb = bridge_client.heartbeat(folder)
+    ok, why = bridge_client.alive(hb)
+    _out({"alive": ok, "why": why, "heartbeat": hb})
+    return 0 if ok else 1
+
+
+def _bridge_ping(folder):
+    try:
+        return _out(bridge_client.call("ping", d=folder, timeout_s=15))
+    except bridge_client.BridgeError as ex:
+        return _out({"ok": False, "errors": [str(ex)]})
+
+
+def cmd_bridge(a):
+    folder = Path(a.folder) if a.folder else None
+    if a.action == "serve":
+        return bridge.main_serve(sim=True if a.sim else None, folder=folder)
+    return (_bridge_status if a.action == "status" else _bridge_ping)(folder)
+
+
+def cmd_run_request(a):
+    st = runner.run(Path(a.folder))
+    return 0 if st.get("state") == "finished" else 1
+
+
+def cmd_window(a):
+    return window.main([a.kind, a.folder])
+
+
+# ================================================================ the table: command -> (arguments, function)
+def _file(p):
+    p.add_argument("file", help="a JSON file with {name: study}, or - for stdin")
+
+
+def _request(p, wait=False):
+    p.add_argument("request", help="the request id (run_studies / dsxt run / dsxt jobs give it)")
+    if wait:
+        p.add_argument("--wait", type=float, default=0, help="seconds to wait for it to end or ask (<= 50)")
+
+
+def _run_args(p):
+    _file(p)
+    p.add_argument("--wait", type=float, default=20, help="seconds to wait for progress before returning")
+
+
+def _confirm_args(p):
+    _request(p)
+    p.add_argument("answer", choices=["yes", "no"])
+
+
+def _instrument_args(p):
+    p.add_argument("action", choices=["status", "discover"])
+    p.add_argument("--line", action="store_true", help="only the one-line state")
+
+
+def _profile_args(p):
+    p.add_argument("action", choices=list(PROFILE))
+    p.add_argument("args", nargs="*")
+
+
+def _bridge_args(p):
+    p.add_argument("action", nargs="?", default="serve", choices=["serve", "status", "ping"])
+    p.add_argument("--sim", action="store_true", help="answer from the simulator (any OS)")
+    p.add_argument("--folder", help="the bridge's folder (default DSXT_BRIDGE_DIR)")
+
+
+def _window_args(p):
+    p.add_argument("kind", choices=["ask", "stop"])
+    p.add_argument("folder")
+
+
+COMMANDS = {
+    "status": (None, cmd_status), "format": (None, cmd_format), "validate": (_file, cmd_validate),
+    "run": (_run_args, cmd_run), "study-status": (lambda p: _request(p, wait=True), cmd_study_status),
+    "confirm": (_confirm_args, cmd_confirm), "cancel": (_request, cmd_cancel), "jobs": (None, cmd_jobs),
+    "instrument": (_instrument_args, cmd_instrument), "profile": (_profile_args, cmd_profile),
+    "bridge": (_bridge_args, cmd_bridge), "run-request": (lambda p: p.add_argument("folder"), cmd_run_request),
+    "window": (_window_args, cmd_window),
+}
+
+
+def parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="dsxt", description="dsxt: studies (JSON) -> an Olympus DSX1000 through "
+                                                          "DSX-BSW. Phase 2: images and autofocus.")
+    ap.add_argument("--version", action="version", version=__version__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name, (args, _) in COMMANDS.items():
+        p = sub.add_parser(name)
+        if args:
+            args(p)
+    return ap
 
 
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
-        # UTF-8 always: over SSH Windows gives Python its ANSI code page, which has no "\u03bc" (B4 showed "?m")
+        # UTF-8 always: over SSH Windows gives Python its ANSI code page, which has no "μ" (B4 showed "?m")
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:  # noqa: BLE001
             pass
-    ap = argparse.ArgumentParser(prog="dsxt", description="dsxt: studies (JSON) -> an Olympus DSX1000 through "
-                                                          "DSX-BSW. Phase 1: reading.")
-    ap.add_argument("--version", action="version", version=__version__)
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("status")
-    sub.add_parser("format")
-    p = sub.add_parser("validate")
-    p.add_argument("file", help="a JSON file with {name: study}, or - for stdin")
-    p = sub.add_parser("instrument")
-    p.add_argument("action", choices=["status", "discover"])
-    p.add_argument("--line", action="store_true", help="only the one-line state")
-    p = sub.add_parser("profile")
-    p.add_argument("action", choices=["show", "default", "propose", "import", "set"])
-    p.add_argument("args", nargs="*")
-    p = sub.add_parser("bridge")
-    p.add_argument("action", nargs="?", default="serve", choices=["serve", "status", "ping"])
-    p.add_argument("--sim", action="store_true", help="answer from the simulator (any OS)")
-    p.add_argument("--folder", help="the bridge's folder (default DSXT_BRIDGE_DIR)")
-    a = ap.parse_args(argv)
-
-    if a.cmd == "status":
-        _out(api.status())
-    elif a.cmd == "format":
-        _out(api.study_format())
-    elif a.cmd == "validate":
-        text = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8")
-        try:
-            studies = json.loads(text)
-        except ValueError as ex:
-            _out({"ok": False, "errors": [f"not JSON: {ex}"]})
-            return 1
-        r = api.validate(studies)
-        _out(r)
-        return 0 if r["ok"] else 1
-    elif a.cmd == "instrument":
-        r = api.instrument(a.action)
-        if a.line and r.get("ok"):
-            print(r["line"])
-            for w in r["warnings"]:
-                print("warning:", w)
-        else:
-            _out(r)
-        return 0 if r.get("ok") else 1
-    elif a.cmd == "profile":
-        if a.action == "show":
-            _out(api.profile_show())
-        elif a.action == "default":
-            _out(api.profile_default())
-        elif a.action == "propose":
-            if a.args:
-                disc = store.read_json(Path(a.args[0]))
-            else:
-                found = sorted(config.discovery_dir().glob("discovery_*.json"))
-                if not found:
-                    _out({"ok": False, "errors": ["no discovery yet: dsxt instrument discover"]})
-                    return 1
-                disc = store.read_json(found[-1])
-            prop = profile.propose(disc)
-            p = store.write_json(config.home() / "profile.proposed.json", prop)
-            _out({"ok": True, "saved": str(p), "notes": prop.get("notes"),
-                  "next": f"review it, then: dsxt profile import {p}"})
-        elif a.action == "import":
-            if len(a.args) != 1:
-                _out({"ok": False, "errors": ["dsxt profile import FILE"]})
-                return 1
-            r = profile.import_(Path(a.args[0]), who=getpass.getuser())
-            _out(r)
-            return 0 if r["ok"] else 1
-        elif a.action == "set":
-            if len(a.args) != 2:
-                _out({"ok": False, "errors": ["dsxt profile set KEY VALUE (e.g. limits.z_travel_um 2000)"]})
-                return 1
-            r = profile.set_value(a.args[0], a.args[1])
-            _out(r)
-            return 0 if r["ok"] else 1
-    elif a.cmd == "bridge":
-        folder = Path(a.folder) if a.folder else None
-        if a.action == "serve":
-            return bridge.main_serve(sim=True if a.sim else None, folder=folder)
-        if a.action == "status":
-            hb = bridge_client.heartbeat(folder)
-            ok, why = bridge_client.alive(hb)
-            _out({"alive": ok, "why": why, "heartbeat": hb})
-            return 0 if ok else 1
-        try:
-            _out(bridge_client.call("ping", d=folder, timeout_s=15))
-        except bridge_client.BridgeError as ex:
-            _out({"ok": False, "errors": [str(ex)]})
-            return 1
-    return 0
+    a = parser().parse_args(argv)
+    return COMMANDS[a.cmd][1](a)
 
 
 if __name__ == "__main__":

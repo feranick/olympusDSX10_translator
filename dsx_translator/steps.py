@@ -1,0 +1,245 @@
+"""steps.py: the runner's steps, one small function each. A step is one bridge call or one decision.
+
+`Run` is the context of a request (its folder, profile, the set-up found, the undo list); `Study` is one study's
+(its folder and result). A kind (kinds.py) is a list of study steps; the request (runner.py) a list of request
+steps. Every change dsxt makes pushes its own undo onto `run.undo`; restore replays them backwards, so the method
+is back before its own brightness is put back (white paper 3.2: restore at the end).
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import bridge_client, config, dsximage, optics, profile, requests, verbs
+
+
+class Stopped(Exception):
+    """STOP was asked (cancel.json)."""
+
+
+class Refused(Exception):
+    """The request cannot start: the message says why and what to do."""
+
+
+class StepFailed(Exception):
+    """A step could not do its part; the study's result says which and why."""
+
+
+@dataclass
+class Study:
+    name: str
+    spec: dict
+    dir: Path
+    result: dict = field(default_factory=dict)
+    t0: float = field(default_factory=time.time)
+
+    @property
+    def setup(self) -> dict:
+        return self.spec.get("setup") if isinstance(self.spec.get("setup"), dict) else {}
+
+    @property
+    def acquire(self) -> dict:
+        return self.spec.get("acquire") if isinstance(self.spec.get("acquire"), dict) else {}
+
+
+class Run:
+    def __init__(self, folder: Path, call=None):
+        self.f = Path(folder)
+        self.req = requests.request(self.f)
+        self.studies = requests.studies(self.f)
+        self.order: list[str] = self.req.get("order") or list(self.studies)
+        self.prof = profile.load()
+        self._call = call or bridge_client.call
+        self.found: dict = {}          # the imaging set-up as found
+        self.expect: dict = {}         # what it should be now (found + what dsxt set)
+        self.dsx: dict = {}            # DSX-BSW's process as found
+        self.undo: list[tuple[str, dict, str]] = []
+        self.restored: list[dict] = []
+        self.calls: list[dict] = []
+        self.go_ahead: dict | None = None
+        self.held = False
+        self.autosave_set = False
+        self.stable_s = 0.05 if config.simulated() else 2.0
+        self.t0 = time.time()
+
+    def call(self, verb: str, args: dict | None = None) -> dict:
+        t = time.time()
+        rec = {"verb": verb, "ok": False}
+        try:
+            out = self._call(verb, args or {}, timeout_s=verbs.TABLE[verb].allowance_s + 15)
+            rec.update(ok=True, late=(out.pop("_bridge", None) or {}).get("late"))
+            return out
+        finally:
+            self.calls.append({**rec, "seconds": round(time.time() - t, 2)})
+
+    def check_stop(self) -> None:
+        c = requests.cancelled(self.f)
+        if c:
+            raise Stopped(c.get("by") or "cancel")
+
+    def progress(self, **kw) -> None:
+        requests.set_state(self.f, **kw)
+
+
+# ================================================================ set-up: one setter per key
+def _record(s: Study, key: str, asked, res: dict) -> dict:
+    rec = {"asked": asked, "reached": bool(res.get("reached")), "changed": res.get("changed"),
+           "read": {k: res.get(k) for k in ("after", "zoom", "view", "label", "ms", "method", "suffix")
+                    if res.get(k) is not None}}
+    s.result.setdefault("setup", {})[key] = rec
+    return rec
+
+
+def _push(run: Run, res: dict, verb: str, args: dict, what: str) -> None:
+    if res.get("changed"):
+        run.undo.append((verb, args, what))
+
+
+def set_method(run: Run, s: Study, method: str) -> None:
+    res = run.call("set_method", {"method": method})
+    _push(run, res, "set_method", {"method": res.get("before") or run.expect.get("method")}, "method")
+    _record(s, "method", method, res)
+    if res.get("changed"):      # the new method's own light: not known until read
+        for k in ("brightness", "exposure_position", "auto_exposure"):
+            run.expect.pop(k, None)
+    run.expect["method"] = method
+
+
+def _set_zoom(run: Run, s: Study, key: str, asked, position: int) -> None:
+    res = run.call("set_zoom", {"position": position})
+    _push(run, res, "set_zoom", {"position": res.get("before")}, "zoom")
+    _record(s, key, asked, res)
+    run.expect["zoom_position"] = float(position)
+
+
+def set_zoom(run: Run, s: Study, zoom: float) -> None:
+    _set_zoom(run, s, "zoom", zoom, optics.position_for_zoom(run.prof["zoom"]["table"], zoom))
+
+
+def set_zoom_position(run: Run, s: Study, position: int) -> None:
+    _set_zoom(run, s, "zoom_position", position, int(position))
+
+
+def set_brightness(run: Run, s: Study, value: float) -> None:
+    res = run.call("set_brightness", {"value": value})
+    _push(run, res, "set_brightness", {"value": res.get("before")}, "brightness")
+    _record(s, "brightness", value, res)
+    run.expect["brightness"] = float(value)
+
+
+def _exposure_position(run: Run, s: Study, key: str, asked, position: int) -> None:
+    res = run.call("set_exposure", {"position": position})
+    auto = res.get("auto") or {}
+    if auto.get("changed"):
+        run.undo.append(("auto_exposure", {"on": True}, "AUTO exposure"))
+    else:
+        _push(run, res, "set_exposure", {"position": res.get("before")}, "exposure")
+    _record(s, key, asked, res)
+    run.expect.update(exposure_position=float(position), auto_exposure=False)
+
+
+def set_exposure(run: Run, s: Study, value) -> None:
+    if value != "auto":
+        return _exposure_position(run, s, "exposure", value, int(value))
+    before = (run.call("state").get("imaging") or {}).get("exposure_position")
+    res = run.call("auto_exposure", {"on": True})
+    _push(run, res, "set_exposure", {"position": before}, "exposure (AUTO was off)")
+    _record(s, "exposure", "auto", res)
+    run.expect["auto_exposure"] = True
+    run.expect.pop("exposure_position", None)
+
+
+def set_exposure_ms(run: Run, s: Study, ms: float) -> None:
+    _exposure_position(run, s, "exposure_ms", ms, optics.position_for_ms(run.prof["exposure"]["table"], ms))
+
+
+SETTERS = {"method": set_method, "zoom": set_zoom, "zoom_position": set_zoom_position,
+           "brightness": set_brightness, "exposure": set_exposure, "exposure_ms": set_exposure_ms}
+SETUP_ORDER = ["method", "zoom", "zoom_position", "brightness", "exposure", "exposure_ms"]   # method first: the
+#                                                                     light controls belong to the method on screen
+
+
+# ================================================================ study steps
+def apply_setup(run: Run, s: Study) -> None:
+    for key in SETUP_ORDER:
+        if key in s.setup:
+            run.check_stop()
+            SETTERS[key](run, s, s.setup[key])
+
+
+def _autofocus(run: Run, s: Study) -> None:
+    if run.go_ahead is None or run.go_ahead.get("answer") != "yes":
+        raise StepFailed("autofocus needs the operator's go-ahead, which was not given")
+    res = run.call("autofocus", {"timeout_s": 60})
+    s.result["focus"] = {k: res.get(k) for k in ("found", "message", "z_before", "z_after", "ended", "dismissed")}
+
+
+def autofocus_if_asked(run: Run, s: Study) -> None:
+    if s.acquire.get("autofocus"):
+        _autofocus(run, s)
+
+
+def autofocus(run: Run, s: Study) -> None:
+    _autofocus(run, s)
+
+
+def point_autosave(run: Run, s: Study) -> None:
+    """Auto save into the study's folder under the study's name; no analysis software, no Save As."""
+    res = run.call("set_autosave", {"on": True, "folder": str(s.dir), "name": s.name, "no_transfer": True,
+                                    "saveas": False})
+    if not run.autosave_set:
+        b = res.get("before") or {}
+        run.undo.append(("set_autosave", {"on": b.get("on"), "folder": b.get("folder") if b.get("on") else None,
+                                          "name": b.get("name") if b.get("on") else None,
+                                          "no_transfer": b.get("no_transfer"), "saveas": b.get("saveas")},
+                         "Auto save"))
+        run.autosave_set = True
+    s.result["autosave"] = {"ok": res.get("ok"), "after": res.get("after")}
+    if not res.get("ok"):
+        raise StepFailed(f"Auto save could not be pointed at {s.dir}: it reads {res.get('after')}")
+
+
+def capture(run: Run, s: Study) -> None:
+    for _ in range(int(s.acquire.get("count", 1))):
+        run.check_stop()
+        res = run.call("snap", {"folder": str(s.dir), "timeout_s": 90, "stable_s": run.stable_s})
+        s.result.setdefault("captures", []).append(
+            {k: res.get(k) for k in ("file", "to_file_s", "new_windows", "dialogs")})
+        if not res.get("file"):
+            raise StepFailed("no .dsx was written within 90 s of the capture")
+
+
+def read_files(run: Run, s: Study) -> None:
+    for cap in s.result.get("captures", []):
+        if not cap.get("file"):
+            continue
+        p = Path(cap["file"])
+        rec = {"file": str(p), "conditions": dsximage.conditions(p)}
+        try:
+            rec["image"] = dsximage.stats(dsximage.pixels(p)[2])
+            if s.spec.get("images"):
+                rec["png"] = dsximage.preview(p, p.with_suffix(".png"))
+        except ValueError as ex:
+            rec["image_error"] = str(ex)
+        s.result.setdefault("files", []).append(rec)
+
+
+def state_after(run: Run, s: Study) -> None:
+    res = run.call("state")
+    s.result["after"] = res.get("imaging") or {}
+    s.result["dsx_after"] = {k: (res.get("dsx") or {}).get(k) for k in ("pid", "start_time", "version")}
+    s.result["line_after"] = res.get("line")
+
+
+# ================================================================ restore
+def restore(run: Run) -> None:
+    """Every change undone, newest first; each attempt recorded, none stops the others."""
+    while run.undo:
+        verb, args, what = run.undo.pop()
+        try:
+            res = run.call(verb, args)
+            ok = res.get("reached", res.get("ok", True))
+            run.restored.append({"what": what, "to": args, "ok": bool(ok)})
+        except Exception as ex:  # noqa: BLE001
+            run.restored.append({"what": what, "to": args, "ok": False, "error": str(ex)[:300]})

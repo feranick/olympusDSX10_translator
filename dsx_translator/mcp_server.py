@@ -1,8 +1,14 @@
-"""mcp_server.py: the MCP server: lets LLM-based tools read an Olympus DSX1000 and prepare its studies.
+"""mcp_server.py: the MCP server: lets LLM-based tools run an Olympus DSX1000's studies.
 
-Tools (JSON), phase 1:
+Tools (JSON), phase 2:
   study_format      the study format, this instrument's choices and limits, dsxt's status. Read it first.
   validate_studies  static checks of {name: study} with time estimates (fix every error)
+  run_studies       validate and start a request (its own process); returns within ~40 s
+  study_status      progress or results; awaiting_confirmation when the go-ahead waits
+  confirm           the person's own go-ahead answer (only when the instrument allows answers from the chat)
+  cancel            STOP
+  jobs              recent requests, who holds the instrument
+  get_image         a study's image (PNG) to look at
   instrument        status: the instrument as DSX-BSW shows it (read only); discover: every control, saved, and
                     a profile proposal for a person to review
 
@@ -19,26 +25,35 @@ import inspect
 from . import api
 
 try:  # MCP Python SDK 2.x
-    from mcp.server.mcpserver import MCPServer as _Server
+    from mcp.server.mcpserver import Image, MCPServer as _Server
     from mcp.server.mcpserver.exceptions import ToolError
 except ImportError:  # 1.x
-    from mcp.server.fastmcp import FastMCP as _Server
+    from mcp.server.fastmcp import FastMCP as _Server, Image
     from mcp.server.fastmcp.exceptions import ToolError
 
-INSTRUCTIONS = """dsxt (olympusDSX10_translator) reads an Olympus / Evident DSX1000 digital microscope (DSX10-UZH)
-through DSX-BSW's user interface, by way of the dsxt bridge running in the desktop session at the instrument PC.
-This is phase 1: it reads only. It reports the instrument's state (objective, stage XY and Z in um, field of view,
-zoom, observation method, brightness, exposure and AUTO, ISO, live, Auto save, busy), discovers DSX-BSW's controls
-for a profile a person reviews, and checks studies (image, focus; efi, series, move, panorama, calibration, measure
-later) with time estimates. Nothing is acquired, set or moved in this phase: say so if asked.
+INSTRUCTIONS = """dsxt (olympusDSX10_translator) runs studies on an Olympus / Evident DSX1000 digital microscope
+(DSX10-UZH) through DSX-BSW's user interface, by way of the dsxt bridge in the desktop session at the instrument PC.
+Phase 2: `image` (a 2D image at the current spot: zoom, method, brightness, exposure set as asked, optionally
+DSX-BSW's autofocus first; the .dsx with its own record of the conditions, and a PNG) and `focus` (DSX-BSW's
+autofocus). The stage is never moved in XY. Other kinds validate but cannot run yet: say so if asked.
+
 Only these tools reach the instrument. Never use scripts, shell commands, UI automation or DSX-BSW's files
 yourself: they bypass dsxt's checks and the operator. If no tool does it, say so; do not look for a way.
+
 Workflow: study_format once; instrument status (summary.can_image, warnings: report them); write {name: study};
-validate_studies and fix every error (each says the fix).
-If the bridge is not running, say what the error says (start it at the instrument PC, in the desktop session where
-DSX-BSW runs); do not try to start it yourself.
-Limits come from the profile a person reviewed; the LLM cannot change them: give the person the command (dsxt
-profile set KEY VALUE). Units: um, ms, s. Exposure in a study is DSX-BSW's slider position or "auto"."""
+validate_studies and fix every error (each says the fix); run_studies; study_status(request, wait_s=40) until it
+ends. Report each study's `reliable` and, when false, `unreliable_because` word for word; show images with
+get_image when the person wants to see them.
+
+The go-ahead: autofocus moves Z, so a person must approve it first. When study_status shows
+awaiting_confirmation, show its question word for word and say where it can be answered (answer_in). Call confirm
+only with the person's own answer, never your own, and only if answer_in lists the chat. STOP: cancel, at once,
+whenever the person asks; never ask "are you sure" first.
+
+Limits come from the profile a person reviewed; you cannot change them: give the person the command (dsxt profile
+set KEY VALUE). Units: um, ms, s. If the bridge is not running, say what the error says (start it at the instrument
+PC, in the desktop session where DSX-BSW runs); do not try to start it yourself. Past ~5 minutes of polling, say
+when the request should finish and stop polling."""
 
 server = _Server("dsx-translator", instructions=INSTRUCTIONS)
 
@@ -83,6 +98,52 @@ def instrument(action: str = "status") -> dict:
     discover: the same plus every control saved and a profile proposal for a person to review (it does not change
     the profile in use)."""
     return api.instrument(action)
+
+
+@tool
+def run_studies(studies: dict, wait_s: float = 40) -> dict:
+    """Validate {name: study} and start the request in its own process; returns within wait_s (<= 45) with the
+    request id and its progress (or awaiting_confirmation, or the refusal with every error)."""
+    return api.run_studies(studies, wait_s=min(float(wait_s), 45), by="chat")
+
+
+@tool
+def study_status(request: str, wait_s: float = 40) -> dict:
+    """Progress (state, stage, study i of n, eta_s) or, once it ended, results per study (reliable,
+    unreliable_because, setup read back, files with their recorded conditions, focus) and what was restored.
+    awaiting_confirmation when the go-ahead waits. Waits up to wait_s (<= 50) for a change."""
+    return api.study_status(request, wait_s=min(float(wait_s), 50))
+
+
+@tool
+def confirm(request: str, answer: str, question_id: str = "") -> dict:
+    """The person's own answer (yes or no) to the go-ahead question, only when the instrument allows answers from
+    the chat (awaiting_confirmation.answer_in lists the chat). Never answer for the person."""
+    return api.confirm(request, answer, question_id or None, by="chat")
+
+
+@tool
+def cancel(request: str) -> dict:
+    """STOP a request: it stops between steps, puts DSX-BSW's set-up back as it found it and keeps the partial
+    results. No question first."""
+    return api.cancel(request, by="the chat (cancel)")
+
+
+@tool
+def jobs() -> dict:
+    """Recent requests (state, who, studies) and who holds the instrument."""
+    return api.jobs()
+
+
+@tool
+def get_image(request: str, study: str, index: int = 0):
+    """A study's image (its PNG preview; index among the study's captures) to look at. The study must have asked
+    images: true."""
+    r = api.get_image(request, study, index)
+    if not r.get("ok"):
+        raise ToolError("; ".join(r["errors"]))
+    with open(r["path"], "rb") as fh:
+        return Image(data=fh.read(), format="png")
 
 
 def main(argv=None) -> None:

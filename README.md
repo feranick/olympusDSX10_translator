@@ -15,9 +15,9 @@ and [planning.md](planning.md).
 
 | Phase | What | State |
 |---|---|---|
-| 0 | Discovery: what can be read, set or pressed, and from where (`tools/probe_dsx.py`) | **done** (rounds 1-6, 2026-12-08) |
+| 0 | Discovery: what can be read, set or pressed, and from where (`tools/probe_dsx.py`) | **done** (rounds 1-7, 2026-12-08) |
 | 1 | Read only: the bridge and its file protocol, the simulator, the profile (propose / import / set), the study format and validation with estimates, CLI, MCP server, tests | **passed at the instrument** (2026.12.08.15, TESTING B1-B10): over SSH from another computer, and from the Claude app through `dsxt-mcp`; reading works with Remote Desktop minimized, disconnected or locked |
-| 2 | `image` and `focus`: the runner, the go-ahead, STOP, restore, the checker on the `.dsx` | next |
+| 2 | `image` and `focus`: the runner, the go-ahead, STOP, restore, the checker on the `.dsx` | **written** (2026.12.08.17, on the simulator); next: TESTING C1-C10 at the instrument |
 
 ## Install (phase 1, by hand)
 
@@ -54,7 +54,19 @@ SilentlyContinue`. The installer (phase 6) will do this itself, as phnt's does.
 | `dsxt profile show / default / propose [FILE] / import FILE / set KEY VALUE` | The machine profile: only a person imports (marked reviewed) or changes it |
 | `dsxt format` | The study format with this instrument's choices and limits |
 | `dsxt validate FILE` | `{name: study}` checked, each error with its fix, with time estimates; exit 1 if any fails |
-| `dsxt-mcp` | The MCP server (stdio): `study_format`, `validate_studies`, `instrument`. Over SSH from a chat app: `ssh -T -x -o BatchMode=yes <user>@<pc> dsxt-mcp` |
+| `dsxt run FILE` | Validate and start a request (its own runner process); its id and progress |
+| `dsxt study-status REQUEST [--wait S]` | Progress, the go-ahead question when one waits, or the results per study (`reliable`, `unreliable_because`, set-up read back, files with their recorded conditions) and what was restored |
+| `dsxt confirm REQUEST yes\|no` | The go-ahead, typed by a person (at the PC or over SSH). The window at the PC does the same |
+| `dsxt cancel REQUEST` | STOP: between steps; the set-up is put back, partial results kept |
+| `dsxt jobs` | Recent requests and who holds the instrument |
+| `dsxt-mcp` | The MCP server (stdio): `study_format`, `validate_studies`, `run_studies`, `study_status`, `confirm`, `cancel`, `jobs`, `get_image`, `instrument`. Over SSH from a chat app: `ssh -T -x -o BatchMode=yes <user>@<pc> dsxt-mcp` |
+
+A study (phase 2): `{"1_overview": {"kind": "image", "setup": {"zoom": 2.5, "method": "BF", "exposure": "auto"},
+"acquire": {"autofocus": true}, "images": true}}`. `setup` keys: `zoom` (x1.0 ... x10.0) or `zoom_position` (0-15),
+`method` (BF, OBQ, DF, MIX, DIC), `brightness` (not DF), `exposure` ("auto" or a slider position) or `exposure_ms`; a
+key left out keeps what DSX-BSW has. Autofocus moves Z: it needs `limits.z_travel_um` > 0 in the profile (a person
+sets it) and the operator's go-ahead, asked once per request in a window at the PC (or `dsxt confirm`; in the chat
+only when `operator.chat_answers` is on).
 
 | Variable | Meaning | Default |
 |---|---|---|
@@ -69,15 +81,23 @@ SilentlyContinue`. The installer (phase 6) will do this itself, as phnt's does.
 
 | Module | What it does |
 |---|---|
-| `bridge.py` | The only process that touches DSX-BSW: answers `cmd_<seq>.json` with `res_<seq>.json`, heartbeat about once a second, only the verbs in its list (phase 1: `ping`, `state`, `discover`, `windows`: tier 0, reading); a read much smaller than the last is read again (DSX-BSW busy); nothing a command sends stops it |
+| `bridge.py` | The only process that touches DSX-BSW: answers `cmd_<seq>.json` with `res_<seq>.json`, heartbeat about once a second; `handle()` is a shim that checks the protocol and tier and dispatches to `verbs.TABLE`; a read much smaller than the last is read again (DSX-BSW busy); nothing a command sends stops it |
+| `verbs.py` | One small function per verb (tier 0 reads; 1 sets zoom, method, brightness, exposure, AUTO, live, Auto save, captures; 2 autofocus), each find -> act -> wait -> read back; the guard for tier 1-2 (tested version, not minimized, not Tutorial mode, no message open) |
+| `controls.py` | Which control, from a read (pure): exactly one enabled on screen; the method's light suffix; DSX-BSW's message windows; the lazy panels |
+| `actions.py` | The UI Automation primitives behind the backend's one access call, `act(handle, op, value)` |
 | `bridge_client.py` | Commands and answers through the folder; alive = a fresh heartbeat or a busy one within its verb's allowance; a stale heartbeat is history |
 | `uia.py` | UI Automation through comtypes: one cached read of a whole window's tree; the state as the UI shows it |
 | `winutil.py` | This process's session, DSX-BSW's processes (pid, session, version, start time), windows, screen captures |
-| `sim.py`, `sim_tree.json` | The simulator: a real DSX-BSW tree recorded in round 6 (153 of its controls), with faults on demand |
-| `dsxfile.py` | `.dsx` files (TIFF + Evident's XML), PNG writing |
+| `sim.py`, `sim_tree.json` | The simulator: a real DSX-BSW tree (round 6) driven by a small model of the settings (rounds 1-7: method suffixes, tables, lazy panels, the file name's focus, Save As, captures, autofocus and its message), faults on demand |
+| `optics.py` | Zoom position -> zoom, view, um per pixel; exposure position <-> ms (round 7 tables) |
+| `dsxfile.py`, `dsximage.py` | `.dsx` files (TIFF + Evident's XML): the recorded conditions, the pixels, statistics, PNG previews |
+| `requests.py`, `lock.py` | A request's folder and files (one writer each); the instrument lock |
+| `runner.py`, `steps.py`, `kinds.py` | The runner (a detached process per request): request steps, each kind's study steps, the undo list that restores the set-up |
+| `goahead.py`, `window.py` | The operator's go-ahead (question and answer files) and the windows at the PC (go-ahead, STOP) |
+| `checks.py` | One function per check, a table per kind; `reliable` and `unreliable_because` |
 | `profile.py` | Defaults from phase 0, `propose` from a discovery, `import` (reviewed), `set` |
 | `format.py`, `plan.py` | The study format (validation and description from one schema), estimates from measured timings |
-| `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line, the MCP server |
+| `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line (a command table), the MCP server |
 
 # Phase 0: discovery
 

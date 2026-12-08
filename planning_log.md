@@ -19,3 +19,10 @@
 - 2026-12-08: B10 passed: the Claude app on the Mac, with `dsxt-mcp` started over SSH, described the instrument in
   plain words from `instrument`. It hedged on Auto save: the line said "off" where the panel was not built (fixed
   in .15: "unknown"). **Phase 1 passed: B1-B10.**
+- 2026-12-08: round 7 (probe .16): methods switch by Select in ~1 s, each with its own light controls; zoom and
+  exposure tables measured (exposure not one exponential; the label switches to s); the Auto save file name holds
+  with focus in and out; "Do not transfer images" holds; Save As is greyed while Auto save is on and no dialog came;
+  a capture writes its file in 3.5 s and has nothing to stop; autofocus moved Z -2225 um and back, then
+  "Focus point was not found." until OK. Phase 2 written (2026.12.08.17) on the simulator: small functions behind
+  thin access layers (planning.md 7). Next: TESTING C1-C11.
+
