@@ -12,7 +12,7 @@ controls carry automation IDs); whether that is enough for a translator is what 
 
 | Phase | What | State |
 |---|---|---|
-| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1-3 done, SSH answered (2026-12-08); rounds 1-5 done; probe 2026.12.08.9: Auto save, a coarse Z step |
+| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1-3 done, SSH answered (2026-12-08); **done** (rounds 1-6, 2026-12-08): everything a translator needs can be read, set or pressed; next: the design |
 
 ## What round 1 found (DSX-BSW 1.2.5.46, Python 3.14, session 1 Console)
 
@@ -116,6 +116,27 @@ no firewall rule: port 22 opened with `New-NetFirewallRule -Name sshd-any -Direc
   sends the image to the analysis software, which comes to the front ("Image transfer during image acquisition":
   `lblIsTransferToOLS` "Do not transfer images", `lblIsMakeOLSTop`). A translator sets these with Auto save, or
   fills in the Save As dialog (a standard dialog: file name box and Save button) to choose each file's path.
+
+## What round 6 found (probe 2026.12.08.9)
+
+- **Auto save set through UI Automation.** The probe opened the two lazy panels, ticked "Enable auto save", set
+  the folder, closed the panels; the next capture wrote `261208_144641_0001.dsx` into that folder 3.5 s after
+  the press, with no Save As dialog. The file name field read back empty after `SetValue` (the folder held):
+  DSX-BSW names the file date_time_counter, which a translator can rename once written.
+- **Z.** `btnFarSampleRoughMove` (Invoke) changed nothing in 20 s at Z 50500 um, the value Z has after every
+  DSX-BSW start (and `ZStartPosition` in the files): probably the top of its travel. Z is driven by autofocus
+  (round 2: 45856 -> 45421 um) and remains to test in the other direction, from a lower Z.
+
+## Phase 0 in short
+
+| Question | Answer |
+|---|---|
+| Reach | UI Automation from the desktop session where DSX-BSW runs; not from SSH (session 0): a helper in that session |
+| Read | objective, XY, Z, view, zoom, method, brightness, exposure + AUTO, ISO, live, busy, Auto save: 2-4 s a read |
+| Set | brightness, zoom, exposure (sliders), AUTO, live (toggles), Auto save box, folder (Value) |
+| Press | 2D capture, autofocus, live; Z buttons to finish |
+| Files | `.dsx` = TIFF + Evident XML: objective, zoom, XY (nm), Z (um), lights, exposure, pixel size (pm) |
+| Watch out | lazy panels; partial reads while busy; Tutorial mode tab; Save As dialog and transfer to analysis software when Auto save is off; settings reset when DSX-BSW restarts |
 
 ## The discovery probe
 
