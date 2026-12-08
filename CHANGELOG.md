@@ -2,6 +2,7 @@
 
 | Version | Phase | What and why |
 |---|---|---|
+| 2026.12.08.16 | 0 | Probe round 7 (`tools/probe_dsx.py`), before phase 2: `lights` (each observation method in turn: does Select switch it, which light controls show; P1.2, P1.11), `curve exposure` / `curve zoom` (slider position -> ms, with a fit; -> zoom, view, pixel size; P1.12, P1.7), `autosave --no-transfer --no-saveas` (the file name with focus in and out; no transfer to the analysis software, no Save As; P1.6), `stop snap` / `stop af` (P1.5). Everything put back; each asks for a typed word |
 | 2026.12.08.15 | 1 | Auto save reads "unknown" (line) and `{on: null, why}` (summary) when its panel is not built, instead of "off" (TESTING B10: the LLM had to hedge). **Phase 1 passed at the instrument: B1-B10.** Test: test_autosave_unknown_is_not_off (Nicola Ferralis, 2026-12-08) |
 | 2026.12.08.14 | 1 | A stopped bridge's last report on DSX-BSW is shown as `dsx_last_seen` with its age, not as current (TESTING B8; white paper: a stopped heartbeat is history). B8 and B9 passed. Test: test_stopped_bridge_report_is_history (Nicola Ferralis, 2026-12-08) |
 | 2026.12.08.13 | 1 | A minimized DSX-BSW is answered at once (TESTING B7: 105 controls read 4 times in 6.5 s, reported as busy): no re-reads, no "busy" warning, the line says to restore the window. The proposal's `proposed_from` names its discovery file (B5). Tests: test_minimized_is_warned, test_discover_writes_a_proposal (Nicola Ferralis, 2026-12-08) |

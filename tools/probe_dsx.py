@@ -30,23 +30,31 @@ writes the results. Results go to ~/dsx_probe/<time>_<command>/, zipped beside i
                              folder when Auto save is on); snap stops once the file is written
                              or the capture ends. live: the menu bar's LIVE toggle. zfar /
                              zfar_coarse: one fine / coarse Z step away from the sample.
-  autosave FOLDER NAME | --off
+  autosave FOLDER NAME [--no-transfer] [--no-saveas] | --off
                              Turns DSX-BSW's Auto save on with that folder and file name (or
-                             off), and reads them back.
-  set brightness|zoom|exposure [VALUE] [--keep]
-                             Sets ONE whitelisted slider through UI Automation (exposure: AUTO
-                             off first), reads back the slider, its label and the state, then
-                             puts the value (and AUTO) back and compares the state with before.
+                             off), opening the lazy settings panels it needs; --no-transfer: no
+                             image transfer to the analysis software; --no-saveas: no Save As
+                             dialog. Reads everything back with the panels closed.
+  lights [--methods BF,DF]   Switches the observation method through each (default BF, DF, MIX,
+                             OBQ) and back, reading what the illumination panel shows in each.
+  curve exposure|zoom        Steps the exposure slider (AUTO off) or the zoom slider through
+                             positions, reads the ms or the zoom, view and label at each, and puts
+                             it back. Exposure: a fit of ms against position.
+  stop snap|af               snap: a capture, then its Stop 2 s in, timed. af: autofocus, listing
+                             the controls that could stop it (pressing nothing else).
   dsxfile PATH               Structure and metadata of a saved .dsx file (TIFF tags, XML).
 
-Round 4 at the DSX PC (DSX-BSW in its normal mode, not minimized; send back the zips):
-  T1  python probe_dsx.py action live        (twice: off, then on; watch the live image)
-  T2  mkdir C:\\Users\\<user>\\dsx_images
-      python probe_dsx.py autosave C:\\Users\\<user>\\dsx_images probe
-  T3  python probe_dsx.py action snap         (the file goes to the Auto save folder)
-  T4  python probe_dsx.py action zfar_coarse  (the fine buttons stay off screen; watch which way Z moves)
-Earlier rounds: session (also over SSH), read, discover --reveal, watch (guided), action af,
-set brightness|zoom|exposure.
+Round 7 at the DSX PC (DSX-BSW in its normal mode, not minimized, live on; each asks for a typed word,
+puts back what it changes; send back the zips):
+  R7.1  python probe_dsx.py lights                    (about 1 min; a dialog in DSX-BSW stops it)
+  R7.2  python probe_dsx.py curve exposure            (about 1 min)
+  R7.3  python probe_dsx.py curve zoom                (2-3 min; the zoom moves through 0-15 and back)
+  R7.4  python probe_dsx.py autosave C:\\Users\\<user>\\dsx_images probe --no-transfer --no-saveas
+        python probe_dsx.py action snap               (the file name; no analysis software, no Save As)
+  R7.5  python probe_dsx.py stop snap
+        python probe_dsx.py stop af                   (Z moves: autofocus)
+Earlier rounds: session (also over SSH), read, discover --reveal, watch (guided), action live|snap|af|zfar_coarse,
+set brightness|zoom|exposure, autosave.
 """
 
 import argparse
@@ -68,7 +76,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "2026.12.08.9"
+VERSION = "2026.12.08.16"
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
 
@@ -630,6 +638,14 @@ class UIA:
     def from_hwnd(self, hwnd):
         return self.auto.ElementFromHandle(hwnd)
 
+    def find_all(self, root, **props):
+        cond = None if props else self.auto.CreateTrueCondition()
+        for prop, val in props.items():
+            c = self.auto.CreatePropertyCondition(getattr(self.U, "UIA_%sPropertyId" % prop), val)
+            cond = c if cond is None else self.auto.CreateAndCondition(cond, c)
+        arr = root.FindAll(self.U.TreeScope_Descendants, cond)
+        return [arr.GetElement(i) for i in range(arr.Length)]
+
     def pattern(self, el, name, iface=None):
         p = el.GetCurrentPattern(self.patterns[name][0])
         return p.QueryInterface(getattr(self.U, iface or "IUIAutomation%sPattern" % name))
@@ -1171,6 +1187,7 @@ class Watcher:
         self.step = 0
         self.by_step = collections.defaultdict(collections.Counter)
         self.step_names = {0: "before the first step"}
+        self.opened = []
 
     def log(self, s, console=True):
         line = "%8.2f s  %s%s" % (time.time() - self.t0,
@@ -1236,6 +1253,7 @@ class Watcher:
         for h in set(now_vis) - self.vis:
             w = now_vis[h]
             self.log("WINDOW OPENED '%s' class %s rect %s" % (w["title"], w["class"], w["rect"]))
+            self.opened.append(w["title"] or w["class"])
         for h in self.vis - set(now_vis):
             self.log("WINDOW CLOSED hwnd %s" % h)
         if set(now_vis) != self.vis:
@@ -1594,118 +1612,468 @@ def cmd_set(args):
     c.finish([""] + w.summary())
 
 
-def cmd_autosave(args):
-    """Turns DSX-BSW's Auto save on (or off with --off) and sets its folder and file name."""
-    c = Ctx(args, "autosave")
-    if not c.uia:
-        return c.finish()
-    recs, elems = c.snap()
-    write_tree(c.out, "before", recs)
-    st0 = extract_state(recs)
-    c.say("before: autosave %s" % json.dumps(st0.get("autosave"), ensure_ascii=False))
-    def fields(recs, elems):
-        pick = lambda f: [(e, r) for e, r in zip(elems, recs) if f(r)]
-        return (pick(lambda r: r.get("type") == "CheckBox" and r.get("name") == "Enable auto save"
-                     and "Toggle" in r.get("patterns", [])),
-                pick(lambda r: r.get("automation_id") == "txtAutoSaveFolder"
-                     and "Value" in r.get("patterns", [])),
-                pick(lambda r: r.get("automation_id") == "txtAutoSaveFileName"
-                     and "Value" in r.get("patterns", [])))
-    box, folder, name = fields(recs, elems)
-    opened = []  # expanders this command opened, closed again at the end
-    # DSX-BSW builds its settings panels lazily: the Acquisition settings page the first time the
-    # Acquisition panel's expander opens, the Auto save fields the first time the Auto save expander
-    # (inside that page) opens; both stay built after they close, until DSX-BSW restarts (rounds 2, 4, 5)
-    for exp_id, where in (("expPhotographySettingPage", ""), ("expAutoSavePage", "frmPhotographyDetailSettingPage")):
-        if box and folder and name:
-            break
+DETAIL = "frmPhotographyDetailSettingPage"
+METHODS = {"BF": "rbtnMicroscopyBf", "OBQ": "rbtnMicroscopyPbf", "DF": "rbtnMicroscopyDf",
+           "MIX": "rbtnMicroscopyMix", "PO": "rbtnMicroscopyPo", "DIC": "rbtnMicroscopyDic"}
+
+
+def has_aid(recs, aid):
+    return any(r.get("automation_id") == aid for r in recs)
+
+
+def toggle_of(recs, aid):
+    for r in recs:
+        if r.get("automation_id") == aid and "toggle" in r:
+            return r["toggle"]
+    return None
+
+
+def open_settings(c, recs, elems, needs):
+    """DSX-BSW builds its acquisition settings lazily: the page when the Acquisition panel's expander first
+    opens, each section (Auto save, Image transfer, Save As) when its own expander first opens; they stay built
+    until DSX-BSW restarts (rounds 4-6). needs: {section expander id: predicate(recs) -> built}. Opens what is
+    missing; returns (recs, elems, opened) for closing again in reverse."""
+    opened = []
+
+    def missing(recs):
+        return [x for x, ok in needs.items() if not ok(recs)]
+
+    def expand(exp_id, where):
+        nonlocal recs, elems
         exp = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == exp_id
                and where in (r.get("path") or "") and r.get("expand") == "collapsed" and r.get("enabled")]
         if len(exp) != 1:
-            continue
-        c.say("the Auto save fields are not built yet: opening %s once" % exp_id)
+            return False
+        c.say("opening %s (DSX-BSW builds its settings when first opened)" % exp_id)
         try:
             c.uia.pattern(exp[0][0], "ExpandCollapse").Expand()
             opened.append((exp[0][0], exp_id))
         except Exception as ex:
             c.say("could not open %s: %s" % (exp_id, str(ex)[:120]))
-            continue
-        for _ in range(8):
-            time.sleep(1.0)
-            recs, elems = c.snap(what="looking for the Auto save fields")
-            box, folder, name = fields(recs, elems)
-            if (box and folder and name) or any(r.get("automation_id") == "expAutoSavePage"
-                                                and "frmPhotographyDetailSettingPage" in (r.get("path") or "")
-                                                for r in recs if exp_id == "expPhotographySettingPage"):
+            return False
+        time.sleep(1.0)
+        recs, elems = c.snap(what="reading")
+        return True
+    if missing(recs):
+        expand("expPhotographySettingPage", "")
+        for _ in range(6):
+            if has_aid(recs, DETAIL):
                 break
-    if opened:
-        write_tree(c.out, "opened", recs)
+            time.sleep(1.0)
+            recs, elems = c.snap(what="waiting for the settings page")
+        for sub in missing(recs):
+            expand(sub, DETAIL)
+            for _ in range(4):
+                if needs[sub](recs):
+                    break
+                time.sleep(1.0)
+                recs, elems = c.snap(what="waiting for %s" % sub)
+    return recs, elems, opened
 
-    def close_opened():
-        for e, exp_id in reversed(opened):
-            if safe(lambda: c.uia.pattern(e, "ExpandCollapse").Collapse(), "failed") != "failed":
-                c.say("%s closed again" % exp_id)
-            time.sleep(0.3)
-    if len(box) != 1 or len(folder) != 1 or len(name) != 1:
-        close_opened()
-        c.say("REFUSED: found %d 'Enable auto save' boxes, %d folder and %d file name fields; "
-              "exactly one of each is needed" % (len(box), len(folder), len(name)))
+
+def close_settings(c, opened):
+    for e, exp_id in reversed(opened):
+        if safe(lambda: c.uia.pattern(e, "ExpandCollapse").Collapse(), "failed") != "failed":
+            c.say("%s closed again" % exp_id)
+        time.sleep(0.3)
+
+
+def cmd_autosave(args):
+    """Turns DSX-BSW's Auto save on (or off with --off) with a folder and file name; with --no-transfer also
+    "Do not transfer images" (no analysis software after each capture), with --no-saveas the Save As dialog off."""
+    c = Ctx(args, "autosave")
+    if not c.uia:
         return c.finish()
     want_on = not args.off
-    if want_on:
-        if not args.folder:
-            c.say("REFUSED: give the folder (and a file name): autosave \"C:\\...\\images\" test")
-            close_opened()
-            return c.finish()
-        if not Path(args.folder).is_dir():
-            c.say("REFUSED: %s is not a folder on this PC (make it first)" % args.folder)
-            close_opened()
-            return c.finish()
-    is_on = box[0][1].get("toggle") == "on"
-    what = ("turn Auto save %s and set folder %s, file name %s" % (
-        "on" if not is_on else "(already on)", args.folder, args.name) if want_on
-        else "turn Auto save off" if is_on else "nothing (Auto save is already off)")
-    if not confirm("About to %s in DSX-BSW." % what, "autosave", args.yes):
-        c.say("not confirmed: nothing changed")
-        close_opened()
+    if want_on and (not args.folder or not Path(args.folder).is_dir()):
+        c.say("REFUSED: give an existing folder on this PC: autosave \"C:\\...\\images\" probe")
         return c.finish()
-    res = {"before": st0.get("autosave")}
+    recs, elems = c.snap()
+    write_tree(c.out, "before", recs)
+    st0 = extract_state(recs)
+    c.say("before: autosave %s" % json.dumps(st0.get("autosave"), ensure_ascii=False))
+    autosave_built = lambda rs: has_aid(rs, "txtAutoSaveFolder") and has_aid(rs, "txtAutoSaveFileName") and \
+        any(r.get("type") == "CheckBox" and r.get("name") == "Enable auto save" for r in rs)
+    needs = {"expAutoSavePage": autosave_built}
+    if getattr(args, "no_transfer", False):
+        needs["expImageTransfer"] = lambda rs: has_aid(rs, "lblIsTransferToOLS")
+    if getattr(args, "no_saveas", False):
+        needs["expSaveAsDialog"] = lambda rs: has_aid(rs, "lblSaveAsDialogCheckBox")
+    recs, elems, opened = open_settings(c, recs, elems, needs)
+    if opened:
+        write_tree(c.out, "opened", recs)
+    pick = lambda f: [(e, r) for e, r in zip(elems, recs) if f(r)]
+    box = pick(lambda r: r.get("type") == "CheckBox" and r.get("name") == "Enable auto save"
+               and "Toggle" in r.get("patterns", []))
+    folder = pick(lambda r: r.get("automation_id") == "txtAutoSaveFolder" and "Value" in r.get("patterns", []))
+    name = pick(lambda r: r.get("automation_id") == "txtAutoSaveFileName" and "Value" in r.get("patterns", []))
+    checks = {}  # aid -> wanted state
+    if getattr(args, "no_transfer", False):
+        checks.update({"lblIsTransferToOLS": "on", "lblIsMakeOLSTop": "on"})
+    if getattr(args, "no_saveas", False):
+        checks["lblSaveAsDialogCheckBox"] = "off"
+    boxes = {aid: pick(lambda r, a=aid: r.get("automation_id") == a and "Toggle" in r.get("patterns", []))
+             for aid in checks}
+    bad = [aid for aid, b in boxes.items() if len(b) != 1]
+    if len(box) != 1 or len(folder) != 1 or len(name) != 1 or bad:
+        close_settings(c, opened)
+        c.say("REFUSED: found %d 'Enable auto save' boxes, %d folder and %d file name fields%s; exactly one "
+              "of each is needed" % (len(box), len(folder), len(name),
+                                     "; not found once: " + ", ".join(bad) if bad else ""))
+        return c.finish()
+    plan_ = ["Auto save %s" % ("on, folder %s, file name %s" % (args.folder, args.name) if want_on else "off")]
+    plan_ += ["%s %s (now %s)" % (aid, want, boxes[aid][0][1].get("toggle")) for aid, want in checks.items()]
+    if not confirm("About to set in DSX-BSW: " + "; ".join(plan_) + ".", "autosave", args.yes):
+        c.say("not confirmed: nothing changed")
+        close_settings(c, opened)
+        return c.finish()
+    res = {"before": st0.get("autosave"), "name_attempts": []}
     try:
-        if is_on != want_on:
+        if (box[0][1].get("toggle") == "on") != want_on:
             c.uia.pattern(box[0][0], "Toggle").Toggle()
             c.say("Enable auto save toggled")
             time.sleep(1.0)
         if want_on:
-            for (e, r), val in ((folder[0], str(Path(args.folder))), (name[0], args.name)):
-                for attempt in range(10):  # the fields are enabled once the box is ticked
-                    try:
-                        c.uia.pattern(e, "Value").SetValue(val)
-                        break
-                    except Exception as ex:
-                        err = str(ex)[:120]
-                        time.sleep(0.5)
-                else:
-                    c.say("could not set %s: %s" % (r.get("automation_id"), err))
-                    res["error_" + r.get("automation_id")] = err
+            fe, ne = folder[0][0], name[0][0]
+            for attempt in range(10):  # enabled once the box is ticked
+                try:
+                    c.uia.pattern(fe, "Value").SetValue(str(Path(args.folder)))
+                    break
+                except Exception:
+                    time.sleep(0.5)
+            c.say("set txtAutoSaveFolder = %s" % Path(args.folder))
+            # round 6: SetValue alone did not hold for the name (the folder did). Try with focus in and out,
+            # so a binding that commits on LostFocus sees an edit
+            for how in ("SetValue", "focus, SetValue, focus out"):
+                try:
+                    if how != "SetValue":
+                        ne.SetFocus()
+                    c.uia.pattern(ne, "Value").SetValue(args.name)
+                    if how != "SetValue":
+                        time.sleep(0.3)
+                        fe.SetFocus()
+                except Exception as ex:
+                    res["name_attempts"].append({"how": how, "error": str(ex)[:120]})
                     continue
-                c.say("set %s = %s" % (r.get("automation_id"), val))
+                time.sleep(0.8)
+                now_ = safe(lambda: c.uia.pattern(ne, "Value").CurrentValue)
+                res["name_attempts"].append({"how": how, "reads": now_})
+                c.say("file name, %s: reads %r" % (how, now_))
+        for aid, want in checks.items():
+            e, r = boxes[aid][0]
+            if r.get("toggle") != want:
+                if not r.get("enabled"):
+                    c.say("%s is disabled: left %s" % (aid, r.get("toggle")))
+                    continue
+                c.uia.pattern(e, "Toggle").Toggle()
+                c.say("%s toggled (wanted %s)" % (aid, want))
+                time.sleep(0.5)
     except Exception as ex:
         c.say("ERROR: %s" % str(ex)[:200])
         res["error"] = str(ex)[:200]
-    close_opened()
+    close_settings(c, opened)
     time.sleep(1.0)
-    recs2, _ = c.snap(what="reading back")
+    recs2, _ = c.snap(what="reading back (panels closed)")
     write_tree(c.out, "after", recs2)
     au = extract_state(recs2).get("autosave") or {}
     res["after"] = au
+    res["checks"] = {aid: {"wanted": want, "reads": toggle_of(recs2, aid)} for aid, want in checks.items()}
     ok = (au.get("on") == want_on and (not want_on or (
         os.path.normcase(str(au.get("folder") or "")) == os.path.normcase(str(Path(args.folder)))
         and au.get("name") == args.name)))
+    ok = ok and all(v["reads"] == v["wanted"] for v in res["checks"].values())
     res["ok"] = ok
-    c.say("after:  autosave %s -> %s" % (json.dumps(au, ensure_ascii=False),
-                                        "as asked" if ok else "NOT as asked"))
+    c.say("after:  autosave %s; %s -> %s" % (
+        json.dumps(au, ensure_ascii=False), json.dumps(res["checks"]), "as asked" if ok else "NOT as asked"))
     write_json(c.out / "autosave.json", res)
     c.finish()
+
+
+def illumination_view(recs):
+    """What the illumination panel shows on screen: sliders, labels with numbers, toggles."""
+    out = {"sliders": {}, "labels": {}, "toggles": {}}
+    for r in recs:
+        if r.get("offscreen") or "frmIlluminationSetting" not in (r.get("path") or "") + (r.get("automation_id") or ""):
+            continue
+        aid = r.get("automation_id") or ""
+        if not aid or aid in ("DecreaseLarge", "IncreaseLarge", "DecreaseSmall", "IncreaseSmall", "HeaderSite"):
+            continue
+        if r.get("type") == "Slider" and isinstance(r.get("range"), dict):
+            out["sliders"][aid] = {k: r["range"].get(k) for k in ("value", "min", "max", "readonly")}
+            out["sliders"][aid]["enabled"] = r.get("enabled")
+        elif r.get("type") == "Text" and aid.startswith("lbl") and re.search(r"\d", r.get("name") or ""):
+            out["labels"][aid] = r.get("name")
+        elif "toggle" in r:
+            out["toggles"][aid] = r["toggle"]
+    return out
+
+
+def cmd_lights(args):
+    """Switches the observation method through each one asked (default BF, DF, MIX, OBQ), reading what the
+    illumination panel shows in each, then back to the method it found (P1.2, P1.11)."""
+    c = Ctx(args, "lights")
+    if not c.uia:
+        return c.finish()
+    recs, elems = c.snap()
+    radios = {m: [r for r in recs if r.get("automation_id") == aid and "frmSpeculum" in (r.get("path") or "")
+                  and not r.get("offscreen")] for m, aid in METHODS.items()}
+    current = [m for m, rs in radios.items() if rs and rs[0].get("selected")]
+    if len(current) != 1:
+        c.say("REFUSED: cannot tell the current method (%s)" % current)
+        return c.finish()
+    current = current[0]
+    wanted = [m.upper() for m in (args.methods.split(",") if args.methods else ["BF", "DF", "MIX", "OBQ"])]
+    usable = [m for m in wanted if m in radios and radios[m] and radios[m][0].get("enabled")]
+    skipped = [m for m in wanted if m not in usable]
+    c.say("now %s; will go through %s%s, then back to %s" % (
+        current, ", ".join(usable), " (not available: %s)" % ", ".join(skipped) if skipped else "", current))
+    if not confirm("About to switch DSX-BSW's observation method through %s and back to %s (the light changes; "
+                   "nothing moves)." % (", ".join(usable), current), "lights", args.yes):
+        c.say("not confirmed: nothing changed")
+        return c.finish()
+    results, lines = {}, []
+    with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
+        w = Watcher(c, logf, time.time())
+        w.baseline()
+        for m in usable + [current]:
+            recs, elems = c.snap(what="finding %s" % m)
+            el = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == METHODS[m]
+                  and "frmSpeculum" in (r.get("path") or "") and not r.get("offscreen")]
+            if len(el) != 1:
+                c.say("%s: %d radio buttons on screen; stopped" % (m, len(el)))
+                break
+            n_open = len(w.opened)
+            t0 = time.time()
+            try:
+                c.uia.pattern(el[0][0], "SelectionItem").Select()
+            except Exception as ex:
+                c.say("%s: Select failed: %s" % (m, str(ex)[:120]))
+                results[m] = {"error": str(ex)[:200]}
+                continue
+            ok, dt = wait_until(c, w, lambda wt: (light_rec(wt, METHODS[m]) or {}).get("selected"),
+                                args.seconds, args.every)
+            run_watch(c, w, 2.5, args.every, beat=99)
+            if len(w.opened) > n_open:
+                c.say("a window opened in DSX-BSW after selecting %s: %s. Stopped: answer it in DSX-BSW" % (
+                    m, w.opened[n_open:]))
+                results[m] = {"selected": ok, "seconds": round(dt, 1), "window_opened": w.opened[n_open:]}
+                break
+            recs, elems = c.snap(what="reading %s" % m)
+            st = extract_state(recs)
+            view = illumination_view(recs)
+            results[m] = {"selected": ok, "seconds": round(time.time() - t0, 1), "line": state_line(st),
+                          "illumination": view}
+            c.say("%s: %s after %.1f s | %s" % (m, "selected" if ok else "NOT selected", dt, state_line(st)))
+            lines.append("%s: labels %s; sliders %s" % (
+                m, json.dumps(view["labels"], ensure_ascii=False),
+                json.dumps({k: v["value"] for k, v in view["sliders"].items() if v.get("enabled")})))
+    write_json(c.out / "lights.json", results)
+    c.finish([""] + lines + [""] + w.summary())
+
+
+def num(s):
+    m = re.search(r"-?\d+(?:\.\d+)?", s or "")
+    return float(m.group()) if m else None
+
+
+def cmd_curve(args):
+    """Steps the exposure slider (AUTO off) or the zoom slider through positions, reading what each gives, then
+    puts it back (P1.12, P1.7)."""
+    c = Ctx(args, "curve_" + args.what)
+    if not c.uia:
+        return c.finish()
+    recs, elems = c.snap()
+    write_tree(c.out, "before", recs)
+    st0 = extract_state(recs)
+    c.say("before: " + state_line(st0))
+    prefix = "sldExposure" if args.what == "exposure" else "sldOverall"
+    sl = [(e, r) for e, r in zip(elems, recs) if r.get("type") == "Slider" and not r.get("offscreen")
+          and (r.get("automation_id") or "").startswith(prefix)]
+    if len(sl) != 1:
+        c.say("REFUSED: %d on-screen sliders %s*" % (len(sl), prefix))
+        return c.finish()
+    se, sr = sl[0]
+    aid = sr["automation_id"]
+    suffix = aid[len("sldExposure"):] if args.what == "exposure" else ""
+    rng = sr.get("range") or {}
+    orig, lo, hi = rng.get("value"), rng.get("min"), rng.get("max")
+    auto = None
+    if args.what == "exposure":
+        au = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == "tglbAutoExposure" + suffix
+              and not r.get("offscreen")]
+        if len(au) != 1:
+            c.say("REFUSED: the AUTO exposure toggle not found once")
+            return c.finish()
+        auto = au[0]
+        positions = [float(p) for p in (args.positions.split(",") if args.positions else
+                                        "0,25,50,75,100,150,200,250,300".split(","))]
+        label_aid = "lblExposureValue" + suffix
+    else:
+        positions = [float(p) for p in (args.positions.split(",") if args.positions else
+                                        [str(i) for i in range(int(lo), int(hi) + 1)])]
+        label_aid = "lblOverallValue"
+    positions = [p for p in positions if lo <= p <= hi]
+    auto_was = auto[1].get("toggle") if auto else None
+    if not confirm("About to step %s through %s and put it back to %s%s." % (
+            aid, ", ".join("%g" % p for p in positions), orig,
+            " (AUTO exposure off first, on again at the end)" if auto_was == "on" else "")
+            + (" THE ZOOM MOVES." if args.what == "zoom" else ""), "curve", args.yes):
+        c.say("not confirmed: nothing changed")
+        return c.finish()
+    table = []
+    close = lambda v, t: v is not None and abs(float(v) - float(t)) <= 0.5
+    with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
+        w = Watcher(c, logf, time.time())
+        w.baseline()
+        try:
+            if auto_was == "on":
+                c.uia.pattern(auto[0], "Toggle").Toggle()
+                ok, _ = wait_until(c, w, lambda wt: (light_rec(wt, aid) or {}).get("enabled"), args.seconds,
+                                   args.every)
+                c.say("AUTO off: %s" % ("seen" if ok else "NOT seen"))
+            for k, p in enumerate(positions, 1):
+                t0 = time.time()
+                c.uia.pattern(se, "RangeValue").SetValue(p)
+                ok, dt = wait_until(c, w, lambda wt: close((light_rec(wt, aid) or {}).get("range"), p),
+                                    args.seconds, args.every)
+                run_watch(c, w, 2.5 if args.what == "zoom" else 1.5, args.every, beat=99)
+                st = extract_state(list(w.prev.values()))
+                lab = (light_rec(w, label_aid) or {}).get("name")
+                row = {"position": p, "reached": ok, "seconds": round(time.time() - t0, 1), "label": lab}
+                if args.what == "exposure":
+                    row["ms"] = num(lab)
+                else:
+                    row.update({"zoom": st.get("zoom"), "view_um": (st.get("view") or [None])[0]})
+                    if row["view_um"]:
+                        row["pixel_um"] = round(row["view_um"] / 1160, 4)
+                table.append(row)
+                c.say("[%d/%d] %s" % (k, len(positions), json.dumps(row, ensure_ascii=False)))
+        except KeyboardInterrupt:
+            c.say("stopped with Ctrl+C: putting it back")
+        except Exception as ex:
+            c.say("ERROR: %s: putting it back" % str(ex)[:200])
+        finally:
+            safe(lambda: c.uia.pattern(se, "RangeValue").SetValue(float(orig)))
+            ok, _ = wait_until(c, w, lambda wt: close((light_rec(wt, aid) or {}).get("range"), orig), args.seconds,
+                               args.every)
+            c.say("back to %s: %s" % (orig, "reached" if ok else "NOT reached"))
+            if auto_was == "on":
+                safe(lambda: c.uia.pattern(auto[0], "Toggle").Toggle())
+                ok, _ = wait_until(c, w, lambda wt: (light_rec(wt, auto[1]["automation_id"]) or {})
+                                   .get("toggle") == "on", args.seconds, args.every)
+                c.say("AUTO on again: %s" % ("seen" if ok else "NOT seen"))
+    lines = []
+    if args.what == "exposure":
+        pts = [(r["position"], r["ms"]) for r in table if r.get("ms")]
+        if len(pts) >= 3:
+            import math
+            xs, ys = [p for p, _ in pts], [math.log(m) for _, m in pts]
+            n = len(xs)
+            mx, my = sum(xs) / n, sum(ys) / n
+            b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs)
+            a = my - b * mx
+            worst = max(abs(math.exp(a + b * x) / m - 1) for x, m in pts)
+            fit = {"ms_at_0": round(math.exp(a), 4), "per_position": round(b, 5),
+                   "doubles_every": round(math.log(2) / b, 1) if b else None, "worst_error": round(worst, 3)}
+            lines.append("fit: ms = %.4f * exp(%.5f * position): doubles every %s positions; worst error %.1f %%"
+                         % (fit["ms_at_0"], b, fit["doubles_every"], 100 * worst))
+            write_json(c.out / "curve.json", {"table": table, "fit": fit})
+        else:
+            write_json(c.out / "curve.json", {"table": table})
+    else:
+        write_json(c.out / "curve.json", {"table": table})
+        for r in table:
+            lines.append("position %2g: zoom x%s, view %s um, pixel %s um, label %s" % (
+                r["position"], r.get("zoom"), r.get("view_um"), r.get("pixel_um"), r.get("label")))
+    for line in lines:
+        c.say(line)
+    recs2, _ = c.snap(what="reading after")
+    c.say("after:  " + state_line(extract_state(recs2)))
+    c.finish()
+
+
+def cmd_stop(args):
+    """snap: a 2D capture, then its Stop after --after s, timed. af: autofocus, then only lists the controls
+    that look like a way to stop it (presses nothing but AF) (P1.5)."""
+    c = Ctx(args, "stop_" + args.what)
+    if not c.uia:
+        return c.finish()
+    recs, elems = c.snap()
+    st0 = extract_state(recs)
+    c.say("before: " + state_line(st0))
+    start_aid = "btnAcquisitionSnapStart" if args.what == "snap" else "btnFocusMenuAF"
+    st = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == start_aid and r.get("enabled")
+          and not r.get("offscreen")]
+    if len(st) != 1:
+        c.say("REFUSED: %d enabled on-screen %s" % (len(st), start_aid))
+        return c.finish()
+    au = st0.get("autosave") or {}
+    folder = Path(au["folder"]) if au.get("on") and au.get("folder") else None
+    before_files = set(folder.iterdir()) if folder and folder.is_dir() else set()
+    what = ("press 2D Acquisition, then its Stop %g s after the capture starts" % args.after if args.what == "snap"
+            else "press Autofocus (MOVES Z) and only list what could stop it")
+    if not confirm("About to " + what + ".", "stop", args.yes):
+        c.say("not confirmed: nothing pressed")
+        return c.finish()
+    base_buttons = {(r.get("automation_id"), r.get("name"), r.get("path")) for r in recs
+                    if r.get("type") == "Button" and r.get("enabled") and not r.get("offscreen")}
+    res = {"what": args.what}
+    with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
+        w = Watcher(c, logf, time.time())
+        w.baseline()
+        w.t0 = time.time()
+        c.uia.pattern(st[0][0], "Invoke").Invoke()
+        c.say("pressed %s" % start_aid)
+        if args.what == "snap":
+            ok, dt = wait_until(c, w, lambda wt: light_rec(wt, "btnAcquisitionSnapCancel") is not None, 15,
+                                args.every)
+            res["running_after_s"] = round(dt, 1) if ok else None
+            c.say("capture running (Stop on screen): %s after %.1f s" % ("seen" if ok else "NOT seen", dt))
+            if ok:
+                run_watch(c, w, args.after, args.every, beat=99)
+                stops = []
+                for root in c.roots:
+                    for e in safe(lambda: c.uia.find_all(root, AutomationId="btnAcquisitionSnapCancel"), []):
+                        if safe(lambda: e.CurrentIsEnabled) and not safe(lambda: e.CurrentIsOffscreen, True):
+                            stops.append(e)
+                if len(stops) != 1:
+                    c.say("%d Stop buttons on screen: not pressed" % len(stops))
+                else:
+                    t_stop = time.time()
+                    c.uia.pattern(stops[0], "Invoke").Invoke()
+                    c.say("Stop pressed %.1f s after the capture started" % (t_stop - w.t0 - dt))
+                    ok2, dt2 = wait_until(c, w, lambda wt: light_rec(wt, "btnAcquisitionSnapCancel") is None, 60,
+                                          args.every)
+                    res.update({"stop_pressed_after_s": round(t_stop - w.t0, 1),
+                                "stopped_in_s": round(dt2, 1) if ok2 else None})
+                    c.say("capture %s %.1f s after Stop" % ("ended" if ok2 else "NOT ended", dt2))
+                    run_watch(c, w, 5, args.every, beat=99)
+            if folder:
+                new = sorted(set(folder.iterdir()) - before_files)
+                res["new_files"] = [p.name for p in new]
+                c.say("new files in the Auto save folder: %s" % ([p.name for p in new] or "none"))
+        else:
+            cands = {}
+            end = time.time() + args.seconds
+            while time.time() < end:
+                w.tick()
+                for r in (w.prev or {}).values():
+                    k = (r.get("automation_id"), r.get("name"), r.get("path"))
+                    if r.get("type") == "Button" and r.get("enabled") and not r.get("offscreen") \
+                            and k not in base_buttons and k not in cands:
+                        cands[k] = round(time.time() - w.t0, 1)
+                        c.say("new on-screen button at %.1f s: %s" % (cands[k], label(r)))
+                if light_rec(w, "btnFocusMenuAF") and (light_rec(w, "btnFocusMenuAF") or {}).get("enabled") \
+                        and time.time() - w.t0 > 3:
+                    break
+                time.sleep(args.every)
+            res["candidates"] = [{"automation_id": k[0], "name": k[1], "path": k[2], "at_s": v}
+                                 for k, v in cands.items()]
+            res["af_seconds"] = round(time.time() - w.t0, 1)
+    recs2, _ = c.snap(what="reading after")
+    c.say("after:  " + state_line(extract_state(recs2)))
+    write_json(c.out / "stop.json", res)
+    c.finish([""] + w.summary())
 
 
 def cmd_dsxfile(args):
@@ -1751,6 +2119,20 @@ def main(argv=None):
     p.add_argument("folder", nargs="?", help="an existing folder on this PC")
     p.add_argument("name", nargs="?", default="dsx", help="file name (default dsx)")
     p.add_argument("--off", action="store_true", help="turn Auto save off")
+    p.add_argument("--no-transfer", action="store_true", help="also: do not transfer images to the analysis "
+                                                              "software, nor bring it to the front")
+    p.add_argument("--no-saveas", action="store_true", help="also: the Save As dialog off")
+    p = common(sub.add_parser("lights", help="each observation method in turn: what the light panel shows"))
+    p.add_argument("--methods", help="comma list (default BF,DF,MIX,OBQ)")
+    p.add_argument("--seconds", type=float, default=20, help="longest wait for each switch")
+    p = common(sub.add_parser("curve", help="step the exposure or zoom slider, read each, put it back"))
+    p.add_argument("what", choices=["exposure", "zoom"])
+    p.add_argument("--positions", help="comma list of slider positions")
+    p.add_argument("--seconds", type=float, default=15, help="longest wait for each position")
+    p = common(sub.add_parser("stop", help="snap: capture then its Stop, timed; af: what could stop autofocus"))
+    p.add_argument("what", choices=["snap", "af"])
+    p.add_argument("--after", type=float, default=2.0, help="seconds after the capture starts (snap)")
+    p.add_argument("--seconds", type=float, default=20, help="longest watch (af)")
     p = sub.add_parser("dsxfile", help="metadata of a saved .dsx file (any OS)")
     p.add_argument("path")
     p.add_argument("--out")
@@ -1759,7 +2141,8 @@ def main(argv=None):
         sys.exit("%s needs Windows (dsxfile runs anywhere)" % args.cmd)
     try:
         {"session": cmd_session, "read": cmd_read, "discover": cmd_discover, "watch": cmd_watch,
-         "action": cmd_action, "set": cmd_set, "autosave": cmd_autosave,
+         "action": cmd_action, "set": cmd_set, "autosave": cmd_autosave, "lights": cmd_lights,
+         "curve": cmd_curve, "stop": cmd_stop,
          "dsxfile": cmd_dsxfile}[args.cmd](args)
     except KeyboardInterrupt:
         if CURRENT and not CURRENT[-1].finished:
