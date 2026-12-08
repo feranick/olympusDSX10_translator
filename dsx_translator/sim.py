@@ -235,7 +235,13 @@ class SimBackend:
         return {"session_id": 1, "session_name": "Console", "ssh": False, "simulator": True}
 
     # ---------------------------------------------------------------- reading
-    def read(self) -> tuple[list[dict], list[int]]:
+    def refresh(self, handle: int) -> dict:
+        self.render()
+        r = self.tree[handle]
+        return {k: copy.deepcopy(r[k]) for k in ("name", "automation_id", "type", "enabled", "offscreen", "value",
+                                                  "range", "toggle", "expand", "selected", "window") if k in r}
+
+    def read(self, light: bool = False) -> tuple[list[dict], list[int]]:
         if self.faults.get("missing"):
             raise RuntimeError("DSX-BSW is not running")
         if self.faults.get("minimized"):       # what B7 saw: the root, marked minimized, and next to nothing

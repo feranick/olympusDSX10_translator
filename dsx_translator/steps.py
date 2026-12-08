@@ -14,6 +14,9 @@ from pathlib import Path
 from . import bridge_client, config, dsximage, optics, profile, requests, verbs
 
 
+LATE_S = 600     # a verb slower than its allowance is still waited for: its undo must be known before restoring
+
+
 class Stopped(Exception):
     """STOP was asked (cancel.json)."""
 
@@ -67,8 +70,10 @@ class Run:
         t = time.time()
         rec = {"verb": verb, "ok": False}
         try:
-            out = self._call(verb, args or {}, timeout_s=verbs.TABLE[verb].allowance_s + 15)
-            rec.update(ok=True, late=(out.pop("_bridge", None) or {}).get("late"))
+            out = self._call(verb, args or {}, timeout_s=verbs.TABLE[verb].allowance_s + 15,
+                             late_s=LATE_S)
+            b = out.pop("_bridge", None) or {}
+            rec.update(ok=True, late=b.get("late"), late_answer=b.get("late_answer"), reads=out.get("reads"))
             return out
         finally:
             self.calls.append({**rec, "seconds": round(time.time() - t, 2)})

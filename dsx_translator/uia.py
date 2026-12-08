@@ -72,17 +72,18 @@ class UIA:
         light_pats = ["Value", "RangeValue", "Toggle", "ExpandCollapse", "SelectionItem", "Window"]
         self.full_cr = self._cache(basic + more + values +
                                    ["Is%sPatternAvailable" % p for p in self.patterns])
-        self.light_cr = self._cache(basic + values[:3] + values[8:13] +
-                                    ["Is%sPatternAvailable" % p for p in light_pats])
+        light = basic + values[:5] + [values[7]] + values[8:13] + ["Is%sPatternAvailable" % p for p in light_pats]
+        self.light_cr = self._cache(light)
+        self.one_cr = self._cache(light, element_only=True)
         self.light_pats = light_pats
         self.last_seconds = 0.0
 
-    def _cache(self, names):
+    def _cache(self, names, element_only=False):
         cr = self.auto.CreateCacheRequest()
         for n in names:
             if n in self.P:
                 safe(lambda: cr.AddProperty(self.P[n]))
-        cr.TreeScope = self.U.TreeScope_Subtree
+        cr.TreeScope = self.U.TreeScope_Element if element_only else self.U.TreeScope_Subtree
         cr.TreeFilter = self.auto.ControlViewCondition
         return cr
 
@@ -116,11 +117,10 @@ class UIA:
             if full:
                 r["value_readonly"] = bool(g("ValueIsReadOnly"))
         if "RangeValue" in pats:
-            r["range"] = ({"value": g("RangeValueValue"), "min": g("RangeValueMinimum"),
-                           "max": g("RangeValueMaximum"), "small": g("RangeValueSmallChange"),
-                           "large": g("RangeValueLargeChange"),
-                           "readonly": bool(g("RangeValueIsReadOnly"))}
-                          if full else g("RangeValueValue"))
+            r["range"] = {"value": g("RangeValueValue"), "min": g("RangeValueMinimum"),
+                          "max": g("RangeValueMaximum"), "readonly": bool(g("RangeValueIsReadOnly"))}
+            if full:
+                r["range"].update(small=g("RangeValueSmallChange"), large=g("RangeValueLargeChange"))
         if "Toggle" in pats:
             r["toggle"] = name_of(TOGGLE, g("ToggleToggleState"))
         if "ExpandCollapse" in pats:
@@ -136,6 +136,11 @@ class UIA:
             if lv["value"] or lv["default_action"]:
                 r["legacy"] = lv
         return r
+
+    def refresh(self, el) -> dict:
+        """One element's light record now: one small cross-process call (a wait watches one control so, not
+        the whole tree: a full read of DSX-BSW took ~20 s in phase 2's first test)."""
+        return self.fields(el.BuildUpdatedCache(self.one_cr), full=False)
 
     def snapshot(self, roots, full=True):
         """Records and (cached) elements of every window, in tree order."""

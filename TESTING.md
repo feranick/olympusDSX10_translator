@@ -19,7 +19,10 @@ One row per test, run with the maintainer at the DSX PC; results go in [planning
 | B9 | If the PC is used over Remote Desktop: with the bridge running, minimize the RDP window, then disconnect it, then lock the screen; each time B4 from the Mac | record what happens (planning P1.1) |
 | B10 | The Claude app on the Mac with an MCP entry `{"command": "ssh", "args": ["-T", "-x", "-o", "BatchMode=yes", "<user>@<pc>", "dsxt-mcp"]}`: ask "what is the microscope set to?" | the tools are listed; `instrument status` answers with the line |
 
-## Phase 2: images and autofocus (2026.12.08.17)
+## Phase 2: images and autofocus (2026.12.08.17, .18)
+
+C1 with .17 (2026-12-08): `set_autosave` correct but 316 s (full reads ~20 s each): .18 waits on one control.
+First with .18: `dsxt bridge timing` (full read, light read, one refresh).
 
 Before: `git pull`; restart the bridge (Ctrl+C, `dsxt bridge`) and the chat app. Something flat and with contrast
 under the objective (a coin, a printed page), DSX-BSW in BF, live on, not minimized. Requests write to

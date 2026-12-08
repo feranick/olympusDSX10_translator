@@ -25,4 +25,8 @@
   a capture writes its file in 3.5 s and has nothing to stop; autofocus moved Z -2225 um and back, then
   "Focus point was not found." until OK. Phase 2 written (2026.12.08.17) on the simulator: small functions behind
   thin access layers (planning.md 7). Next: TESTING C1-C11.
+- 2026-12-08: C1 with .17: the go-ahead/STOP window opened at the PC; `set_autosave` set everything right
+  (transfer off, Save As off, Auto save on, folder, name with focus in / out) but took 316 s: a full read of DSX-BSW
+  is ~20 s now (1,425 controls; `state` 19 s all afternoon) and each wait re-read the tree. The runner had given up
+  at 135 s and restored nothing. .18: waits refresh one control; light reads; late answers awaited.
 

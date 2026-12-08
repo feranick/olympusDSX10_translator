@@ -61,15 +61,20 @@ class UIABackend:
                 "session": p.get("session"), "session_name": p.get("session_name"), "windows": len(wins),
                 "minimized": bool(wins and wins[0].get("minimized")), "title": wins[0]["title"] if wins else None}
 
-    def read(self) -> tuple[list[dict], list]:
-        """Every window's records and their elements (the handles act() takes)."""
+    def read(self, light: bool = False) -> tuple[list[dict], list]:
+        """Every window's records and their elements (the handles act() takes). light: only the properties the
+        verbs use (several times faster than the full read)."""
         procs, wins = self._procs_wins()
         if not wins:
             raise RuntimeError("DSX-BSW has no visible window in this session")
         if self._uia is None:
             self._uia = uia.UIA()
         roots = [self._uia.from_hwnd(w["hwnd"]) for w in wins]
-        return self._uia.snapshot(roots, full=True)
+        return self._uia.snapshot(roots, full=not light)
+
+    def refresh(self, handle) -> dict:
+        """One control's light record now."""
+        return self._uia.refresh(handle)
 
     def snapshot(self) -> list[dict]:
         return self.read()[0]
@@ -122,11 +127,11 @@ class Bridge:
             self._stop.wait(HEARTBEAT_S)
 
     # ---------------------------------------------------------------- reading
-    def read_tree(self) -> tuple[list[dict], list, bool, int]:
+    def read_tree(self, light: bool = False) -> tuple[list[dict], list, bool, int]:
         """The whole tree and its handles; read again (up to 3 times) when it comes back partial. A minimized
         window is partial by nature (B7: 105 controls, read 4 times in 6.5 s for nothing): answered at once."""
         for attempt in range(4):
-            recs, handles = self.b.read()
+            recs, handles = self.b.read(light=light)
             self.last_recs = recs
             if uia.minimized(recs):
                 return recs, handles, True, attempt + 1

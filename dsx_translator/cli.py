@@ -12,7 +12,7 @@
   dsxt instrument discover            the same plus every control, saved, and a profile proposal
   dsxt profile show|default|propose [DISCOVERY]|import FILE|set KEY VALUE
   dsxt bridge [--sim] [--folder DIR]  run the bridge here: in the desktop session where DSX-BSW runs
-  dsxt bridge status|ping             the bridge's heartbeat; one round trip
+  dsxt bridge status|ping|timing      the bridge's heartbeat; one round trip; how long DSX-BSW takes to read
   dsxt run-request FOLDER             (internal) the runner of one request
   dsxt window ask|stop FOLDER         (internal) the go-ahead / STOP window at the PC
 """
@@ -133,11 +133,21 @@ def _bridge_ping(folder):
         return _out({"ok": False, "errors": [str(ex)]})
 
 
+def _bridge_timing(folder):
+    try:
+        return _out(bridge_client.call("timing", d=folder, timeout_s=130))
+    except bridge_client.BridgeError as ex:
+        return _out({"ok": False, "errors": [str(ex)]})
+
+
+BRIDGE = {"status": _bridge_status, "ping": _bridge_ping, "timing": _bridge_timing}
+
+
 def cmd_bridge(a):
     folder = Path(a.folder) if a.folder else None
     if a.action == "serve":
         return bridge.main_serve(sim=True if a.sim else None, folder=folder)
-    return (_bridge_status if a.action == "status" else _bridge_ping)(folder)
+    return BRIDGE[a.action](folder)
 
 
 def cmd_run_request(a):
@@ -181,7 +191,7 @@ def _profile_args(p):
 
 
 def _bridge_args(p):
-    p.add_argument("action", nargs="?", default="serve", choices=["serve", "status", "ping"])
+    p.add_argument("action", nargs="?", default="serve", choices=["serve", "status", "ping", "timing"])
     p.add_argument("--sim", action="store_true", help="answer from the simulator (any OS)")
     p.add_argument("--folder", help="the bridge's folder (default DSXT_BRIDGE_DIR)")
 

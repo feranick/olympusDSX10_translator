@@ -30,11 +30,34 @@ class Ctx:
         self.done: list[str] = []
         self.t0 = time.time()
         self.every = float(getattr(self.b, "every_s", 0.3))
+        self.count = {"reads": 0, "read_s": 0.0, "refreshes": 0, "refresh_s": 0.0}
         self.settle_scale = float(getattr(self.b, "settle_scale", 1.0))
 
     def read(self) -> list[dict]:
-        self.recs, self.handles, self.partial, _ = self.br.read_tree()
+        """The whole tree, light (only what the verbs use)."""
+        t = time.time()
+        self.recs, self.handles, self.partial, _ = self.br.read_tree(light=True)
+        self.count["reads"] += 1
+        self.count["read_s"] += time.time() - t
         return self.recs
+
+    def refresh(self, i: int) -> dict:
+        """Control i as it is now, without reading the tree again."""
+        t = time.time()
+        self.recs[i] = {**self.recs[i], **self.b.refresh(self.handles[i])}
+        self.count["refreshes"] += 1
+        self.count["refresh_s"] += time.time() - t
+        return self.recs[i]
+
+    def wait_one(self, i: int, pred: Callable[[dict], bool], timeout: float) -> bool:
+        """Watch one control until pred(its record) holds, timeout or the command's deadline."""
+        end = min(time.time() + timeout, self.deadline)
+        while True:
+            if pred(self.refresh(i)):
+                return True
+            if time.time() >= end:
+                return False
+            time.sleep(0.2 if self.every else 0.0)
 
     def state(self) -> dict:
         return uia.extract_state(self.recs)
@@ -49,7 +72,8 @@ class Ctx:
         return self.deadline - time.time()
 
     def wait(self, pred: Callable[[list[dict]], bool], timeout: float) -> bool:
-        """Read until pred(records) holds (partial reads never count), timeout or the command's deadline."""
+        """Read the tree until pred(records) holds (partial reads never count): for what only the whole tree shows
+        (a panel built, a message window); one control is watched with wait_one."""
         end = min(time.time() + timeout, self.deadline)
         while True:
             recs = self.read()
@@ -66,7 +90,8 @@ class Ctx:
 
 
 def _result(ctx: Ctx, **out) -> dict:
-    return {**out, "did": ctx.done, "seconds": round(time.time() - ctx.t0, 2)}
+    return {**out, "did": ctx.done, "seconds": round(time.time() - ctx.t0, 2),
+            "reads": {k: round(v, 2) for k, v in ctx.count.items()}}
 
 
 # ================================================================ the guard for tier 1-2
@@ -135,6 +160,23 @@ def v_show_window(ctx, a):
     return window.spawn(a.get("kind", "ask"), a["folder"], simulated=ctx.b.mode == "sim")
 
 
+def v_timing(ctx, a):
+    """How long DSX-BSW takes to answer: a full read, a light read, one control refreshed (x5)."""
+    out = {}
+    for name, light in (("full", False), ("light", True)):
+        t = time.time()
+        recs, handles, _, _ = ctx.br.read_tree(light=light)
+        out[f"{name}_read_s"] = round(time.time() - t, 2)
+        out["controls"] = len(recs)
+    i = C.find(recs, aid="sldOverall") or [0]
+    t = time.time()
+    for _ in range(5):
+        ctx.b.refresh(handles[i[0]])
+    out["refresh_s"] = round((time.time() - t) / 5, 3)
+    out["dsx"] = ctx.b.info()
+    return out
+
+
 # ================================================================ sliders
 def _check_range(r: dict, value: float, what: str) -> None:
     rng = r.get("range") if isinstance(r.get("range"), dict) else {}
@@ -157,7 +199,7 @@ def set_slider(ctx: Ctx, aid: str, value: float, tol: float, settle_s: float, ti
         return {"control": aid, "before": before, "asked": value, "after": before, "reached": True,
                 "changed": False}
     ctx.act(i, "set_range", value)
-    ok = ctx.wait(lambda recs: _close(C.slider_value(C.by_aid(recs, aid, True)), value, tol), timeout)
+    ok = ctx.wait_one(i, lambda r: _close(C.slider_value(r), value, tol), timeout)
     ctx.settle(settle_s)
     after = C.slider_value(C.by_aid(ctx.recs, aid, True))
     return {"control": aid, "before": before, "asked": value, "after": after,
@@ -187,25 +229,23 @@ def v_set_brightness(ctx, a):
 
 
 # ================================================================ toggles
-def set_toggle(ctx: Ctx, i: int, want: bool, aid: str | None = None, timeout: float = 15) -> dict:
-    """Toggle control i to `want`; aid (or the control's own) finds it again after each read."""
+def set_toggle(ctx: Ctx, i: int, want: bool, timeout: float = 15) -> dict:
+    """Toggle control i to `want`, watching it until it reads so."""
     r = ctx.recs[i]
-    find = (lambda recs: C.by_aid(recs, aid, True)) if aid else None
     before = C.toggle_on(r)
     if before == want:
         return {"before": before, "after": before, "changed": False, "reached": True}
     if not r.get("enabled"):
         return {"before": before, "after": before, "changed": False, "reached": False, "disabled": True}
     ctx.act(i, "toggle")
-    ok = ctx.wait(lambda recs: C.toggle_on(find(recs)) == want, timeout) if find else True
-    after = C.toggle_on(find(ctx.recs)) if find else None
-    return {"before": before, "after": after, "changed": True, "reached": ok}
+    ok = ctx.wait_one(i, lambda rec: C.toggle_on(rec) == want, timeout)
+    return {"before": before, "after": C.toggle_on(ctx.recs[i]), "changed": True, "reached": ok}
 
 
 def auto_exposure(ctx: Ctx, want: bool) -> dict:
     aid = "tglbAutoExposure" + _suffix(ctx)
     i = C.one(ctx.recs, "AUTO exposure", aid=aid, pattern="Toggle")
-    return {"control": aid, **set_toggle(ctx, i, want, aid)}
+    return {"control": aid, **set_toggle(ctx, i, want)}
 
 
 def v_auto_exposure(ctx, a):
@@ -219,6 +259,8 @@ def v_set_exposure(ctx, a):
     auto = auto_exposure(ctx, False)
     if not auto["reached"]:
         raise C.ControlError("AUTO exposure did not turn off")
+    if auto["changed"]:
+        ctx.read()                          # the slider is enabled only now: find it in a new read
     sfx = _suffix(ctx)
     out = set_slider(ctx, "sldExposure" + sfx, float(a["position"]), 0.5, settle_s=3.0)
     lab = _label(ctx, "lblExposureValue" + sfx)
@@ -232,20 +274,18 @@ def v_set_live(ctx, a):
     if before == want:
         return _result(ctx, before=before, after=before, changed=False, reached=True)
     ctx.act(i, "toggle")
-    ok = ctx.wait(lambda recs: C.toggle_on(recs[C.live_button(recs)]) == want, 15)
-    return _result(ctx, before=before, after=C.toggle_on(ctx.recs[C.live_button(ctx.recs)]), changed=True,
-                   reached=ok)
+    ok = ctx.wait_one(i, lambda r: C.toggle_on(r) == want, 15)
+    return _result(ctx, before=before, after=C.toggle_on(ctx.recs[i]), changed=True, reached=ok)
 
 
 def v_set_method(ctx, a):
     m = a["method"]
     i = C.method_radio(ctx.recs, m)
-    aid = C.METHOD_RADIOS[m]
     before = C.imaging(ctx.recs, ctx.state()).get("method")
     if ctx.recs[i].get("selected"):
         return _result(ctx, method=m, before=before, changed=False, reached=True, suffix=_suffix(ctx))
     ctx.act(i, "select")
-    ok = ctx.wait(lambda recs: bool((C.first(recs, aid=aid, where="frmSpeculum") or {}).get("selected")), 20)
+    ok = ctx.wait_one(i, lambda r: bool(r.get("selected")), 20)
     ctx.settle(1.0)
     return _result(ctx, method=m, before=before, changed=True, reached=ok, suffix=_suffix(ctx))
 
@@ -257,23 +297,23 @@ def _expand(ctx: Ctx, panel: str) -> bool:
         return False
     i = C.one(ctx.recs, panel, aid=C.EXPANDERS[panel], pattern="ExpandCollapse")
     ctx.act(i, "expand")
-    ctx.wait(lambda recs: (C.expander(recs, panel) or {}).get("expand") == "expanded"
-             and (panel != "page" or C.built(recs, "page")), 8)
+    ctx.wait_one(i, lambda r: r.get("expand") == "expanded", 8)
+    if panel == "page":                     # its sections are in the tree only once the page is built
+        ctx.wait(lambda recs: C.built(recs, "page"), 8)
     return True
 
 
 def open_panels(ctx: Ctx, panels: list[str]) -> list[str]:
     """Opens the acquisition settings page, then each section (DSX-BSW builds them when first opened)."""
     opened = [p for p in ["page"] + panels if _expand(ctx, p)]
-    ctx.wait(lambda recs: all(C.built(recs, p) for p in panels), 8)
+    ctx.wait(lambda recs: all(C.built(recs, p) for p in panels), 8)     # one read when all are built
     return opened
 
 
 def close_panels(ctx: Ctx, opened: list[str]) -> None:
-    for p in reversed(opened):
-        r = C.expander(ctx.read(), p)
-        hits = C.find(ctx.recs, aid=C.EXPANDERS[p], pattern="ExpandCollapse")
-        if r and r.get("expand") == "expanded" and len(hits) == 1:
+    for p in reversed(opened):              # from the last read: no read per panel
+        hits = C.find(ctx.recs, aid=C.EXPANDERS[p], pattern="ExpandCollapse", on_screen=False)
+        if len(hits) == 1:
             try:
                 ctx.act(hits[0], "collapse")
             except Exception:  # noqa: BLE001  (a panel left open is cosmetic)
@@ -288,13 +328,7 @@ def _box(ctx: Ctx, aid: str | None = None, name: str | None = None) -> int:
 def set_box(ctx: Ctx, want: bool | None, aid: str | None = None, name: str | None = None) -> dict | None:
     if want is None:
         return None
-    i = _box(ctx, aid, name)
-    out = set_toggle(ctx, i, want, aid)
-    if not aid and out["changed"]:
-        ctx.wait(lambda recs: C.toggle_on(recs[_box(ctx, None, name)]) == want, 10)
-        out["after"] = C.toggle_on(ctx.recs[_box(ctx, None, name)])
-        out["reached"] = out["after"] == want
-    return out
+    return set_toggle(ctx, _box(ctx, aid, name), want)
 
 
 def set_text(ctx: Ctx, aid: str, text: str, focus_out: str | None = None, timeout: float = 10) -> dict:
@@ -309,9 +343,8 @@ def set_text(ctx: Ctx, aid: str, text: str, focus_out: str | None = None, timeou
     ctx.act(i, "set_value", text)
     if focus_out:
         ctx.act(C.one(ctx.recs, focus_out, aid=focus_out), "focus")
-    ok = ctx.wait(lambda recs: (C.by_aid(recs, aid) or {}).get("value") == text, timeout)
-    return {"before": before, "after": (C.by_aid(ctx.recs, aid) or {}).get("value"), "changed": True,
-            "reached": ok}
+    ok = ctx.wait_one(i, lambda r: r.get("value") == text, timeout)
+    return {"before": before, "after": ctx.recs[i].get("value"), "changed": True, "reached": ok}
 
 
 def autosave_now(recs: list[dict]) -> dict:
@@ -343,7 +376,9 @@ def v_set_autosave(ctx, a):
         if a.get("on"):
             done["on"] = set_box(ctx, True, name=C.AUTOSAVE_BOX)
         if a.get("on"):
-            ctx.wait(lambda recs: bool((C.by_aid(recs, "txtAutoSaveFolder", True) or {}).get("enabled")), 10)
+            f = C.one(ctx.recs, "the Auto save folder", aid="txtAutoSaveFolder", enabled=None)
+            if ctx.wait_one(f, lambda r: bool(r.get("enabled")), 10):
+                ctx.read()                  # the file fields are enabled only now
             if a.get("folder"):
                 done["folder"] = set_text(ctx, "txtAutoSaveFolder", str(a["folder"]))
             if a.get("name") is not None:
@@ -406,12 +441,12 @@ def v_snap(ctx, a):
 
 # ================================================================ autofocus (tier 2: moves Z)
 def _af_done(seen: dict):
-    def pred(recs):
-        af = C.by_aid(recs, "btnFocusMenuAF", True) or {}
-        if not af.get("enabled"):
+    """AF ended: its button is enabled again, after it was seen disabled or after min_s (round 7: ~7 s; the
+    button is enabled again with the message window still open)."""
+    def pred(r):
+        if not r.get("enabled"):
             seen["disabled"] = True
-        return bool(C.dialogs(recs)) or (af.get("enabled") and (seen.get("disabled")
-                                                                 or time.time() - seen["t"] > seen["min_s"]))
+        return bool(r.get("enabled")) and (seen.get("disabled") or time.time() - seen["t"] > seen["min_s"])
     return pred
 
 
@@ -437,8 +472,8 @@ def v_autofocus(ctx, a):
     i = C.one(ctx.recs, "AF", aid="btnFocusMenuAF", pattern="Invoke")
     ctx.act(i, "invoke")
     seen = {"t": time.time(), "min_s": 3.0 * ctx.settle_scale}
-    ended = ctx.wait(_af_done(seen), float(a.get("timeout_s", 60)))
-    dlg = C.dialogs(ctx.recs)
+    ended = ctx.wait_one(i, _af_done(seen), float(a.get("timeout_s", 60)))
+    dlg = C.dialogs(ctx.read())
     msg = dlg[0]["text"] if dlg else None
     closed = dismiss(ctx) if dlg and a.get("dismiss", True) else None
     ctx.settle(1.0)
@@ -463,6 +498,7 @@ TABLE: dict[str, Verb] = {
     "windows": Verb(0, 10, v_windows, False),
     "dialogs": Verb(0, 30, v_dialogs, False),
     "show_window": Verb(0, 10, v_show_window, False),
+    "timing": Verb(0, 120, v_timing, False),
     "set_zoom": Verb(1, 90, v_set_zoom),
     "set_method": Verb(1, 40, v_set_method),
     "set_brightness": Verb(1, 40, v_set_brightness),

@@ -77,6 +77,7 @@ def test_name_without_focus_does_not_hold(b, tmp_path):
     ctx.read()
     verbs.open_panels(ctx, ["autosave"])
     verbs.set_box(ctx, True, name=C.AUTOSAVE_BOX)
+    ctx.read()
     assert not verbs.set_text(ctx, "txtAutoSaveFileName", "x", timeout=0.2)["reached"]
     assert verbs.set_text(ctx, "txtAutoSaveFileName", "x", focus_out="txtAutoSaveFolder")["reached"]
 

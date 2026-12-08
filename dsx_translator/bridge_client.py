@@ -54,10 +54,41 @@ def _seq() -> str:
     return f"{time.time_ns():020d}_{os.getpid()}"
 
 
+def _answer(res_path: Path, verb: str) -> dict | None:
+    if not res_path.exists():
+        return None
+    res, ok = store.read_json_checked(res_path)
+    if not (ok and res):
+        return None
+    try:
+        res_path.unlink()
+    except OSError:
+        pass
+    if not res.get("ok"):
+        raise BridgeError(f"the bridge refused or failed {verb}: {res.get('error')}")
+    out = res.get("result") or {}
+    out.setdefault("_bridge", {"seconds": res.get("seconds"), "late": res.get("late")})
+    return out
+
+
+def _wait_answer(res_path: Path, verb: str, until: float, poll: float, d: Path) -> dict | None:
+    """Poll for the answer until `until`; give up early if the bridge stops."""
+    while time.time() < until:
+        out = _answer(res_path, verb)
+        if out is not None:
+            return out
+        if not alive(heartbeat(d))[0]:
+            return None
+        time.sleep(poll)
+    return None
+
+
 def call(verb: str, args: dict | None = None, timeout_s: float = 30.0, d: Path | None = None,
-         poll: float = 0.05, require_alive: bool = True) -> dict:
+         poll: float = 0.05, require_alive: bool = True, late_s: float = 0.0) -> dict:
     """Send one command and wait for its answer: the result dict. BridgeError when the bridge is not alive, does
-    not answer within timeout_s, or answers with an error."""
+    not answer within timeout_s, or answers with an error. late_s: when the bridge took the command but is slower
+    than timeout_s, wait that much longer for its answer (marked _bridge.late_answer): what it did is then known
+    (phase 2 C1: set_autosave answered after 316 s, when nobody was listening any more)."""
     d = Path(d or folder())
     if require_alive:
         ok, why = alive(heartbeat(d))
@@ -68,28 +99,21 @@ def call(verb: str, args: dict | None = None, timeout_s: float = 30.0, d: Path |
            "sent": round(time.time(), 3), "from": f"{socket.gethostname()}:{os.getpid()}"}
     store.write_json(d / f"cmd_{seq}.json", cmd)
     res_path = d / f"res_{seq}.json"
-    end = time.time() + timeout_s
-    while time.time() < end:
-        if res_path.exists():
-            res, ok = store.read_json_checked(res_path)
-            if ok and res:
-                try:
-                    res_path.unlink()
-                except OSError:
-                    pass
-                if not res.get("ok"):
-                    raise BridgeError(f"the bridge refused or failed {verb}: {res.get('error')}")
-                out = res.get("result") or {}
-                out.setdefault("_bridge", {"seconds": res.get("seconds"), "late": res.get("late")})
-                return out
-        time.sleep(poll)
+    out = _wait_answer(res_path, verb, time.time() + timeout_s, poll, d)
+    if out is not None:
+        return out
     # not answered: take the command back if the bridge has not picked it up
     try:
         (d / f"cmd_{seq}.json").unlink()
         taken = False
     except OSError:
         taken = True
+    if taken and late_s > 0:
+        out = _wait_answer(res_path, verb, time.time() + late_s, max(poll, 0.2), d)
+        if out is not None:
+            out["_bridge"]["late_answer"] = True
+            return out
     ok, why = alive(heartbeat(d))
-    raise BridgeError(f"no answer to {verb} within {timeout_s:.0f} s"
+    raise BridgeError(f"no answer to {verb} within {timeout_s + (late_s if taken else 0):.0f} s"
                       + ("; the bridge took the command and may still answer" if taken else "")
                       + ("" if ok else f"; {why}"))
