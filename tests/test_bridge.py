@@ -1,0 +1,130 @@
+import json
+import time
+
+import pytest
+
+from dsx_translator import PROTOCOL, bridge, bridge_client as bc, config, store
+
+
+def test_ping_state_discover(sim_bridge):
+    assert bc.alive(bc.heartbeat())[0]
+    r = bc.call("ping")
+    assert r["pong"] and r["mode"] == "sim" and r["protocol"] == PROTOCOL
+    s = bc.call("state")
+    assert s["controls"] == 153 and not s["partial"]
+    assert s["state"]["objective"] == "DSX10-SXLOB3X" and s["state"]["z"] == 50500.0
+    path = config.discovery_dir() / "d.json"
+    d = bc.call("discover", {"save": str(path)})
+    assert d["saved"] == str(path) and "tree" not in d
+    assert len(store.read_json(path)["tree"]) == 153
+
+
+def test_heartbeat_says_dsx_and_state(sim_bridge):
+    hb = bc.heartbeat()
+    assert hb["present"] and hb["state"] in ("idle", "busy") and hb["protocol"] == PROTOCOL
+    assert hb["dsx"]["reachable"] and hb["dsx"]["version"] == "1.2.5.46" and hb["dsx"]["start_time"]
+
+
+def test_partial_read_is_read_again(sim_bridge):
+    bc.call("state")                      # a full read first: the reference size
+    sim_bridge.b.fault("busy", 2)         # the next two reads come back with 5 controls
+    s = bc.call("state")
+    assert not s["partial"] and s["reads"] == 3 and s["controls"] == 153
+
+
+def test_still_busy_is_reported_partial(sim_bridge):
+    bc.call("state")
+    sim_bridge.b.fault("busy", 10)
+    s = bc.call("state", timeout_s=15)
+    assert s["partial"] and s["controls"] == 5
+
+
+@pytest.mark.parametrize("verb", ["snap", "set_zoom", "nonsense"])
+def test_unknown_or_later_verbs_refused_and_bridge_keeps_serving(sim_bridge, verb):
+    with pytest.raises(bc.BridgeError, match="unknown verb"):
+        bc.call(verb)
+    assert bc.call("ping")["pong"]
+
+
+def test_wrong_protocol_answered_not_fatal(sim_bridge):
+    store.write_json(config.bridge_dir() / "cmd_0001_x.json", {"protocol": PROTOCOL + 1, "seq": "0001_x",
+                                                               "verb": "ping"})
+    for _ in range(100):
+        res = store.read_json(config.bridge_dir() / "res_0001_x.json")
+        if res:
+            break
+        time.sleep(0.02)
+    assert not res["ok"] and "protocol" in res["error"]
+    assert bc.call("ping")["pong"]
+
+
+def test_missing_dsx_is_an_answer_not_a_crash(sim_bridge):
+    sim_bridge.b.fault("missing")
+    with pytest.raises(bc.BridgeError, match="not running"):
+        bc.call("state")
+    sim_bridge.b.fault("missing", False)
+    assert bc.call("state")["controls"] == 153
+
+
+def test_no_bridge():
+    ok, why = bc.alive(bc.heartbeat())
+    assert not ok and "never run" in why
+    with pytest.raises(bc.BridgeError, match="start it"):
+        bc.call("ping")
+
+
+def test_stale_heartbeat_is_not_alive():
+    store.write_json(config.bridge_dir() / "heartbeat.json", {"time": time.time() - 60, "state": "idle",
+                                                             "protocol": PROTOCOL})
+    ok, why = bc.alive(bc.heartbeat())
+    assert not ok and "60 s old" in why
+
+
+def test_busy_within_allowance_is_alive():
+    now = time.time()
+    store.write_json(config.bridge_dir() / "heartbeat.json", {"time": now - 20, "state": "busy", "verb": "discover",
+                                                             "since": now - 20, "allowance_s": 120})
+    assert bc.alive(bc.heartbeat())[0]
+
+
+def test_timeout_takes_the_command_back():
+    store.write_json(config.bridge_dir() / "heartbeat.json", {"time": time.time() + 3600, "state": "idle"})
+    with pytest.raises(bc.BridgeError, match="no answer"):
+        bc.call("ping", timeout_s=0.3)
+    assert not list(config.bridge_dir().glob("cmd_*.json"))
+
+
+def test_stopped_bridge_says_so(env):
+    import threading
+    b = bridge.Bridge(bridge.make_backend(sim=True))
+    stop = threading.Event()
+    t = threading.Thread(target=b.serve, kwargs={"stop": stop}, daemon=True)
+    t.start()
+    time.sleep(0.2)
+    stop.set()
+    t.join(3)
+    ok, why = bc.alive(bc.heartbeat())
+    assert not ok and "stopped" in why
+
+
+def test_a_second_bridge_refuses_to_start(sim_bridge, capsys):
+    assert bridge.main_serve(sim=True) == 1
+    assert "Another dsxt bridge" in capsys.readouterr().out
+
+
+def test_log_line_per_command(sim_bridge):
+    bc.call("ping")
+    with pytest.raises(bc.BridgeError):
+        bc.call("snap")
+    lines = (config.bridge_dir() / "bridge.log").read_text().splitlines()
+    assert any(" ping ok " in line for line in lines) and any(" snap FAILED " in line for line in lines)
+
+
+def test_answers_are_json_files_removed_after_reading(sim_bridge):
+    bc.call("ping")
+    assert not list(config.bridge_dir().glob("res_*.json"))
+    for _ in range(40):                    # the next beat (about once a second) counts it
+        if json.loads((config.bridge_dir() / "heartbeat.json").read_text()).get("handled", 0) >= 1:
+            break
+        time.sleep(0.1)
+    assert json.loads((config.bridge_dir() / "heartbeat.json").read_text())["handled"] >= 1

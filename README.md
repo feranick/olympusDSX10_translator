@@ -1,18 +1,74 @@
-# olympusDSX10_translator
+# olympusDSX10_translator (dsxt)
 
-A translator for the **Olympus DSX10-UZH** digital microscope (DSX1000, DSX-BSW software), in the family of
-[phenom_translator (phnt)](https://github.com/feranick/phenom_translator) and
-[labspec_translator (ls6t)](https://github.com/feranick/labspec_translator): studies written as JSON, validated,
-run on the instrument PC, checked, through a command line and an MCP server.
+Microscope studies written as JSON -> an **Olympus / Evident DSX1000** digital microscope (DSX10-UZH zoom head,
+DSX-BSW software), in the family of [phenom_translator (phnt)](https://github.com/feranick/phenom_translator) and
+[labspec_translator (ls6t)](https://github.com/feranick/labspec_translator): the LLM writes a study in the user's
+terms; dsxt validates it (every error says the fix), drives the instrument itself, reads every setting back, and says
+whether the result can be trusted. A command line (`dsxt`) and an MCP server (`dsxt-mcp`).
 
-DSX-BSW has no scripting interface. Its UI is reachable through Windows UI Automation (a WPF application whose
-controls carry automation IDs); whether that is enough for a translator is what phase 0 finds out.
+DSX-BSW has no scripting interface. dsxt drives its user interface through **Windows UI Automation**, from a
+**bridge** process that runs in the desktop session where DSX-BSW runs; everything else (the CLI, the MCP server,
+the runner; over SSH too) talks to the bridge through files. Why, and what was measured to decide it: phase 0 below
+and [planning.md](planning.md).
 
 ## Status
 
 | Phase | What | State |
 |---|---|---|
-| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1-3 done, SSH answered (2026-12-08); **done** (rounds 1-6, 2026-12-08): everything a translator needs can be read, set or pressed; next: the design |
+| 0 | Discovery: what can be read, set or pressed, and from where (`tools/probe_dsx.py`) | **done** (rounds 1-6, 2026-12-08) |
+| 1 | Read only: the bridge and its file protocol, the simulator, the profile (propose / import / set), the study format and validation with estimates, CLI, MCP server, tests | **written** (2026.12.08.11), to test at the instrument (TESTING B1-B8) |
+| 2 | `image` and `focus`: the runner, the go-ahead, STOP, restore, the checker on the `.dsx` | next |
+
+## Install (phase 1, by hand)
+
+On the DSX PC (Windows, Python 3.10+; this PC has 3.14), from a clone of this repository:
+
+```
+python -m pip install -e ".[mcp]"        # comtypes comes with it on Windows
+dsxt status
+```
+
+If `dsxt` is not on the PATH (over SSH in particular), `python -m dsx_translator.cli` does the same. Anywhere else
+(development, the tests), with the simulator: `pip install -e ".[mcp,test]"`, `DSXT_MODE=sim dsxt bridge` in one
+terminal, `DSXT_MODE=sim dsxt instrument status --line` in another, `pytest`.
+
+## Use
+
+| Command | What it does |
+|---|---|
+| `dsxt bridge` | Runs the bridge **here**: start it in the desktop session where DSX-BSW runs (at the PC, not over SSH) and leave it running. `--sim`: the simulator |
+| `dsxt bridge status` / `ping` | The bridge's heartbeat (alive, busy, DSX-BSW reachable and drawn, its version and start); one round trip |
+| `dsxt instrument status [--line]` | The instrument as DSX-BSW shows it: objective, stage XY and Z (um), view, zoom, method, brightness, exposure and AUTO, ISO, live, Auto save, busy; `summary.can_image`, warnings (minimized, Tutorial mode, busy, an untested DSX-BSW version, DSX-BSW restarted) |
+| `dsxt instrument discover` | The same plus every control, saved in `~/dsxt/discovery/`, and `profile.proposed.json` |
+| `dsxt profile show / default / propose [FILE] / import FILE / set KEY VALUE` | The machine profile: only a person imports (marked reviewed) or changes it |
+| `dsxt format` | The study format with this instrument's choices and limits |
+| `dsxt validate FILE` | `{name: study}` checked, each error with its fix, with time estimates; exit 1 if any fails |
+| `dsxt-mcp` | The MCP server (stdio): `study_format`, `validate_studies`, `instrument`. Over SSH from a chat app: `ssh -T -x -o BatchMode=yes <user>@<pc> dsxt-mcp` |
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `DSXT_MODE` | `instrument` or `sim` | `instrument` |
+| `DSXT_HOME` | profile, discovery, the bridge's folder | `~/dsxt` |
+| `DSXT_OUT` | requests (phase 2); the simulator's records | `~/dsxt_runs` |
+| `DSXT_PROFILE` | the machine profile | `$DSXT_HOME/profile.json` |
+| `DSXT_BRIDGE_DIR` | the bridge's command, answer and heartbeat files | `$DSXT_HOME/bridge` |
+| `DSXT_MAX_MINUTES` | ceiling for one study's estimate | unset |
+
+## How it works
+
+| Module | What it does |
+|---|---|
+| `bridge.py` | The only process that touches DSX-BSW: answers `cmd_<seq>.json` with `res_<seq>.json`, heartbeat about once a second, only the verbs in its list (phase 1: `ping`, `state`, `discover`, `windows`: tier 0, reading); a read much smaller than the last is read again (DSX-BSW busy); nothing a command sends stops it |
+| `bridge_client.py` | Commands and answers through the folder; alive = a fresh heartbeat or a busy one within its verb's allowance; a stale heartbeat is history |
+| `uia.py` | UI Automation through comtypes: one cached read of a whole window's tree; the state as the UI shows it |
+| `winutil.py` | This process's session, DSX-BSW's processes (pid, session, version, start time), windows, screen captures |
+| `sim.py`, `sim_tree.json` | The simulator: a real DSX-BSW tree recorded in round 6 (153 of its controls), with faults on demand |
+| `dsxfile.py` | `.dsx` files (TIFF + Evident's XML), PNG writing |
+| `profile.py` | Defaults from phase 0, `propose` from a discovery, `import` (reviewed), `set` |
+| `format.py`, `plan.py` | The study format (validation and description from one schema), estimates from measured timings |
+| `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line, the MCP server |
+
+# Phase 0: discovery
 
 ## What round 1 found (DSX-BSW 1.2.5.46, Python 3.14, session 1 Console)
 
@@ -73,7 +129,7 @@ start an interactive shell ("shell request failed on channel 0"), which a transl
 no firewall rule: port 22 opened with `New-NetFirewallRule -Name sshd-any -Direction Inbound -Protocol TCP
 -LocalPort 22 -Action Allow -Profile Any`. The key of an administrator account goes in
 `C:\ProgramData\ssh\administrators_authorized_keys` (`icacls ... /inheritance:r /grant "Administrators:F" /grant
-"SYSTEM:F"`). From the Mac: `ssh -T -x <user>@brkrspc-dsx.mit.edu "<command>"` (`-x`: Windows refuses X11).
+"SYSTEM:F"`). From the Mac: `ssh -T -x <user>@<pc> "<command>"` (`-x`: Windows refuses X11).
 
 ## What round 3 found (probe 2026.12.08.5)
 

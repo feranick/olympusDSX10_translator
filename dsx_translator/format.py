@@ -1,0 +1,184 @@
+"""format.py: the study format: one schema per block and kind, used both to validate and to describe the format.
+
+A request is {name: study}. Each study has a `kind` and blocks; unknown keys are errors that name the allowed ones;
+every error says the fix. Ranges come from the profile a person reviewed.
+"""
+from __future__ import annotations
+
+import re
+
+KINDS = {
+    "image": {"phase": 2, "blocks": ["sample", "setup", "acquire", "expect", "images", "order"],
+              "what": "a 2D image at the current spot (the stage is not moved), with the set-up asked; optionally "
+                      "DSX-BSW's autofocus first. The .dsx (with its own record of the conditions) and a PNG"},
+    "focus": {"phase": 2, "blocks": ["sample", "setup", "focus", "expect", "order"],
+              "what": "DSX-BSW's autofocus (moves Z); Z before and after"},
+    "efi": {"phase": 3, "blocks": ["sample", "setup", "efi", "expect", "images", "order"],
+            "what": "extended focus / height map over a Z range (DSX-BSW's 3D acquisition)"},
+    "series": {"phase": 3, "blocks": ["sample", "setup", "acquire", "series", "expect", "images", "order"],
+               "what": "images at one spot over time"},
+    "move": {"phase": 3, "blocks": ["sample", "move", "order"],
+             "what": "the stage to an offset from where the operator left it"},
+    "panorama": {"phase": 3, "blocks": ["sample", "setup", "panorama", "expect", "images", "order"],
+                 "what": "tiles stitched into one image"},
+    "calibration": {"phase": 3, "blocks": ["sample", "setup", "calibration", "order"],
+                    "what": "um per pixel per zoom position on a stage micrometer"},
+    "measure": {"phase": 3, "blocks": ["sample", "measure", "order"],
+                "what": "distances, heights, areas from a finished request's image, computed by dsxt"},
+}
+
+# block -> {key: (type, help)}; types: "num", "int", "bool", "str", "enum:<list>", "auto|num", "list"
+BLOCKS = {
+    "sample": {"name": ("str", "what the sample is"), "notes": ("str", "anything the operator should know"),
+               "sensitive": ("bool", "lowers the light cap (profile limits.brightness_max / 2)")},
+    "setup": {
+        "zoom_position": ("int", "DSX-BSW's zoom slider position (profile zoom.positions); left out: as it is"),
+        "method": ("enum:methods", "observation method; left out: as it is"),
+        "brightness": ("num", "the light's level (profile brightness.min..max, step); left out: as it is"),
+        "exposure": ("auto|num", "\"auto\" (DSX-BSW's AE) or the exposure slider position (profile exposure.slider); "
+                                 "left out: as it is"),
+    },
+    "acquire": {"autofocus": ("bool", "DSX-BSW's autofocus before the image (moves Z); default false"),
+                "count": ("int", "images in a row at the spot (1..10); default 1")},
+    "focus": {"method": ("enum:auto", "auto: DSX-BSW's autofocus")},
+    "efi": {"from_um": ("num", "Z start, from the operator's focus"), "to_um": ("num", "Z end"),
+            "step_um": ("num", "Z step")},
+    "series": {"count": ("int", "images"), "interval_s": ("num", "seconds between them")},
+    "move": {"x_um": ("num", "offset from home, +x right"), "y_um": ("num", "offset from home, +y up"),
+             "stay": ("bool", "make this the new home")},
+    "panorama": {"x_um": ("num", "width"), "y_um": ("num", "height"), "overlap": ("num", "0.05..0.5")},
+    "calibration": {"target": ("enum:micrometer", "a stage micrometer"), "pitch_um": ("num", "its pitch")},
+    "measure": {"request": ("str", "a finished request id"), "study": ("str", "its study"),
+                "what": ("enum:distance,area,height", "what to measure")},
+}
+TOP = {"kind", "sample", "setup", "acquire", "focus", "efi", "series", "move", "panorama", "calibration",
+       "measure", "expect", "images", "order"}
+
+NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+EXAMPLE = {
+    "1_overview": {"kind": "image", "sample": {"name": "solder joint"},
+                   "setup": {"zoom_position": 0, "method": "BF", "exposure": "auto"},
+                   "acquire": {"autofocus": True}, "images": True},
+    "2_focus": {"kind": "focus", "focus": {"method": "auto"}},
+}
+
+
+def describe(prof: dict) -> dict:
+    """The format with this instrument's choices: what study_format returns."""
+    def b(name):
+        return {k: {"type": t.replace("enum:methods", "enum:" + ",".join(prof["methods"])), "help": h}
+                for k, (t, h) in BLOCKS[name].items()}
+    return {
+        "request": "{name: study}; names of letters, digits, _ and - (1-64); studies run in the order of their "
+                   "names (numbers as numbers), or of `order` when given",
+        "kinds": {k: {"phase": v["phase"], "what": v["what"], "blocks": v["blocks"]} for k, v in KINDS.items()},
+        "blocks": {k: b(k) for k in BLOCKS},
+        "expect": "[{quantity: a dotted result path, value, tol}]: checked after the run",
+        "images": "true: PNG previews (results images.<name>.path)",
+        "conventions": "Units in key names (um, ms, s). Positions are offsets from where the operator left the "
+                       "stage; Z from the operator's focus. A setup key left out keeps what DSX-BSW has (recorded "
+                       "in the result).",
+        "this_instrument": {"objectives": prof["objectives"], "methods": prof["methods"],
+                            "zoom_positions": prof["zoom"]["positions"], "brightness": prof["brightness"],
+                            "exposure_slider": prof["exposure"]["slider"], "limits": prof["limits"]},
+        "example": EXAMPLE,
+    }
+
+
+def _type_ok(t: str, v, prof: dict) -> str | None:
+    if t == "num":
+        return None if isinstance(v, (int, float)) and not isinstance(v, bool) else "a number"
+    if t == "int":
+        return None if isinstance(v, int) and not isinstance(v, bool) else "a whole number"
+    if t == "bool":
+        return None if isinstance(v, bool) else "true or false"
+    if t == "str":
+        return None if isinstance(v, str) else "text"
+    if t == "auto|num":
+        return None if v == "auto" or (isinstance(v, (int, float)) and not isinstance(v, bool)) else \
+            "\"auto\" or a number"
+    if t.startswith("enum:"):
+        allowed = prof["methods"] if t == "enum:methods" else t[5:].split(",")
+        return None if v in allowed else "one of " + ", ".join(allowed)
+    return None
+
+
+def validate_study(name: str, st, prof: dict) -> dict:
+    errors, warnings = [], []
+    if not NAME_RE.match(str(name)):
+        errors.append(f"name {name!r}: use letters, digits, _ and - (1-64 characters)")
+    if not isinstance(st, dict):
+        return {"ok": False, "errors": errors + ["a study is an object: {\"kind\": ..., blocks}"], "warnings": []}
+    kind = st.get("kind")
+    if kind not in KINDS:
+        return {"ok": False, "errors": errors + [f"kind {kind!r}: one of {', '.join(KINDS)}"], "warnings": [],
+                "kind": kind}
+    allowed = set(KINDS[kind]["blocks"]) | {"kind"}
+    for k in st:
+        if k not in TOP:
+            errors.append(f"{k}: not a study key; a {kind} study takes {', '.join(sorted(allowed))}")
+        elif k not in allowed:
+            errors.append(f"{k}: a {kind} study does not take it; it takes {', '.join(sorted(allowed))}")
+    for blk, keys in BLOCKS.items():
+        if blk not in st or blk not in allowed:
+            continue
+        val = st[blk]
+        if not isinstance(val, dict):
+            errors.append(f"{blk}: an object with {', '.join(keys)}")
+            continue
+        for k, v in val.items():
+            if k not in keys:
+                errors.append(f"{blk}.{k}: unknown; {blk} takes {', '.join(keys)}")
+                continue
+            bad = _type_ok(keys[k][0], v, prof)
+            if bad:
+                errors.append(f"{blk}.{k} = {v!r}: {bad}")
+    setup = st.get("setup") if isinstance(st.get("setup"), dict) else {}
+    lim = prof["limits"]
+    zp = setup.get("zoom_position")
+    if isinstance(zp, int) and not (prof["zoom"]["positions"][0] <= zp <= prof["zoom"]["positions"][1]):
+        errors.append(f"setup.zoom_position = {zp}: {prof['zoom']['positions'][0]}..{prof['zoom']['positions'][1]}")
+    br = setup.get("brightness")
+    if isinstance(br, (int, float)) and not isinstance(br, bool):
+        cap = min(prof["brightness"]["max"], lim["brightness_max"])
+        if isinstance(st.get("sample"), dict) and st["sample"].get("sensitive"):
+            cap = cap / 2
+        if not prof["brightness"]["min"] <= br <= cap:
+            errors.append(f"setup.brightness = {br}: {prof['brightness']['min']}..{cap:g}"
+                          + (" (a sensitive sample halves the cap)" if cap < prof["brightness"]["max"] else ""))
+    ex = setup.get("exposure")
+    if isinstance(ex, (int, float)) and not isinstance(ex, bool):
+        lo, hi = prof["exposure"]["slider"]
+        if not lo <= ex <= hi:
+            errors.append(f"setup.exposure = {ex}: \"auto\" or a slider position {lo:g}..{hi:g}")
+        warnings.append("setup.exposure is DSX-BSW's slider position, not ms (the slider is not linear: "
+                        "position 149 was 21.5 ms, 74 was 3.57 ms); the result records the ms it gave")
+    acq = st.get("acquire") if isinstance(st.get("acquire"), dict) else {}
+    cnt = acq.get("count", 1)
+    if isinstance(cnt, int) and not 1 <= cnt <= 10:
+        errors.append(f"acquire.count = {cnt}: 1..10")
+    if (acq.get("autofocus") or kind == "focus") and not lim.get("z_travel_um"):
+        warnings.append("autofocus moves Z: on the instrument it needs profile limits.z_travel_um > 0, set by a "
+                        "person (dsxt profile set limits.z_travel_um 2000)")
+    if kind == "focus" and not isinstance(st.get("focus"), dict):
+        errors.append("focus: {\"method\": \"auto\"}")
+    exp = st.get("expect")
+    if exp is not None:
+        if not isinstance(exp, list) or not all(isinstance(e, dict) and "quantity" in e and "value" in e
+                                                for e in exp):
+            errors.append("expect: [{\"quantity\": \"<dotted result path>\", \"value\": ..., \"tol\": ...}]")
+    if "images" in st and not isinstance(st["images"], bool):
+        errors.append("images: true or false")
+    if "order" in st and not (isinstance(st["order"], int) and not isinstance(st["order"], bool)):
+        errors.append("order: a whole number (studies run in this order)")
+    return {"ok": not errors, "kind": kind, "errors": errors, "warnings": warnings,
+            "runs_from_phase": KINDS[kind]["phase"]}
+
+
+def order(studies: dict) -> list[str]:
+    def k(name):
+        st = studies[name] if isinstance(studies[name], dict) else {}
+        parts = re.split(r"(\d+)", name)
+        return (st.get("order", 0) if isinstance(st.get("order"), int) else 0,
+                [int(p) if p.isdigit() else p for p in parts])
+    return sorted(studies, key=k)
