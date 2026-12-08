@@ -44,7 +44,7 @@ Round 4 at the DSX PC (DSX-BSW in its normal mode, not minimized; send back the 
   T2  mkdir C:\\Users\\<user>\\dsx_images
       python probe_dsx.py autosave C:\\Users\\<user>\\dsx_images probe
   T3  python probe_dsx.py action snap         (the file goes to the Auto save folder)
-  T4  python probe_dsx.py action zfar         (if refused: action zfar_coarse; watch which way Z moves)
+  T4  python probe_dsx.py action zfar_coarse  (the fine buttons stay off screen; watch which way Z moves)
 Earlier rounds: session (also over SSH), read, discover --reveal, watch (guided), action af,
 set brightness|zoom|exposure.
 """
@@ -68,7 +68,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "2026.12.08.7"
+VERSION = "2026.12.08.8"
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
 
@@ -1603,12 +1603,38 @@ def cmd_autosave(args):
     write_tree(c.out, "before", recs)
     st0 = extract_state(recs)
     c.say("before: autosave %s" % json.dumps(st0.get("autosave"), ensure_ascii=False))
-    pick = lambda f: [(e, r) for e, r in zip(elems, recs) if f(r)]
-    box = pick(lambda r: r.get("type") == "CheckBox" and r.get("name") == "Enable auto save"
-               and "Toggle" in r.get("patterns", []))
-    folder = pick(lambda r: r.get("automation_id") == "txtAutoSaveFolder" and "Value" in r.get("patterns", []))
-    name = pick(lambda r: r.get("automation_id") == "txtAutoSaveFileName" and "Value" in r.get("patterns", []))
+    def fields(recs, elems):
+        pick = lambda f: [(e, r) for e, r in zip(elems, recs) if f(r)]
+        return (pick(lambda r: r.get("type") == "CheckBox" and r.get("name") == "Enable auto save"
+                     and "Toggle" in r.get("patterns", [])),
+                pick(lambda r: r.get("automation_id") == "txtAutoSaveFolder"
+                     and "Value" in r.get("patterns", [])),
+                pick(lambda r: r.get("automation_id") == "txtAutoSaveFileName"
+                     and "Value" in r.get("patterns", [])))
+    box, folder, name = fields(recs, elems)
+    opened = None
+    if not box and not folder:
+        # DSX-BSW builds its acquisition settings pages (Auto save among them) the first time the
+        # Acquisition panel's expander opens; they stay after it closes (rounds 2 and 4)
+        exp = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == "expPhotographySettingPage"
+               and r.get("expand") == "collapsed" and r.get("enabled")]
+        if len(exp) == 1:
+            c.say("the Auto save fields are not built yet: opening the Acquisition settings panel "
+                  "(expPhotographySettingPage) once")
+            try:
+                c.uia.pattern(exp[0][0], "ExpandCollapse").Expand()
+                opened = exp[0][0]
+                for _ in range(10):
+                    time.sleep(1.0)
+                    recs, elems = c.snap(what="looking for the Auto save fields")
+                    box, folder, name = fields(recs, elems)
+                    if box and folder and name:
+                        break
+            except Exception as ex:
+                c.say("could not open it: %s" % str(ex)[:120])
     if len(box) != 1 or len(folder) != 1 or len(name) != 1:
+        if opened is not None:
+            safe(lambda: c.uia.pattern(opened, "ExpandCollapse").Collapse())
         c.say("REFUSED: found %d 'Enable auto save' boxes, %d folder and %d file name fields; "
               "exactly one of each is needed" % (len(box), len(folder), len(name)))
         return c.finish()
@@ -1650,6 +1676,9 @@ def cmd_autosave(args):
     except Exception as ex:
         c.say("ERROR: %s" % str(ex)[:200])
         res["error"] = str(ex)[:200]
+    if opened is not None:
+        safe(lambda: c.uia.pattern(opened, "ExpandCollapse").Collapse())
+        c.say("Acquisition settings panel closed again")
     time.sleep(1.0)
     recs2, _ = c.snap(what="reading back")
     write_tree(c.out, "after", recs2)

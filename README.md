@@ -12,7 +12,7 @@ controls carry automation IDs); whether that is enough for a translator is what 
 
 | Phase | What | State |
 |---|---|---|
-| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1-3 done, SSH answered (2026-12-08); round 4 (probe 2026.12.08.7): the Live toggle, Auto save, a Z step |
+| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1-3 done, SSH answered (2026-12-08); round 4 done; probe 2026.12.08.8: Auto save, a coarse Z step |
 
 ## What round 1 found (DSX-BSW 1.2.5.46, Python 3.14, session 1 Console)
 
@@ -92,6 +92,19 @@ no firewall rule: port 22 opened with `New-NetFirewallRule -Name sshd-any -Direc
 - **Z fine steps** (`btnFarSampleDetailMove`, `btnNearSampleDetailMove`) were off screen; the coarse ones
   (`btnFarSampleRoughMove`, `btnNearSampleRoughMove`) and `btnContinuousMoveUp/Down` were on screen.
 
+## What round 4 found (probe 2026.12.08.7)
+
+- **Live** is switched by the menu's LIVE toggle (TogglePattern): off and on again, each time seen in its toggle
+  state and in `lblLive` ("Live" / empty).
+- **A capture, followed from the controls alone** (Auto save off): the capture's Stop button
+  (`btnAcquisitionSnapCancel`) on screen from 1.9 s to 13.5 s after the press, a progress dialog with its own
+  Cancel from 3.2 s to 14.4 s, live paused and AF disabled meanwhile, a full-screen window at 15.4 s.
+- **The settings pages are built on demand.** Auto save, AE and the other detail settings live in pages that
+  DSX-BSW creates the first time the Acquisition panel's expander (`expPhotographySettingPage`) opens; they stay
+  after it closes, until DSX-BSW restarts. After a restart the Auto save fields are not in the tree:
+  probe 2026.12.08.8 opens that expander once, sets Auto save, and closes it again.
+- **Z fine steps** stayed off screen; `zfar_coarse` is the test for Z.
+
 ## The discovery probe
 
 On the DSX PC (Windows, Python 3.8+): `pip install comtypes`, then `python tools/probe_dsx.py <command>`. Every
@@ -108,8 +121,8 @@ command prints its progress; Ctrl+C ends any of them and still writes the result
 | D5 | `set brightness` / `set zoom` / `set exposure` | Setting a slider through UI Automation: read back, then put back |
 | D6 | `dsxfile FILE.dsx` | The `.dsx` file's TIFF tags and XML metadata (any OS) |
 
-Round 4 (probe 2026.12.08.7): `action live` twice (the LIVE toggle); `autosave <folder> <name>`; `action snap`
-(the file goes to the Auto save folder); `action zfar` (or `zfar_coarse` if the fine button is off screen).
+Round 5 (probe 2026.12.08.8): `autosave <folder> <name>`; `action snap` (the file goes to the Auto save
+folder); `action zfar_coarse`.
 
 Only `action`, `set` and `autosave` change anything. `action` presses only `btnAcquisitionSnapStart`, `btnFocusMenuAF`,
 `btnFarSampleDetailMove`, `btnFarSampleRoughMove` or the menu's LIVE toggle; `autosave` sets only the Auto save
