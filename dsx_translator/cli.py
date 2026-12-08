@@ -25,10 +25,12 @@ def _out(obj) -> None:
 
 
 def main(argv=None) -> int:
-    try:
-        sys.stdout.reconfigure(errors="replace")
-    except Exception:  # noqa: BLE001
-        pass
+    for stream in (sys.stdout, sys.stderr):
+        # UTF-8 always: over SSH Windows gives Python its ANSI code page, which has no "\u03bc" (B4 showed "?m")
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            pass
     ap = argparse.ArgumentParser(prog="dsxt", description="dsxt: studies (JSON) -> an Olympus DSX1000 through "
                                                           "DSX-BSW. Phase 1: reading.")
     ap.add_argument("--version", action="version", version=__version__)
