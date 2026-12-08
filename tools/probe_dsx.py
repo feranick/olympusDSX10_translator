@@ -68,7 +68,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "2026.12.08.8"
+VERSION = "2026.12.08.9"
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
 
@@ -1612,29 +1612,42 @@ def cmd_autosave(args):
                 pick(lambda r: r.get("automation_id") == "txtAutoSaveFileName"
                      and "Value" in r.get("patterns", [])))
     box, folder, name = fields(recs, elems)
-    opened = None
-    if not box and not folder:
-        # DSX-BSW builds its acquisition settings pages (Auto save among them) the first time the
-        # Acquisition panel's expander opens; they stay after it closes (rounds 2 and 4)
-        exp = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == "expPhotographySettingPage"
-               and r.get("expand") == "collapsed" and r.get("enabled")]
-        if len(exp) == 1:
-            c.say("the Auto save fields are not built yet: opening the Acquisition settings panel "
-                  "(expPhotographySettingPage) once")
-            try:
-                c.uia.pattern(exp[0][0], "ExpandCollapse").Expand()
-                opened = exp[0][0]
-                for _ in range(10):
-                    time.sleep(1.0)
-                    recs, elems = c.snap(what="looking for the Auto save fields")
-                    box, folder, name = fields(recs, elems)
-                    if box and folder and name:
-                        break
-            except Exception as ex:
-                c.say("could not open it: %s" % str(ex)[:120])
+    opened = []  # expanders this command opened, closed again at the end
+    # DSX-BSW builds its settings panels lazily: the Acquisition settings page the first time the
+    # Acquisition panel's expander opens, the Auto save fields the first time the Auto save expander
+    # (inside that page) opens; both stay built after they close, until DSX-BSW restarts (rounds 2, 4, 5)
+    for exp_id, where in (("expPhotographySettingPage", ""), ("expAutoSavePage", "frmPhotographyDetailSettingPage")):
+        if box and folder and name:
+            break
+        exp = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == exp_id
+               and where in (r.get("path") or "") and r.get("expand") == "collapsed" and r.get("enabled")]
+        if len(exp) != 1:
+            continue
+        c.say("the Auto save fields are not built yet: opening %s once" % exp_id)
+        try:
+            c.uia.pattern(exp[0][0], "ExpandCollapse").Expand()
+            opened.append((exp[0][0], exp_id))
+        except Exception as ex:
+            c.say("could not open %s: %s" % (exp_id, str(ex)[:120]))
+            continue
+        for _ in range(8):
+            time.sleep(1.0)
+            recs, elems = c.snap(what="looking for the Auto save fields")
+            box, folder, name = fields(recs, elems)
+            if (box and folder and name) or any(r.get("automation_id") == "expAutoSavePage"
+                                                and "frmPhotographyDetailSettingPage" in (r.get("path") or "")
+                                                for r in recs if exp_id == "expPhotographySettingPage"):
+                break
+    if opened:
+        write_tree(c.out, "opened", recs)
+
+    def close_opened():
+        for e, exp_id in reversed(opened):
+            if safe(lambda: c.uia.pattern(e, "ExpandCollapse").Collapse(), "failed") != "failed":
+                c.say("%s closed again" % exp_id)
+            time.sleep(0.3)
     if len(box) != 1 or len(folder) != 1 or len(name) != 1:
-        if opened is not None:
-            safe(lambda: c.uia.pattern(opened, "ExpandCollapse").Collapse())
+        close_opened()
         c.say("REFUSED: found %d 'Enable auto save' boxes, %d folder and %d file name fields; "
               "exactly one of each is needed" % (len(box), len(folder), len(name)))
         return c.finish()
@@ -1642,9 +1655,11 @@ def cmd_autosave(args):
     if want_on:
         if not args.folder:
             c.say("REFUSED: give the folder (and a file name): autosave \"C:\\...\\images\" test")
+            close_opened()
             return c.finish()
         if not Path(args.folder).is_dir():
             c.say("REFUSED: %s is not a folder on this PC (make it first)" % args.folder)
+            close_opened()
             return c.finish()
     is_on = box[0][1].get("toggle") == "on"
     what = ("turn Auto save %s and set folder %s, file name %s" % (
@@ -1652,6 +1667,7 @@ def cmd_autosave(args):
         else "turn Auto save off" if is_on else "nothing (Auto save is already off)")
     if not confirm("About to %s in DSX-BSW." % what, "autosave", args.yes):
         c.say("not confirmed: nothing changed")
+        close_opened()
         return c.finish()
     res = {"before": st0.get("autosave")}
     try:
@@ -1676,9 +1692,7 @@ def cmd_autosave(args):
     except Exception as ex:
         c.say("ERROR: %s" % str(ex)[:200])
         res["error"] = str(ex)[:200]
-    if opened is not None:
-        safe(lambda: c.uia.pattern(opened, "ExpandCollapse").Collapse())
-        c.say("Acquisition settings panel closed again")
+    close_opened()
     time.sleep(1.0)
     recs2, _ = c.snap(what="reading back")
     write_tree(c.out, "after", recs2)

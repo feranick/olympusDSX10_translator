@@ -12,7 +12,7 @@ controls carry automation IDs); whether that is enough for a translator is what 
 
 | Phase | What | State |
 |---|---|---|
-| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1-3 done, SSH answered (2026-12-08); round 4 done; probe 2026.12.08.8: Auto save, a coarse Z step |
+| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1-3 done, SSH answered (2026-12-08); rounds 1-5 done; probe 2026.12.08.9: Auto save, a coarse Z step |
 
 ## What round 1 found (DSX-BSW 1.2.5.46, Python 3.14, session 1 Console)
 
@@ -105,6 +105,18 @@ no firewall rule: port 22 opened with `New-NetFirewallRule -Name sshd-any -Direc
   probe 2026.12.08.8 opens that expander once, sets Auto save, and closes it again.
 - **Z fine steps** stayed off screen; `zfar_coarse` is the test for Z.
 
+## What round 5 found (probe 2026.12.08.8)
+
+- **Two levels of lazy panels.** The Acquisition settings page was built (the panel had been opened), but its
+  Auto save expander (`expAutoSavePage` under `frmPhotographyDetailSettingPage`; the illumination pages have
+  expanders with the same id) holds only its header until it is opened once. 2026.12.08.9 opens both, sets
+  Auto save, and closes both again.
+- **With Auto save off a capture opens Windows' own Save As dialog** (a "Save As" window inside DSX-BSW, 3 s after
+  the press, while the capture runs: "Enable the Save as Dialog box", `lblSaveAsDialogCheckBox`), and DSX-BSW then
+  sends the image to the analysis software, which comes to the front ("Image transfer during image acquisition":
+  `lblIsTransferToOLS` "Do not transfer images", `lblIsMakeOLSTop`). A translator sets these with Auto save, or
+  fills in the Save As dialog (a standard dialog: file name box and Save button) to choose each file's path.
+
 ## The discovery probe
 
 On the DSX PC (Windows, Python 3.8+): `pip install comtypes`, then `python tools/probe_dsx.py <command>`. Every
@@ -121,7 +133,7 @@ command prints its progress; Ctrl+C ends any of them and still writes the result
 | D5 | `set brightness` / `set zoom` / `set exposure` | Setting a slider through UI Automation: read back, then put back |
 | D6 | `dsxfile FILE.dsx` | The `.dsx` file's TIFF tags and XML metadata (any OS) |
 
-Round 5 (probe 2026.12.08.8): `autosave <folder> <name>`; `action snap` (the file goes to the Auto save
+Round 6 (probe 2026.12.08.9): `autosave <folder> <name>`; `action snap` (the file goes to the Auto save
 folder); `action zfar_coarse`.
 
 Only `action`, `set` and `autosave` change anything. `action` presses only `btnAcquisitionSnapStart`, `btnFocusMenuAF`,
