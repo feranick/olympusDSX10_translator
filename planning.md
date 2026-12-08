@@ -39,7 +39,7 @@ Its limits, and what dsxt does about each:
 | Limit | What dsxt does |
 |---|---|
 | Fragile across DSX-BSW versions (ids, layout) | the bridge refuses to act on a version it was not tested on (`profile.dsx.versions`); every control is found by id **and** where it sits, and must be exactly one enabled on-screen instance |
-| Needs the desktop session, drawn | the bridge runs in the console session, started at logon; its heartbeat says whether DSX-BSW is reachable and not minimized; a disconnected or minimized Remote Desktop stops drawing the desktop: said, not guessed |
+| Needs the desktop session | the bridge runs in the session where DSX-BSW runs, started at logon; its heartbeat says whether DSX-BSW is reachable and not minimized. Reading works with that session minimized, disconnected or locked (B9); only screen captures need it drawn |
 | Lazy panels (settings built when first opened) | the bridge opens what it needs and closes it again |
 | Reads come back partial while DSX-BSW is busy | a read much smaller than the last is "busy, read again", never "controls gone" |
 | A person can change anything in the UI meanwhile | read back after every step; a change the request did not make fails a check |
@@ -128,7 +128,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 
 | Id | What | How |
 |---|---|---|
-| P1.1 | The bridge at logon in the console session; what happens when the Remote Desktop session is disconnected or minimized, or the screen locked | TESTING B4-B6 |
+| P1.1 | ~~Reading with Remote Desktop minimized, disconnected, the screen locked~~: **works** (B9). Still: the bridge at logon; pressing and setting while disconnected (phase 2); screen captures are black then | TESTING B9; phase 2 |
 | P1.2 | `set_method`: does selecting `rbtnMicroscopyDf` (SelectionItemPattern) switch the method | probe, round 7 |
 | P1.3 | Z toward the sample: step sizes, the limit (`ZLowerLimitPosition` -25250 µm), what 50500 µm is | probe, with the operator |
 | P1.4 | XY moves: the jog buttons (`cmdUp` ...), the distance box, the map | probe, with the operator |

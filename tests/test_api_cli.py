@@ -79,3 +79,11 @@ def test_cli(sim_bridge, tmp_path, capsys):
     assert cli.main(["profile", "set", "limits.images_max", "10"]) == 0
     assert cli.main(["status"]) == 0
     assert cli.main(["format"]) == 0
+
+
+def test_stopped_bridge_report_is_history():
+    import time
+    store.write_json(config.bridge_dir() / "heartbeat.json", {"time": time.time() - 30, "state": "stopped",
+                                                             "protocol": 1, "dsx": {"reachable": True}})
+    b = api.status()["bridge"]
+    assert not b["alive"] and "dsx" not in b and b["dsx_last_seen"]["as_of_s_ago"] >= 29

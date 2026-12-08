@@ -23,7 +23,10 @@ def status() -> dict:
             bridge["warning"] = f"the bridge speaks protocol {hb.get('protocol')}, this dsxt {PROTOCOL}: update both"
         elif hb.get("version") and hb.get("version") != __version__:
             bridge["warning"] = f"the bridge is dsxt {hb.get('version')}, this is {__version__}: restart the bridge"
-        bridge["dsx"] = hb.get("dsx")
+        if ok:
+            bridge["dsx"] = hb.get("dsx")
+        elif hb.get("dsx"):  # a stopped heartbeat is history (B8): what it last saw, labelled with its age
+            bridge["dsx_last_seen"] = {**hb["dsx"], "as_of_s_ago": hb.get("age_s")}
     return {"dsxt": __version__, "phase": PHASE, "protocol": PROTOCOL, "python": platform.python_version(),
             "platform": sys.platform, "settings": config.settings(),
             "profile": {"path": prof["path"], "exists": prof["exists"], "reviewed": prof["reviewed"],

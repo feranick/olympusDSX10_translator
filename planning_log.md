@@ -12,3 +12,7 @@
   once; minimized warned with can_image false, but read 4 times (6.5 s) and called busy (fixed in .13). Seen:
   in DF the line's brightness is blank (DF's light is another control: P1.11); `lblOverallValue` went 57 -> 24
   when DSX-BSW restarted at the same zoom (it includes something DSX-BSW resets: use the status bar's zoom).
+- 2026-12-08: B7 passed with .13 (minimized: 0.69 s, 1 read). B8 passed (the bridge stopped: said at once over
+  SSH). B9 passed: with the PC used over Remote Desktop, reading through the bridge works with the RDP window
+  minimized, the session disconnected, and the screen locked: UI Automation reads need no drawn desktop. To test
+  in phase 2: pressing and setting while disconnected; screen captures (live frame) will be black then.
