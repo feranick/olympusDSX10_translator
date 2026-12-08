@@ -6,38 +6,42 @@ pressed, and from where.
 Needs: Windows, Python 3.8+, comtypes (pure Python: `pip install comtypes`).
 `dsxfile` alone runs anywhere with the standard library.
 
-Commands (results go to ~/dsx_probe/<time>_<command>/, zipped beside it):
+Every command prints what it is doing as it goes; Ctrl+C ends any of them and still
+writes the results. Results go to ~/dsx_probe/<time>_<command>/, zipped beside it.
 
   session                    Where this Python runs (session, SSH, elevation), DSX-BSW's
                              process, version and session, and whether its UI is reachable
-                             from here. Read only.
+                             from here. Read only. A few seconds.
+  read [--every S --count N] The instrument's state as the UI shows it: objective, stage XY,
+                             Z, field of view, zoom, observation method, light, exposure,
+                             sensitivity, acquisition mode, busy. Read only. A few seconds;
+                             with --every, prints what changes between reads.
   discover [--reveal]        Every control of every DSX-BSW window with every value UI
-                             Automation can read (text, ranges, toggles, selections,
-                             expanded/collapsed), screenshots of the windows and of the live
-                             image region. Read only. --reveal also selects each tab and
-                             expands each collapsed group (UI only, no capture, focus or
-                             stage control is ever pressed), dumps each state, then puts the
-                             tabs and groups back as found.
+                             Automation can read, screenshots. Read only. --reveal also
+                             expands every collapsed group (UI panels only: it never selects
+                             a tab, presses or moves anything), dumps that state, and
+                             collapses them again. Under a minute.
   watch [--seconds N]        Logs every change of readable state while a person uses the
-                             DSX UI: which controls show zoom, objective, Z, XY, light,
-                             exposure, live, busy. Read only.
+                             DSX UI. Read only. Prints a status line every 10 s.
   action snap|af|live        Presses ONE whitelisted control (2D Acquisition, Autofocus, Live)
-        [--save-dir DIR]     after you type its name, then logs what changes, new dialogs,
-                             and new files in DIR (the Auto Save folder).
+        [--save-dir DIR]     after you type its name, then logs what changes, new windows,
+                             and new files in DIR (the Auto Save folder); snap stops once
+                             the file is written.
   dsxfile PATH               Structure and metadata of a saved .dsx file (TIFF tags, XML).
 
-Suggested session at the DSX PC (send back the zips):
-  D0  python probe_dsx.py session        (in a desktop window at the PC, then over SSH)
-  D1  python probe_dsx.py discover       (DSX-BSW open, not minimized, nothing over it)
+Session at the DSX PC (DSX-BSW open in its normal mode, not minimized; send back the zips):
+  D0  python probe_dsx.py session              (over SSH from another computer; the run at
+                                                the PC is done: reachable, session 1)
+  D1  python probe_dsx.py read
   D2  python probe_dsx.py discover --reveal
-  D3  python probe_dsx.py watch --seconds 600   while you, noting the time of each:
-        change zoom; change objective/lens if possible; move Z (knob, then UI);
-        autofocus; move XY (joystick, then UI if motorized); change illumination
-        (coaxial / ring / mixed) and brightness; change exposure / gain; live off/on;
-        one 2D capture; open and close the Condition menu; load a saved condition.
-  D4  python probe_dsx.py action live ;  action snap --save-dir "<Auto Save folder>" ;
-      action af
-  D5  python probe_dsx.py dsxfile "<a .dsx file>"
+  D3  python probe_dsx.py watch --seconds 600   while you do, noting the time of each:
+        zoom up and down; Z up and down (UI buttons, then the knob); autofocus from the UI;
+        XY: one jog with the UI arrows, then the joystick; observation method BF -> DF ->
+        BF; brightness; exposure AUTO off, change it, AUTO on; live off/on; one 2D capture;
+        open the Condition menu and close it.
+  D4  python probe_dsx.py action live   (twice: off, then on again)
+      python probe_dsx.py action snap --save-dir "<Auto Save folder>"
+      python probe_dsx.py action af
 """
 
 import argparse
@@ -57,24 +61,24 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "2026.12.08.1"
+VERSION = "2026.12.08.2"
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
 
 # The only controls this probe will ever press (action command). Nothing else is invoked.
 ACTIONS = {
     "snap": {"aid": "btnAcquisitionSnapStart", "what": "2D Acquisition: takes one image "
-             "(Auto Save writes a file)", "seconds": 30},
-    "af": {"aid": "btnFocusMenuAF", "what": "Autofocus: MOVES THE FOCUS (Z) AXIS", "seconds": 40},
-    "live": {"aid": "btnLiveState", "what": "Live: starts or stops the live view", "seconds": 10},
+             "(Auto Save writes a file)", "seconds": 90, "until_file": True},
+    "af": {"aid": "btnFocusMenuAF", "what": "Autofocus: MOVES THE FOCUS (Z) AXIS", "seconds": 60},
+    "live": {"aid": "btnLiveState", "what": "Live: starts or stops the live view", "seconds": 15},
 }
 
-# Patterns whose current values are part of an element's state.
-STATE_PATTERNS = ("Value", "RangeValue", "Toggle", "ExpandCollapse", "SelectionItem",
-                  "Selection", "Text", "Window")
 TOGGLE = ["off", "on", "indeterminate"]
 EXPAND = ["collapsed", "expanded", "partial", "leaf"]
 WINSTATE = ["normal", "maximized", "minimized"]
+# What a watch compares between two snapshots.
+STATE_KEYS = ("name", "enabled", "offscreen", "value", "range", "toggle", "expand",
+              "selected", "window")
 
 try:
     sys.stdout.reconfigure(errors="replace")
@@ -141,7 +145,7 @@ def write_png(path, w, h, rgb):
 
     png = (b"\x89PNG\r\n\x1a\n"
            + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+           + chunk(b"IDAT", zlib.compress(raw, 3)) + chunk(b"IEND", b""))
     Path(path).write_bytes(png)
 
 
@@ -362,6 +366,7 @@ if IS_WIN:
     u32.GetWindowRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
     u32.IsWindowVisible.argtypes = [W.HWND]
     u32.IsIconic.argtypes = [W.HWND]
+    u32.PrintWindow.argtypes = [W.HWND, W.HDC, W.UINT]
     u32.GetDC.restype = W.HDC
     u32.GetDC.argtypes = [W.HWND]
     u32.ReleaseDC.argtypes = [W.HWND, W.HDC]
@@ -485,7 +490,9 @@ def top_windows(pids):
     return vis, found
 
 
-def screenshot(rect, path):
+def screenshot(rect, path, hwnd=None):
+    """A window by its handle (PrintWindow: right even when other windows cover it), else
+    the screen area."""
     if not IS_WIN or not rect:
         return False
     l, t, w, h = rect
@@ -496,7 +503,8 @@ def screenshot(rect, path):
     bmp = g32.CreateCompatibleBitmap(hdc, w, h)
     old = g32.SelectObject(mdc, bmp)
     try:
-        if not g32.BitBlt(mdc, 0, 0, w, h, hdc, l, t, 0x00CC0020 | 0x40000000):
+        drawn = bool(hwnd) and bool(u32.PrintWindow(hwnd, mdc, 2))  # PW_RENDERFULLCONTENT
+        if not drawn and not g32.BitBlt(mdc, 0, 0, w, h, hdc, l, t, 0x00CC0020 | 0x40000000):
             return False
         bmi = BITMAPINFOHEADER(biSize=40, biWidth=w, biHeight=-h, biPlanes=1, biBitCount=32)
         buf = ctypes.create_string_buffer(w * h * 4)
@@ -531,15 +539,20 @@ def reachability(sess, procs, wins):
 
 # ---------------------------------------------------------------- UI Automation
 
+def name_of(names, v):
+    return names[v] if isinstance(v, int) and 0 <= v < len(names) else v
+
+
 class UIA:
-    def __init__(self, maxtext=2000):
+    """Reads a whole window's tree in one cross-process call (a cache request over the
+    subtree), then walks the cached copy locally."""
+
+    def __init__(self):
         import comtypes.client
         comtypes.client.GetModule("UIAutomationCore.dll")
         from comtypes.gen import UIAutomationClient as U
         self.U = U
         self.auto = comtypes.client.CreateObject(U.CUIAutomation, interface=U.IUIAutomation)
-        self.walker = self.auto.ControlViewWalker
-        self.maxtext = maxtext
         self.ctypes = {getattr(U, n): n[4:-13] for n in dir(U)
                        if n.startswith("UIA_") and n.endswith("ControlTypeId")}
         self.patterns = {}
@@ -549,176 +562,154 @@ class UIA:
                 avail = getattr(U, "UIA_Is%sPatternAvailablePropertyId" % m.group(1), None)
                 if avail is not None:
                     self.patterns[m.group(1)] = (getattr(U, n), avail)
-        # Cache requests: one cross-process call per control instead of ~50.
         self.P = {n[4:-10]: getattr(U, n) for n in dir(U)
                   if n.startswith("UIA_") and n.endswith("PropertyId")}
-        basic = ["Name", "AutomationId", "ControlType", "ClassName", "LocalizedControlType",
-                 "FrameworkId", "IsEnabled", "IsOffscreen", "HelpText", "ItemStatus",
-                 "AccessKey", "NativeWindowHandle", "BoundingRectangle"]
-        self.rec_cr = self._cache(basic + ["Is%sPatternAvailable" % p for p in self.patterns])
-        self.light_props = {"value": "ValueValue", "range": "RangeValueValue",
-                            "toggle": "ToggleToggleState",
-                            "expand": "ExpandCollapseExpandCollapseState",
-                            "selected": "SelectionItemIsSelected",
-                            "window": "WindowWindowVisualState"}
-        self.light_cr = self._cache(["Name", "IsEnabled", "IsOffscreen"]
-                                    + list(self.light_props.values()))
+        values = ["ValueValue", "ValueIsReadOnly", "RangeValueValue", "RangeValueMinimum",
+                  "RangeValueMaximum", "RangeValueSmallChange", "RangeValueLargeChange",
+                  "RangeValueIsReadOnly", "ToggleToggleState", "ExpandCollapseExpandCollapseState",
+                  "SelectionItemIsSelected", "WindowIsModal", "WindowWindowVisualState",
+                  "LegacyIAccessibleValue", "LegacyIAccessibleState",
+                  "LegacyIAccessibleDefaultAction"]
+        basic = ["Name", "AutomationId", "ControlType", "IsEnabled", "IsOffscreen"]
+        more = ["ClassName", "LocalizedControlType", "FrameworkId", "HelpText", "ItemStatus",
+                "AccessKey", "NativeWindowHandle", "BoundingRectangle"]
+        light_pats = ["Value", "RangeValue", "Toggle", "ExpandCollapse", "SelectionItem", "Window"]
+        self.full_cr = self._cache(basic + more + values +
+                                   ["Is%sPatternAvailable" % p for p in self.patterns])
+        self.light_cr = self._cache(basic + values[:3] + values[8:13] +
+                                    ["Is%sPatternAvailable" % p for p in light_pats])
+        self.light_pats = light_pats
+        self.last_seconds = 0.0
 
     def _cache(self, names):
         cr = self.auto.CreateCacheRequest()
         for n in names:
             if n in self.P:
                 safe(lambda: cr.AddProperty(self.P[n]))
+        cr.TreeScope = self.U.TreeScope_Subtree
+        cr.TreeFilter = self.auto.ControlViewCondition
         return cr
+
+    def from_hwnd(self, hwnd):
+        return self.auto.ElementFromHandle(hwnd)
 
     def pattern(self, el, name, iface=None):
         p = el.GetCurrentPattern(self.patterns[name][0])
         return p.QueryInterface(getattr(self.U, iface or "IUIAutomation%sPattern" % name))
 
-    def from_hwnd(self, hwnd):
-        return self.auto.ElementFromHandle(hwnd)
-
-    def find_all(self, root, **props):
-        cond = None if props else self.auto.CreateTrueCondition()
-        for prop, val in props.items():
-            c = self.auto.CreatePropertyCondition(getattr(self.U, "UIA_%sPropertyId" % prop), val)
-            cond = c if cond is None else self.auto.CreateAndCondition(cond, c)
-        arr = root.FindAll(self.U.TreeScope_Descendants, cond)
-        return [arr.GetElement(i) for i in range(arr.Length)]
-
-    def values(self, el, pats, text_max=None):
-        r = {}
-        for name in pats:
-            try:
-                if name == "Value":
-                    p = self.pattern(el, name)
-                    r["value"] = p.CurrentValue
-                    r["value_readonly"] = bool(p.CurrentIsReadOnly)
-                elif name == "RangeValue":
-                    p = self.pattern(el, name)
-                    r["range"] = {"value": p.CurrentValue, "min": p.CurrentMinimum,
-                                  "max": p.CurrentMaximum, "small": p.CurrentSmallChange,
-                                  "large": p.CurrentLargeChange,
-                                  "readonly": bool(p.CurrentIsReadOnly)}
-                elif name == "Toggle":
-                    r["toggle"] = TOGGLE[self.pattern(el, name).CurrentToggleState]
-                elif name == "ExpandCollapse":
-                    r["expand"] = EXPAND[self.pattern(el, name).CurrentExpandCollapseState]
-                elif name == "SelectionItem":
-                    r["selected"] = bool(self.pattern(el, name).CurrentIsSelected)
-                elif name == "Selection":
-                    arr = self.pattern(el, name).GetCurrentSelection()
-                    r["selection"] = [arr.GetElement(i).CurrentName for i in range(arr.Length)]
-                elif name == "Text":
-                    r["text"] = self.pattern(el, name).DocumentRange.GetText(
-                        text_max or self.maxtext)
-                elif name == "Window":
-                    p = self.pattern(el, name)
-                    r["window"] = {"modal": bool(p.CurrentIsModal),
-                                   "state": WINSTATE[p.CurrentWindowVisualState]}
-                elif name == "Scroll":
-                    p = self.pattern(el, name)
-                    r["scroll"] = [p.CurrentHorizontalScrollPercent, p.CurrentVerticalScrollPercent]
-                elif name == "Grid":
-                    p = self.pattern(el, name)
-                    r["grid"] = [p.CurrentRowCount, p.CurrentColumnCount]
-                elif name == "LegacyIAccessible":
-                    p = self.pattern(el, name)
-                    lv = {"value": p.CurrentValue, "state": p.CurrentState,
-                          "default_action": p.CurrentDefaultAction}
-                    if lv["value"] or lv["default_action"]:
-                        r["legacy"] = lv
-            except Exception as ex:
-                r["%s_error" % name] = str(ex)[:120]
-        return r
-
-    def record(self, el):
-        try:  # one call for every basic property and every pattern's availability
-            src = el.BuildUpdatedCache(self.rec_cr)
-            g = lambda n: prim(safe(lambda: src.GetCachedPropertyValue(self.P[n])))
-            rect = safe(lambda: src.CachedBoundingRectangle)
-        except Exception:
-            g = lambda n: prim(safe(lambda: el.GetCurrentPropertyValue(self.P[n])))
-            rect = safe(lambda: el.CurrentBoundingRectangle)
+    def fields(self, el, full):
+        g = lambda n: prim(safe(lambda: el.GetCachedPropertyValue(self.P[n])))
         ct = g("ControlType")
         r = {"name": g("Name"), "automation_id": g("AutomationId"),
-             "type": self.ctypes.get(ct, ct), "class": g("ClassName"),
-             "localized_type": g("LocalizedControlType"), "framework": g("FrameworkId"),
-             "enabled": bool(g("IsEnabled")), "offscreen": bool(g("IsOffscreen")),
-             "help": g("HelpText"), "item_status": g("ItemStatus"),
-             "access_key": g("AccessKey"), "hwnd": g("NativeWindowHandle") or None}
-        if rect is not None and rect.right > rect.left and rect.bottom > rect.top:
-            r["rect"] = [rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top]
-        pats = [name for name in self.patterns if g("Is%sPatternAvailable" % name)]
-        r["patterns"] = pats
-        r.update(self.values(el, pats))
+             "type": self.ctypes.get(ct, ct), "enabled": bool(g("IsEnabled")),
+             "offscreen": bool(g("IsOffscreen"))}
+        if full:
+            r.update({"class": g("ClassName"), "localized_type": g("LocalizedControlType"),
+                      "framework": g("FrameworkId"), "help": g("HelpText"),
+                      "item_status": g("ItemStatus"), "access_key": g("AccessKey"),
+                      "hwnd": g("NativeWindowHandle") or None})
+            rect = safe(lambda: el.CachedBoundingRectangle)
+            if rect is not None and rect.right > rect.left and rect.bottom > rect.top:
+                r["rect"] = [rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top]
+            pats = [p for p in self.patterns if g("Is%sPatternAvailable" % p)]
+            r["patterns"] = pats
+        else:
+            pats = [p for p in self.light_pats if g("Is%sPatternAvailable" % p)]
+        if "Value" in pats:
+            r["value"] = g("ValueValue")
+            if full:
+                r["value_readonly"] = bool(g("ValueIsReadOnly"))
+        if "RangeValue" in pats:
+            r["range"] = ({"value": g("RangeValueValue"), "min": g("RangeValueMinimum"),
+                           "max": g("RangeValueMaximum"), "small": g("RangeValueSmallChange"),
+                           "large": g("RangeValueLargeChange"),
+                           "readonly": bool(g("RangeValueIsReadOnly"))}
+                          if full else g("RangeValueValue"))
+        if "Toggle" in pats:
+            r["toggle"] = name_of(TOGGLE, g("ToggleToggleState"))
+        if "ExpandCollapse" in pats:
+            r["expand"] = name_of(EXPAND, g("ExpandCollapseExpandCollapseState"))
+        if "SelectionItem" in pats:
+            r["selected"] = bool(g("SelectionItemIsSelected"))
+        if "Window" in pats:
+            st = name_of(WINSTATE, g("WindowWindowVisualState"))
+            r["window"] = {"modal": bool(g("WindowIsModal")), "state": st} if full else st
+        if full and "LegacyIAccessible" in pats:
+            lv = {"value": g("LegacyIAccessibleValue"), "state": g("LegacyIAccessibleState"),
+                  "default_action": g("LegacyIAccessibleDefaultAction")}
+            if lv["value"] or lv["default_action"]:
+                r["legacy"] = lv
         return r
 
-    def light(self, el, rec):
-        """The part of an element's state that a watch compares (one cached read)."""
-        try:
-            src = el.BuildUpdatedCache(self.light_cr)
-            get = lambda n: prim(src.GetCachedPropertyValue(self.P[n]))
-            s = {"name": get("Name"), "enabled": bool(get("IsEnabled")),
-                 "offscreen": bool(get("IsOffscreen"))}
-        except Exception:
-            return {"gone": True}
-        pats = set(rec.get("patterns", []))
-        for k, pat in (("value", "Value"), ("range", "RangeValue"), ("toggle", "Toggle"),
-                       ("expand", "ExpandCollapse"), ("selected", "SelectionItem"),
-                       ("window", "Window")):
-            if pat in pats:
-                v = safe(lambda: get(self.light_props[k]))
-                names = {"toggle": TOGGLE, "expand": EXPAND, "window": WINSTATE}.get(k)
-                if names and isinstance(v, int) and 0 <= v < len(names):
-                    v = names[v]
-                s[k] = v
-        extra = [p for p in ("Selection", "Text") if p in pats]
-        if extra:
-            v = self.values(el, extra, text_max=300)
-            s.update({k: v[k] for k in v if not k.endswith("_error")})
-        return s
-
-    def tree(self, roots, limit=30000, progress=True):
+    def snapshot(self, roots, full=True):
+        """Records and (cached) elements of every window, in tree order."""
+        cr = self.full_cr if full else self.light_cr
         recs, elems = [], []
-        stack = [(el, -1, 0, w) for w, el in reversed(list(enumerate(roots)))]
         t0 = time.time()
-        while stack and len(recs) < limit:
-            el, parent, depth, w = stack.pop()
-            i = len(recs)
-            r = {"i": i, "parent": parent, "depth": depth, "win": w}
+        for w, root in enumerate(roots):
             try:
-                r.update(self.record(el))
+                top = root.BuildUpdatedCache(cr)
             except Exception as ex:
-                r["error"] = str(ex)[:200]
-            recs.append(r)
-            elems.append(el)
-            kids = []
-            try:
-                c = self.walker.GetFirstChildElement(el)
-                while c:
-                    kids.append(c)
-                    c = self.walker.GetNextSiblingElement(c)
-            except Exception:
-                pass
-            for k in reversed(kids):
-                stack.append((k, i, depth + 1, w))
-            if progress and len(recs) % 250 == 0:
-                print("  %d controls, %.0f s" % (len(recs), time.time() - t0), flush=True)
-        for r in recs:  # the automation id of the parent, for stable keys
-            r["parent_id"] = recs[r["parent"]].get("automation_id") if r["parent"] >= 0 else None
+                recs.append({"i": len(recs), "parent": -1, "depth": 0, "win": w,
+                             "error": str(ex)[:200]})
+                elems.append(root)
+                continue
+            stack = [(top, -1, 0)]
+            while stack:
+                el, parent, depth = stack.pop()
+                i = len(recs)
+                r = {"i": i, "parent": parent, "depth": depth, "win": w}
+                try:
+                    r.update(self.fields(el, full))
+                except Exception as ex:
+                    r["error"] = str(ex)[:200]
+                recs.append(r)
+                elems.append(el)
+                kids = safe(lambda: el.GetCachedChildren())
+                n = safe(lambda: kids.Length, 0) if kids else 0
+                for k in range(n - 1, -1, -1):
+                    kid = safe(lambda: kids.GetElement(k))
+                    if kid:
+                        stack.append((kid, i, depth + 1))
+        for r in recs:  # where each control sits: its ancestors' ids
+            chain, p = [], r["parent"]
+            while p >= 0 and len(chain) < 4:
+                q = recs[p]
+                chain.append(q.get("automation_id") or q.get("type") or "?")
+                p = q["parent"]
+            r["parent_id"] = chain[0] if chain else None
+            r["path"] = "/".join(chain)
+        if full:  # selected items of combo boxes, lists, tabs: a few pattern calls
+            for r, el in zip(recs, elems):
+                if "Selection" in r.get("patterns", []):
+                    try:
+                        arr = self.pattern(el, "Selection").GetCurrentSelection()
+                        r["selection"] = [arr.GetElement(i).CurrentName for i in range(arr.Length)]
+                    except Exception as ex:
+                        r["selection_error"] = str(ex)[:120]
+        self.last_seconds = time.time() - t0
         return recs, elems
 
 
-def label(r):
-    return "#%d %s %s '%s'" % (r["i"], r.get("type"), r.get("automation_id") or "-",
-                               (r.get("name") or "")[:50])
-
-
 def key(r):
-    """Identity of a control across snapshots: its id, or its name when it has none."""
-    return (r.get("win"), r.get("type"), r.get("automation_id") or "",
-            r.get("parent_id") or "", "" if r.get("automation_id") else (r.get("name") or "")[:40])
+    """Identity of a control across snapshots (with an occurrence count): window, type,
+    id and where it sits, not its name, so a label whose text changes stays the same."""
+    return (r.get("win"), r.get("type"), r.get("automation_id") or "", r.get("path") or "")
+
+
+def index(recs):
+    d, occ = {}, collections.Counter()
+    for r in recs:
+        k = key(r)
+        occ[k] += 1
+        d[k + (occ[k],)] = r
+    return d
+
+
+def label(r):
+    return "%s %s '%s' <%s" % (r.get("type"), r.get("automation_id") or "-",
+                               (r.get("name") or "").replace("\n", " ")[:40],
+                               (r.get("path") or "")[:60])
 
 
 def state_text(r):
@@ -726,29 +717,26 @@ def state_text(r):
     for k in ("value", "range", "toggle", "expand", "selected", "selection", "window", "legacy"):
         if k in r:
             parts.append("%s=%s" % (k, json.dumps(r[k], ensure_ascii=False)))
-    if "text" in r:
-        parts.append("text=%s" % json.dumps(r["text"][:80], ensure_ascii=False))
     return " ".join(parts)
 
 
 def stateful(r):
-    if any(k in r for k in ("value", "range", "toggle", "expand", "selected", "selection",
-                            "text", "legacy")):
+    if any(k in r for k in ("value", "range", "toggle", "expand", "selected", "selection")):
         return True
     return r.get("type") in ("Text", "Edit") and bool(re.search(r"\d", r.get("name") or ""))
 
 
 def write_tree(out, tag, recs):
     write_json(out / ("tree_%s.json" % tag), recs)
-    cols = ["i", "parent", "depth", "win", "type", "automation_id", "name", "class",
+    cols = ["i", "parent", "depth", "win", "type", "automation_id", "name", "path", "class",
             "enabled", "offscreen", "rect", "patterns", "state"]
     with open(out / ("controls_%s.csv" % tag), "w", newline="", encoding="utf-8-sig") as f:
         wr = csv.writer(f)
         wr.writerow(cols)
         for r in recs:
             wr.writerow([r.get("i"), r.get("parent"), r.get("depth"), r.get("win"),
-                         r.get("type"), r.get("automation_id"), r.get("name"), r.get("class"),
-                         r.get("enabled"), r.get("offscreen"), r.get("rect"),
+                         r.get("type"), r.get("automation_id"), r.get("name"), r.get("path"),
+                         r.get("class"), r.get("enabled"), r.get("offscreen"), r.get("rect"),
                          " ".join(r.get("patterns", [])), state_text(r)])
 
 
@@ -761,24 +749,33 @@ def tree_summary(recs):
     lines.append("types: " + ", ".join("%s %d" % kv for kv in types.most_common()))
     lines.append("patterns: " + ", ".join("%s %d" % kv for kv in pats.most_common()))
     lines.append("")
-    lines.append("Readable state (values, ranges, toggles, selections, text, labels with digits):")
+    lines.append("Readable state (values, ranges, toggles, selections, labels with digits):")
+    seen = set()
     for r in recs:
-        if stateful(r):
-            lines.append("  %-70s %s%s %s" % (label(r)[:70], "" if r.get("enabled") else "[disabled]",
-                                             "[offscreen]" if r.get("offscreen") else "",
-                                             state_text(r)[:200]))
+        if stateful(r) and not r.get("type") in ("Thumb",) and \
+                r.get("automation_id") not in ("DecreaseLarge", "IncreaseLarge", "DecreaseSmall",
+                                               "IncreaseSmall", "VerticalScrollBar",
+                                               "HorizontalScrollBar"):
+            s = "#%-5d %-70s %s%s %s" % (r["i"], label(r)[:70],
+                                       "" if r.get("enabled") else "[disabled]",
+                                       "[offscreen]" if r.get("offscreen") else "",
+                                       state_text(r)[:160])
+            k = (r.get("automation_id"), r.get("name"), r.get("path"))
+            if k not in seen:  # WPF repeats each label as a child Text
+                seen.add(k)
+                lines.append("  " + s)
     lines.append("")
-    lines.append("Settable (Value not read-only, RangeValue not read-only):")
+    lines.append("Settable (Value or RangeValue not read-only):")
     for r in recs:
         if ("value" in r and not r.get("value_readonly")) or \
-                ("range" in r and not r["range"].get("readonly")):
-            lines.append("  " + label(r))
+                (isinstance(r.get("range"), dict) and not r["range"].get("readonly")):
+            lines.append("  #%-5d %s" % (r["i"], label(r)))
     lines.append("")
     lines.append("Pressable (Invoke / Toggle), on screen and enabled:")
     for r in recs:
         if r.get("enabled") and not r.get("offscreen") and \
                 ({"Invoke", "Toggle"} & set(r.get("patterns", []))):
-            lines.append("  " + label(r))
+            lines.append("  #%-5d %s" % (r["i"], label(r)))
     dup = collections.Counter(r.get("automation_id") for r in recs if r.get("automation_id"))
     lines.append("")
     lines.append("Repeated automation ids: " + ", ".join("%s x%d" % (a, n) for a, n in
@@ -793,13 +790,111 @@ def tree_summary(recs):
     return lines
 
 
+# ---------------------------------------------------------------- the instrument's state
+
+def _num(s):
+    return safe(lambda: float(s.replace(",", "")))
+
+
+def extract_state(recs):
+    """The instrument as DSX-BSW shows it, from the on-screen controls."""
+    on = [r for r in recs if not r.get("offscreen") and r.get("enabled") is not None]
+    st = {"window": recs[0].get("window") if recs else None}
+
+    def texts(where):
+        out = []
+        for r in on:
+            n = (r.get("name") or "").strip()
+            if r.get("type") == "Text" and n and where in (r.get("path") or "") \
+                    and (not out or out[-1] != n):
+                out.append(n)
+        return out
+    obj = [n for n in texts("frmLensSetting") if n.startswith("DSX")]
+    st["objective"] = obj[0] if obj else None
+    sb = texts("frmStatusBar")
+    st["status_bar"] = sb
+    for k, n in enumerate(sb):
+        m = re.match(r"\(X,Y\):\(\s*([-+\d.,]+)\s*,\s*([-+\d.,]+)\s*\)\s*(\S+)", n)
+        if m:
+            st["stage_xy"] = [_num(m.group(1)), _num(m.group(2))]
+            st["stage_xy_unit"] = m.group(3)
+        m = re.match(r"View:\s*([\d.,]+)\s*[x\u00d7]\s*([\d.,]+)\s*(\S+)", n)
+        if m:
+            st["view"] = [_num(m.group(1)), _num(m.group(2))]
+            st["view_unit"] = m.group(3)
+        m = re.match(r"Zoom:\s*x?([\d.]+)", n)
+        if m:
+            st["zoom"] = _num(m.group(1))
+        m = re.match(r"Rotate:\s*([-\d.]+)", n)
+        if m:
+            st["rotate_deg"] = _num(m.group(1))
+        if re.fullmatch(r"-?[\d.,]+", n) and k + 1 < len(sb) and not re.search(r"\d", sb[k + 1]):
+            st["z"] = _num(n)          # a bare number followed by its unit: Z
+            st["z_unit"] = sb[k + 1]
+    radios, toggles, labels, combos, sliders, busy = {}, {}, {}, {}, {}, []
+    for r in on:
+        aid = r.get("automation_id") or ""
+        if not aid:
+            continue
+        if r.get("type") == "RadioButton" and r.get("selected"):
+            radios[aid] = r.get("name")
+        elif "toggle" in r and aid not in ("HeaderSite",):
+            toggles[aid] = r["toggle"]
+        elif r.get("type") == "Text" and aid.startswith("lbl") and re.search(r"\d", r.get("name") or ""):
+            labels[aid] = r.get("name")
+        elif r.get("type") == "ComboBox" and r.get("selection"):
+            combos[aid] = [s.strip() for s in r["selection"]]
+        elif r.get("type") == "Slider" and isinstance(r.get("range"), dict):
+            sliders[aid] = r["range"].get("value")
+        if aid.endswith("Cancel") and r.get("enabled"):
+            busy.append(aid)
+    st.update({"selected": radios, "toggles": toggles, "labels": labels,
+               "combos": combos, "sliders": sliders, "cancel_buttons_on_screen": busy})
+    return st
+
+
+def state_line(st):
+    sel = st.get("selected", {})
+    obs = [v for k, v in sel.items() if k.startswith("rbtnMicroscopy")]
+    mode = [v for k, v in sel.items() if k in ("rbtnSnap", "rbtnThreeDimensional", "rbtnMovingImage")]
+    lab = st.get("labels", {})
+    exp = [v for k, v in lab.items() if k.startswith("lblExposureValue")]
+    bri = [v for k, v in lab.items() if k.startswith("lblBrightnessValue")]
+    auto = [v for k, v in st.get("toggles", {}).items() if k.startswith("tglbAutoExposure")]
+    iso = [v[0] for k, v in st.get("combos", {}).items() if k.startswith("cmbSensitivity") and v]
+    return ("%s | XY %s %s | Z %s %s | view %s %s | zoom x%s (%s) | %s | bright %s | exp %s AUTO %s "
+            "| ISO %s | %s%s" % (
+                st.get("objective"), st.get("stage_xy"), st.get("stage_xy_unit", ""),
+                st.get("z"), st.get("z_unit", ""), st.get("view"), st.get("view_unit", ""),
+                st.get("zoom"), lab.get("lblOverallValue"), "/".join(o.replace(" ", "") for o in obs),
+                ",".join(bri), ",".join(exp), ",".join(auto), ",".join(iso), "/".join(mode),
+                " | BUSY " + ",".join(st["cancel_buttons_on_screen"])
+                if st.get("cancel_buttons_on_screen") else ""))
+
+
+def flat(d, prefix=""):
+    out = {}
+    for k, v in d.items():
+        if isinstance(v, dict):
+            out.update(flat(v, prefix + k + "."))
+        else:
+            out[prefix + k] = v
+    return out
+
+
 # ---------------------------------------------------------------- commands
+
+CURRENT = []  # the running command's context, so Ctrl+C anywhere still writes the results
+
 
 class Ctx:
     def __init__(self, args, cmd, need_ui=True):
+        CURRENT.append(self)
+        self.finished = False
         self.args = args
         self.out = make_out(cmd, args.out)
         self.log_lines = []
+        print("probe %s: %s -> %s" % (VERSION, cmd, self.out), flush=True)
         self.sess = session_info()
         self.procs = dsx_processes(args.process) if IS_WIN else []
         self.wins, self.all_wins = top_windows([p["pid"] for p in self.procs]) if IS_WIN else ([], [])
@@ -817,67 +912,114 @@ class Ctx:
                 p["pid"], p["session"], p["session_name"],
                 p.get("ProductVersion") or p.get("product_version"), p.get("exe") or ""))
         self.say(("OK: " if self.ok else "NOT REACHABLE: ") + self.why)
+        if self.ok and any(w["minimized"] for w in self.wins[:1]):
+            self.say("WARNING: DSX-BSW is minimized; a minimized window shows almost none of "
+                     "its controls. Restore it and run again.")
         self.uia = None
+        self.roots = []
         if need_ui and self.ok:
             if self.sess["comtypes"] == "missing":
                 self.say("comtypes is missing: pip install comtypes")
                 self.ok = False
             else:
-                self.uia = UIA(args.maxtext)
+                self.uia = UIA()
                 self.roots = [self.uia.from_hwnd(w["hwnd"]) for w in self.wins]
 
     def say(self, s):
         print(s, flush=True)
         self.log_lines.append(s)
 
+    def snap(self, full=True, what="reading DSX-BSW"):
+        print("  %s..." % what, end=" ", flush=True)
+        recs, elems = self.uia.snapshot(self.roots, full)
+        print("%d controls in %.1f s" % (len(recs), self.uia.last_seconds), flush=True)
+        return recs, elems
+
+    def refresh_windows(self):
+        self.wins, self.all_wins = top_windows([p["pid"] for p in self.procs])
+        self.roots = [self.uia.from_hwnd(w["hwnd"]) for w in self.wins]
+
     def finish(self, extra=()):
+        if self.finished:
+            return
+        self.finished = True
         self.log_lines += list(extra)
         (self.out / "summary.txt").write_text("\n".join(self.log_lines) + "\n", encoding="utf-8")
+        print("  writing the zip...", flush=True)
         z = zip_dir(self.out)
         print("\nResults: %s\nZip:     %s" % (self.out, z))
-
-
-def cmd_session(args):
-    c = Ctx(args, "session", need_ui=True)
-    if c.uia:
-        main = c.roots[0]
-        c.say("UI Automation: main window '%s', class %s, framework %s, %s direct children" % (
-            safe(lambda: main.CurrentName), safe(lambda: main.CurrentClassName),
-            safe(lambda: main.CurrentFrameworkId), safe(lambda: _count_children(c.uia, main))))
-    c.finish()
-
-
-def _count_children(uia, el):
-    n, ch = 0, uia.walker.GetFirstChildElement(el)
-    while ch:
-        n += 1
-        ch = uia.walker.GetNextSiblingElement(ch)
-    return n
 
 
 def shoot_windows(c, tag):
     for k, w in enumerate(c.wins):
         if not w["minimized"]:
-            screenshot(w["rect"], c.out / ("screen_%s_w%d.png" % (tag, k)))
+            screenshot(w["rect"], c.out / ("screen_%s_w%d.png" % (tag, k)), hwnd=w["hwnd"])
+
+
+def cmd_session(args):
+    c = Ctx(args, "session")
+    if c.uia:
+        recs, _ = c.snap()
+        c.say("UI Automation: %d controls read in %.1f s; main window '%s', framework %s" % (
+            len(recs), c.uia.last_seconds, recs[0].get("name"), recs[0].get("framework")))
+    c.finish()
+
+
+def cmd_read(args):
+    c = Ctx(args, "read")
+    if not c.uia:
+        return c.finish()
+    reads, prev, lines = [], None, []
+    try:
+        for k in range(max(1, args.count)):
+            t = time.time()
+            recs, _ = c.uia.snapshot(c.roots, full=True)
+            st = extract_state(recs)
+            st["read_s"] = round(time.time() - t, 2)
+            st["time"] = now()
+            reads.append(st)
+            if prev is None:
+                c.say("read in %.1f s (%d controls)" % (st["read_s"], len(recs)))
+                c.say(state_line(st))
+                write_tree(c.out, "read", recs)
+            else:
+                a, b = flat(prev), flat(st)
+                ch = ["%s: %s -> %s" % (x, a.get(x), b.get(x)) for x in sorted(set(a) | set(b))
+                      if x not in ("read_s", "time") and a.get(x) != b.get(x)]
+                c.say("[%s, %.1f s] %s" % (st["time"][11:], st["read_s"],
+                                          "; ".join(ch) if ch else "no change"))
+            prev = st
+            if k + 1 < args.count:
+                time.sleep(max(0.0, args.every - (time.time() - t)))
+    except KeyboardInterrupt:
+        c.say("stopped with Ctrl+C")
+    write_json(c.out / "read.json", reads)
+    lines += [""] + json.dumps(reads[0] if reads else {}, indent=1,
+                               ensure_ascii=False).splitlines()
+    c.finish(lines)
 
 
 def cmd_discover(args):
     c = Ctx(args, "discover")
     if not c.uia:
         return c.finish()
+    print("  screenshots...", flush=True)
     shoot_windows(c, "base")
-    c.say("Reading every control (this can take a minute)...")
-    recs, elems = c.uia.tree(c.roots)
+    recs, elems = c.snap()
     write_tree(c.out, "base", recs)
     for r in recs:
         if r.get("automation_id") == "imgImageLiveCCD" and r.get("rect") and not r.get("offscreen"):
             if screenshot(r["rect"], c.out / "live_ccd.png"):
                 c.say("live image region %s saved (live_ccd.png)" % r["rect"])
+    st = extract_state(recs)
+    write_json(c.out / "state.json", st)
+    c.say(state_line(st))
     lines = tree_summary(recs)
     if args.reveal:
-        lines += [""] + reveal(c, recs, elems)
-    for s in lines[:12]:
-        print(s)
+        try:
+            lines += [""] + reveal(c, recs, elems)
+        except KeyboardInterrupt:
+            lines += ["", "reveal stopped with Ctrl+C: groups may be left expanded"]
     c.finish([""] + lines)
 
 
@@ -891,164 +1033,181 @@ def confirm(prompt, word, yes):
         return False
 
 
-def expand_groups(c):
-    done = []
-    for _ in range(3):
-        n = 0
-        for root in c.roots:
-            for e in safe(lambda: c.uia.find_all(root, ControlType=c.uia.U.UIA_GroupControlTypeId,
-                                                 IsExpandCollapsePatternAvailable=True), []):
-                try:
-                    if not e.CurrentIsEnabled:
-                        continue
-                    p = c.uia.pattern(e, "ExpandCollapse")
-                    if p.CurrentExpandCollapseState == 0:
-                        p.Expand()
-                        done.append((e, e.CurrentAutomationId or e.CurrentName))
-                        n += 1
-                        time.sleep(0.3)
-                except Exception:
-                    pass
-        if not n:
-            break
-    return done
-
-
-def collapse(c, done):
-    for e, _ in reversed(done):
-        safe(lambda: c.uia.pattern(e, "ExpandCollapse").Collapse())
-        time.sleep(0.1)
+def minimized(recs):
+    w = recs[0].get("window") if recs else None
+    return (w.get("state") if isinstance(w, dict) else w) == "minimized"
 
 
 def reveal(c, base_recs, base_elems):
-    lines = ["Reveal (tabs selected, groups expanded, then put back):"]
-    if not confirm("--reveal selects every tab and expands every collapsed group of DSX-BSW "
-                   "(UI only; nothing is captured, focused or moved), then puts them back.\n"
-                   "Watch the instrument the first time.", "reveal", c.args.yes):
+    """Expands every collapsed, enabled group (WPF Expanders: UI panels only), up to three
+    rounds as expanding shows more; dumps that state; collapses them again in reverse."""
+    lines = ["Reveal (groups expanded, then collapsed again; no tab is selected):"]
+    if not confirm("--reveal expands every collapsed group of DSX-BSW (UI panels only; it "
+                   "selects no tab and presses nothing), then collapses them again.",
+                   "reveal", c.args.yes):
         return lines + ["  skipped"]
-    base_keys = collections.Counter(key(r) for r in base_recs)
-    tabs = [(e, r) for e, r in zip(base_elems, base_recs)
-            if r.get("type") == "TabItem" and "SelectionItem" in r.get("patterns", [])]
-    orig = [(e, r) for e, r in tabs if r.get("selected")]
-    lines.append("  %d tab items, selected now: %s" % (len(tabs), [label(r) for _, r in orig]))
-    states = [(None, None)] + tabs
-    for k, (e, r) in enumerate(states):
-        tag = "reveal%02d" % k
-        what = "groups expanded on the current tabs" if e is None else "tab " + label(r)
-        if e is not None:
+    recs, elems = base_recs, base_elems
+    done = []
+    for rnd in range(3):
+        todo = [(e, r) for e, r in zip(elems, recs) if r.get("type") == "Group"
+                and r.get("expand") == "collapsed" and r.get("enabled")]
+        if not todo:
+            break
+        print("  round %d: expanding %d groups" % (rnd + 1, len(todo)), flush=True)
+        for n, (e, r) in enumerate(todo, 1):
+            print("    [%d/%d] %s" % (n, len(todo), label(r)[:90]), flush=True)
             try:
-                c.uia.pattern(e, "SelectionItem").Select()
-                time.sleep(1.0)
+                c.uia.pattern(e, "ExpandCollapse").Expand()
+                done.append((e, r))
+                time.sleep(0.15)
             except Exception as ex:
-                lines.append("  %s: could not select (%s)" % (what, ex))
-                continue
-        done = expand_groups(c)
+                lines.append("  could not expand %s: %s" % (label(r), str(ex)[:80]))
         time.sleep(0.5)
-        shoot_windows(c, tag)
-        recs, _ = c.uia.tree(c.roots, progress=False)
-        write_tree(c.out, tag, recs)
-        new = [x for x in recs if key(x) not in base_keys]
-        lines.append("  %s: %s, %d expanded, %d controls, %d not in base"
-                     % (tag, what, len(done), len(recs), len(new)))
-        for x in new[:400]:
-            if x.get("automation_id") or stateful(x):
-                lines.append("      + %-66s %s" % (label(x)[:66], state_text(x)[:150]))
-        collapse(c, done)
-    for e, r in orig:  # outer tabs first (tree order)
-        safe(lambda: c.uia.pattern(e, "SelectionItem").Select())
-        time.sleep(0.5)
-    lines.append("  tabs put back: %s" % [label(r) for _, r in orig])
+        recs, elems = c.snap(what="reading after round %d" % (rnd + 1))
+        if minimized(recs):
+            lines.append("  STOPPED: DSX-BSW became minimized")
+            break
+    shoot_windows(c, "reveal")
+    write_tree(c.out, "reveal", recs)
+    base = index(base_recs)
+    new = [r for k, r in index(recs).items() if k not in base]
+    lines.append("  %d groups expanded; %d controls, %d not in the base"
+                 % (len(done), len(recs), len(new)))
+    seen = set()
+    for r in new:
+        if stateful(r) and r.get("automation_id") not in (
+                "DecreaseLarge", "IncreaseLarge", "DecreaseSmall", "IncreaseSmall",
+                "VerticalScrollBar", "HorizontalScrollBar"):
+            k = (r.get("automation_id"), r.get("name"), r.get("path"))
+            if k not in seen:
+                seen.add(k)
+                lines.append("    + %-70s %s" % (label(r)[:70], state_text(r)[:150]))
+    print("  collapsing %d groups..." % len(done), flush=True)
+    for e, r in reversed(done):
+        safe(lambda: c.uia.pattern(e, "ExpandCollapse").Collapse())
+        time.sleep(0.05)
+    time.sleep(0.5)
+    after, _ = c.snap(what="checking")
+    still = [r for r in after if r.get("type") == "Group" and r.get("expand") == "expanded"
+             and key(r) in {key(x) for _, x in done}]
+    lines.append("  put back: %d of %d groups collapsed again%s" % (
+        len(done) - len(still), len(done),
+        "" if not still else "; still expanded: " + ", ".join(label(r) for r in still[:10])))
     return lines
 
 
-def diff(a, b):
-    out = []
-    for k in sorted(set(a) | set(b)):
-        if a.get(k) != b.get(k):
-            out.append("%s: %s -> %s" % (k, json.dumps(a.get(k), ensure_ascii=False)[:120],
-                                         json.dumps(b.get(k), ensure_ascii=False)[:120]))
-    return "; ".join(out)
+class Watcher:
+    """Compares fast snapshots tick by tick; logs every change, summarises bulk ones."""
+    BULK = 25
+
+    def __init__(self, c, logf, t0):
+        self.c, self.logf, self.t0 = c, logf, t0
+        self.counts, self.last = collections.Counter(), {}
+        self.ticks, self.changes, self.slowest = 0, 0, 0.0
+        self.prev = None
+        self.vis = {w["hwnd"] for w in c.wins}
+
+    def log(self, s, console=True):
+        line = "%8.2f s  %s" % (time.time() - self.t0, s)
+        self.logf.write(line + "\n")
+        self.logf.flush()
+        if console:
+            print(line, flush=True)
+
+    def baseline(self):
+        recs, _ = self.c.uia.snapshot(self.c.roots, full=False)
+        self.prev = index(recs)
+        return len(recs)
+
+    def tick(self):
+        ts = time.time()
+        recs, _ = self.c.uia.snapshot(self.c.roots, full=False)
+        dur = time.time() - ts
+        self.ticks += 1
+        self.slowest = max(self.slowest, dur)
+        if dur > 3:
+            self.log("UI answered slowly: %.1f s for one read (DSX-BSW busy?)" % dur)
+        cur = index(recs)
+        if self.prev is None:
+            self.prev = cur
+        changed = []
+        for k in cur.keys() & self.prev.keys():
+            a, b = self.prev[k], cur[k]
+            d = [f for f in STATE_KEYS if a.get(f) != b.get(f)]
+            if d:
+                changed.append((b, "; ".join("%s: %s -> %s" % (
+                    f, json.dumps(a.get(f), ensure_ascii=False)[:80],
+                    json.dumps(b.get(f), ensure_ascii=False)[:80]) for f in d)))
+        appeared = [cur[k] for k in cur.keys() - self.prev.keys()]
+        gone = [self.prev[k] for k in self.prev.keys() - cur.keys()]
+        changed.sort(key=lambda x: x[0]["i"])
+        for n, (r, d) in enumerate(changed):
+            self.log("%s  %s" % (label(r), d), console=n < self.BULK)
+            self.counts[label(r)] += 1
+            self.last[label(r)] = d
+        if len(changed) > self.BULK:
+            print("          ... %d more changes in this read (all in watch.log)"
+                  % (len(changed) - self.BULK), flush=True)
+        for what, rs in (("APPEARED", appeared), ("GONE", gone)):
+            for n, r in enumerate(sorted(rs, key=lambda x: x["i"])):
+                self.log("%-8s %s %s" % (what, label(r), state_text(r)[:100]),
+                         console=n < 10)
+            if len(rs) > 10:
+                print("          ... %d controls %s in this read (all in watch.log)"
+                      % (len(rs), what.lower()), flush=True)
+        self.changes += len(changed) + len(appeared) + len(gone)
+        self.prev = cur
+        vis, _ = top_windows([p["pid"] for p in self.c.procs])
+        now_vis = {w["hwnd"]: w for w in vis}
+        for h in set(now_vis) - self.vis:
+            w = now_vis[h]
+            self.log("WINDOW OPENED '%s' class %s rect %s" % (w["title"], w["class"], w["rect"]))
+        for h in self.vis - set(now_vis):
+            self.log("WINDOW CLOSED hwnd %s" % h)
+        if set(now_vis) != self.vis:
+            self.vis = set(now_vis)
+            self.c.refresh_windows()
+            self.prev = None
+        return len(recs), dur
+
+    def summary(self):
+        lines = ["%d reads, slowest %.1f s, %d changes" % (self.ticks, self.slowest, self.changes),
+                 "", "Controls that changed (count, last change):"]
+        for lab, n in self.counts.most_common():
+            lines.append("  %4d  %-90s %s" % (n, lab[:90], self.last[lab][:200]))
+        return lines
 
 
-def watch(c, seconds, every, rewalk, logf, on_tick=None, t_origin=None):
-    """Re-reads every element's light state each tick; re-walks the tree every `rewalk` s."""
-    recs, elems = c.uia.tree(c.roots, progress=False)
-    states = [c.uia.light(e, r) for e, r in zip(elems, recs)]
-    counts = collections.Counter()
-    last = {}
-    hw = {w["hwnd"]: w for w in c.all_wins}
-    t0 = t_origin or time.time()
+def run_watch(c, w, seconds, every, stop=None, beat=10.0):
     end = time.time() + seconds
-    next_walk = time.time() + rewalk
-    ticks, slow = 0, 0.0
-
-    def log(s):
-        line = "%8.2f s  %s" % (time.time() - t0, s)
-        print(line, flush=True)
-        logf.write(line + "\n")
-        logf.flush()
+    last_beat = time.time()
     while time.time() < end:
         ts = time.time()
-        for k, (e, r) in enumerate(zip(elems, recs)):
-            s = c.uia.light(e, r)
-            if s != states[k]:
-                log("%s  %s" % (label(r), diff(states[k], s)))
-                counts[label(r)] += 1
-                last[label(r)] = s
-                states[k] = s
-        _, allw = top_windows([p["pid"] for p in c.procs])
-        now_hw = {w["hwnd"]: w for w in allw}
-        for h in set(now_hw) - set(hw):
-            w = now_hw[h]
-            log("WINDOW OPENED  '%s' class %s visible %s rect %s" % (w["title"], w["class"],
-                                                                     w["visible"], w["rect"]))
-        for h in set(hw) - set(now_hw):
-            log("WINDOW CLOSED  '%s' class %s" % (hw[h]["title"], hw[h]["class"]))
-        if set(now_hw) != set(hw):
-            c.wins, c.all_wins = top_windows([p["pid"] for p in c.procs])
-            c.roots = [c.uia.from_hwnd(w["hwnd"]) for w in c.wins]
-            next_walk = 0
-        hw = now_hw
-        if on_tick:
-            on_tick(log)
-        if time.time() >= next_walk:
-            nrecs, nelems = c.uia.tree(c.roots, progress=False)
-            ok_, nk = collections.Counter(key(r) for r in recs), collections.Counter(key(r) for r in nrecs)
-            for kk in (nk - ok_):
-                r = next(x for x in nrecs if key(x) == kk)
-                log("APPEARED  %s %s" % (label(r), state_text(r)[:150]))
-            for kk in (ok_ - nk):
-                r = next(x for x in recs if key(x) == kk)
-                log("GONE      %s" % label(r))
-            recs, elems = nrecs, nelems
-            states = [c.uia.light(e, r) for e, r in zip(elems, recs)]
-            next_walk = time.time() + rewalk
-        ticks += 1
-        dur = time.time() - ts
-        slow = max(slow, dur)
-        time.sleep(max(0.0, every - dur))
-    return counts, last, ticks, slow
+        n, dur = w.tick()
+        if stop and stop(w):
+            break
+        if time.time() - last_beat >= beat:
+            print("  [%4.0f s] %d reads, %d changes, %d controls, %.2f s per read, %.0f s left"
+                  % (time.time() - w.t0, w.ticks, w.changes, n, dur, max(0, end - time.time())),
+                  flush=True)
+            last_beat = time.time()
+        time.sleep(max(0.0, every - (time.time() - ts)))
 
 
 def cmd_watch(args):
     c = Ctx(args, "watch")
     if not c.uia:
         return c.finish()
-    c.say("Watching DSX-BSW for %d s (Ctrl+C ends early). Note the time of each thing you do."
-          % args.seconds)
-    lines = []
     with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
+        w = Watcher(c, logf, time.time())
+        n = w.baseline()
+        c.say("Watching %d controls for %g s (one read takes %.1f s). Ctrl+C ends early; "
+              "note the time of each thing you do." % (n, args.seconds, c.uia.last_seconds))
         try:
-            counts, last, ticks, slow = watch(c, args.seconds, args.every, args.rewalk, logf)
-            lines.append("%d ticks, slowest %.2f s" % (ticks, slow))
+            run_watch(c, w, args.seconds, args.every)
         except KeyboardInterrupt:
-            counts, last = collections.Counter(), {}
-            lines.append("stopped with Ctrl+C (see watch.log)")
-    lines.append("")
-    lines.append("Controls that changed (count, last state):")
-    for lab, n in counts.most_common():
-        lines.append("  %4d  %-70s %s" % (n, lab[:70], json.dumps(last[lab], ensure_ascii=False)[:200]))
-    c.finish([""] + lines)
+            c.say("stopped with Ctrl+C")
+    c.finish([""] + w.summary())
 
 
 def cmd_action(args):
@@ -1056,14 +1215,16 @@ def cmd_action(args):
     c = Ctx(args, "action_" + args.name)
     if not c.uia:
         return c.finish()
-    recs, elems = c.uia.tree(c.roots)
+    recs, elems = c.snap()
     write_tree(c.out, "before", recs)
+    st = extract_state(recs)
+    c.say("before: " + state_line(st))
     inst = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == spec["aid"]]
     ok = [(e, r) for e, r in inst if r.get("enabled") and not r.get("offscreen")
           and "Invoke" in r.get("patterns", [])]
     for _, r in inst:
-        c.say("  instance %s enabled %s offscreen %s rect %s" % (label(r), r.get("enabled"),
-                                                                r.get("offscreen"), r.get("rect")))
+        c.say("  instance %s enabled %s offscreen %s rect %s" % (
+            label(r), r.get("enabled"), r.get("offscreen"), r.get("rect")))
     if len(ok) != 1:
         c.say("REFUSED: %d enabled on-screen instance(s) of %s; exactly one is needed."
               % (len(ok), spec["aid"]))
@@ -1075,41 +1236,54 @@ def cmd_action(args):
             c.say("REFUSED: --save-dir %s is not a folder" % save_dir)
             return c.finish()
         before = {p: p.stat().st_mtime for p in save_dir.rglob("*") if p.is_file()}
-        c.say("watching %s (%d files now)" % (save_dir, len(before)))
+        c.say("watching %s for new files (%d files now)" % (save_dir, len(before)))
     if not confirm("About to press %s (%s): %s." % (args.name, spec["aid"], spec["what"]),
                    args.name, args.yes):
         c.say("not confirmed: nothing pressed")
         return c.finish()
     shoot_windows(c, "before")
-    seen_files = {}
-
-    def files_tick(log):
-        if not save_dir:
-            return
-        for p in save_dir.rglob("*"):
-            if p.is_file() and before.get(p) != safe(lambda: p.stat().st_mtime):
-                sz = safe(lambda: p.stat().st_size)
-                if seen_files.get(p) != sz:
-                    log("FILE  %s  %s bytes" % (p, sz))
-                    seen_files[p] = sz
-    e, r = ok[0]
-    t0 = time.time()
-    c.uia.pattern(e, "Invoke").Invoke()
-    c.say("pressed at %s (Invoke returned after %.2f s); watching %g s" %
-          (now(), time.time() - t0, args.seconds or spec["seconds"]))
+    seconds = args.seconds or spec["seconds"]
+    files, stable = {}, {}
+    lines = []
     with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
+        w = Watcher(c, logf, 0)
+        w.baseline()  # before the press, so every change after it is seen
+        target = ok[0][0]
+        w.t0 = time.time()
+        c.uia.pattern(target, "Invoke").Invoke()
+        c.say("pressed at %s (Invoke returned after %.2f s); watching up to %.0f s%s" % (
+            now(), time.time() - w.t0, seconds,
+            ", until the file is written" if spec.get("until_file") and save_dir else ""))
+
+        def stop(wt):
+            if not save_dir:
+                return False
+            for p in save_dir.rglob("*"):
+                if not p.is_file():
+                    continue
+                sz = safe(lambda: p.stat().st_size)
+                mt = safe(lambda: p.stat().st_mtime)
+                if before.get(p) == mt:
+                    continue
+                if files.get(p) != sz:
+                    wt.log("FILE %s %s bytes" % (p, sz))
+                    files[p] = sz
+                    stable[p] = time.time()
+            done = [p for p in files if time.time() - stable[p] > 3]
+            return bool(spec.get("until_file") and done and len(done) == len(files))
         try:
-            counts, last, ticks, slow = watch(c, args.seconds or spec["seconds"], args.every,
-                                              args.rewalk, logf, on_tick=files_tick, t_origin=t0)
+            run_watch(c, w, seconds, args.every, stop=stop, beat=5.0)
         except KeyboardInterrupt:
-            counts, last = collections.Counter(), {}
+            c.say("stopped with Ctrl+C")
+        if files:
+            c.say("file(s) written: %s; last write %.1f s after the press" % (
+                ", ".join(p.name for p in files), max(stable.values()) - w.t0))
     shoot_windows(c, "after")
-    recs2, _ = c.uia.tree(c.roots, progress=False)
+    recs2, _ = c.snap(what="reading after")
     write_tree(c.out, "after", recs2)
-    lines = ["", "Controls that changed (count, last state):"]
-    for lab, n in counts.most_common():
-        lines.append("  %4d  %-70s %s" % (n, lab[:70], json.dumps(last[lab], ensure_ascii=False)[:200]))
-    for p in seen_files:
+    c.say("after:  " + state_line(extract_state(recs2)))
+    lines += [""] + w.summary()
+    for p in files:
         if p.suffix.lower() in (".dsx", ".tif", ".tiff") and p.exists():
             info = safe(lambda: inspect_dsx(p, c.out))
             if info:
@@ -1136,30 +1310,32 @@ def main(argv=None):
     def common(p):
         p.add_argument("--out", help="results folder (default ~/dsx_probe)")
         p.add_argument("--process", default=PROC_NAME, help="DSX-BSW process image name")
-        p.add_argument("--maxtext", type=int, default=2000, help="characters kept from text")
         p.add_argument("--yes", action="store_true", help="skip the typed confirmation")
-        p.add_argument("--every", type=float, default=0.5, help="watch tick, s")
-        p.add_argument("--rewalk", type=float, default=15.0, help="re-read the whole tree, s")
+        p.add_argument("--every", type=float, default=0.5, help="seconds between reads")
+        return p
     common(sub.add_parser("session", help="where this runs; is DSX-BSW reachable"))
-    p = sub.add_parser("discover", help="every control and value (read only)")
-    common(p)
-    p.add_argument("--reveal", action="store_true", help="also select tabs / expand groups")
-    p = sub.add_parser("watch", help="log every change of state (read only)")
-    common(p)
+    p = common(sub.add_parser("read", help="the instrument's state as the UI shows it"))
+    p.add_argument("--count", type=int, default=1, help="how many reads")
+    p = common(sub.add_parser("discover", help="every control and value (read only)"))
+    p.add_argument("--reveal", action="store_true", help="also expand collapsed groups")
+    p = common(sub.add_parser("watch", help="log every change of state (read only)"))
     p.add_argument("--seconds", type=float, default=300)
-    p = sub.add_parser("action", help="press one whitelisted control and log what changes")
-    common(p)
+    p = common(sub.add_parser("action", help="press one whitelisted control, log what changes"))
     p.add_argument("name", choices=sorted(ACTIONS))
     p.add_argument("--save-dir", help="the Auto Save folder, to see the file appear")
-    p.add_argument("--seconds", type=float, default=0, help="how long to watch afterwards")
+    p.add_argument("--seconds", type=float, default=0, help="longest watch afterwards")
     p = sub.add_parser("dsxfile", help="metadata of a saved .dsx file (any OS)")
     p.add_argument("path")
     p.add_argument("--out")
     args = ap.parse_args(argv)
     if args.cmd != "dsxfile" and not IS_WIN:
         sys.exit("%s needs Windows (dsxfile runs anywhere)" % args.cmd)
-    {"session": cmd_session, "discover": cmd_discover, "watch": cmd_watch,
-     "action": cmd_action, "dsxfile": cmd_dsxfile}[args.cmd](args)
+    try:
+        {"session": cmd_session, "read": cmd_read, "discover": cmd_discover, "watch": cmd_watch,
+         "action": cmd_action, "dsxfile": cmd_dsxfile}[args.cmd](args)
+    except KeyboardInterrupt:
+        if CURRENT and not CURRENT[-1].finished:
+            CURRENT[-1].finish(["", "stopped with Ctrl+C"])
 
 
 if __name__ == "__main__":
