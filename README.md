@@ -12,7 +12,7 @@ controls carry automation IDs); whether that is enough for a translator is what 
 
 | Phase | What | State |
 |---|---|---|
-| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1 and 2 done (2026-12-08); open: SSH, setting values, the Live switch |
+| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1 and 2 done, SSH answered (2026-12-08); open: setting values, the Live switch |
 
 ## What round 1 found (DSX-BSW 1.2.5.46, Python 3.14, session 1 Console)
 
@@ -59,6 +59,18 @@ controls carry automation IDs); whether that is enough for a translator is what 
   `ImageDataPerPixelX` in pm (5.026 um/px at zoom 1.07, 5.385 at zoom 1.0); the UI's "View" is
   (1200 - 2 x 20 px shake margin) x pixel size (1160 x 5.026 = 5830 um).
 - **Screenshots.** PrintWindow draws only DSX-BSW's frame, not the microscope panel: capture the screen.
+
+## Over SSH (2026-12-08)
+
+`ssh -T <user>@localhost "python probe_dsx.py session"` on the DSX PC: the command runs in **session 0** and
+reports DSX-BSW (session 2) **not reachable**: UI Automation cannot cross sessions. So, unlike phnt, the part that
+drives DSX-BSW cannot be the process SSH starts: it must be a helper running in the desktop session where DSX-BSW
+runs (started at logon), and what SSH starts (the MCP server) talks to it over a local connection. That session
+should be the PC's console session: a disconnected or minimized Remote Desktop session stops drawing its desktop.
+
+Also seen: the PC's OpenSSH server (a newer one, `sshd-session`) runs commands (`ssh -T ... "cmd"`) but fails to
+start an interactive shell ("shell request failed on channel 0"), which a translator does not need; port 22 is
+not reachable from the Mac yet (the connection hangs: firewall profile or network, to sort out).
 
 ## The discovery probe
 
