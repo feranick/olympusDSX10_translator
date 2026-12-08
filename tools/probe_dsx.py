@@ -21,8 +21,9 @@ writes the results. Results go to ~/dsx_probe/<time>_<command>/, zipped beside i
                              expands every collapsed group (UI panels only: it never selects
                              a tab, presses or moves anything), dumps that state, and
                              collapses them again. Under a minute.
-  watch [--seconds N]        Logs every change of readable state while a person uses the
-                             DSX UI. Read only. Prints a status line every 10 s.
+  watch [--free]             Guides you through a checklist, one step at a time (Enter when
+                             each is done), and logs every change of readable state under
+                             its step. Read only. --free: no steps, just watch --seconds.
   action snap|af|live        Presses ONE whitelisted control (2D Acquisition, Autofocus, Live)
         [--save-dir DIR]     after you type its name, then logs what changes, new windows,
                              and new files in DIR (the Auto Save folder); snap stops once
@@ -34,11 +35,7 @@ Session at the DSX PC (DSX-BSW open in its normal mode, not minimized; send back
                                                 the PC is done: reachable, session 1)
   D1  python probe_dsx.py read
   D2  python probe_dsx.py discover --reveal
-  D3  python probe_dsx.py watch --seconds 600   while you do, noting the time of each:
-        zoom up and down; Z up and down (UI buttons, then the knob); autofocus from the UI;
-        XY: one jog with the UI arrows, then the joystick; observation method BF -> DF ->
-        BF; brightness; exposure AUTO off, change it, AUTO on; live off/on; one 2D capture;
-        open the Condition menu and close it.
+  D3  python probe_dsx.py watch     (it shows each step and waits for Enter)
   D4  python probe_dsx.py action live   (twice: off, then on again)
       python probe_dsx.py action snap --save-dir "<Auto Save folder>"
       python probe_dsx.py action af
@@ -52,16 +49,18 @@ import datetime as dt
 import json
 import os
 import platform
+import queue
 import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "2026.12.08.2"
+VERSION = "2026.12.08.3"
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
 
@@ -79,6 +78,21 @@ WINSTATE = ["normal", "maximized", "minimized"]
 # What a watch compares between two snapshots.
 STATE_KEYS = ("name", "enabled", "offscreen", "value", "range", "toggle", "expand",
               "selected", "window")
+# The guided watch: one thing at a time, so every change in the log belongs to one step.
+CHECKLIST = [
+    "Zoom: up a few steps, then back down",
+    "Z: up, then down, with the buttons in the DSX-BSW window",
+    "Z: up, then down, with the knob on the instrument",
+    "Autofocus: press AF in the DSX-BSW window, wait until it ends",
+    "XY: one jog with an arrow in the DSX-BSW window",
+    "XY: a short move with the joystick",
+    "Observation method: BF -> DF, then back to BF",
+    "Brightness: change it, then put it back",
+    "Exposure: AUTO off, change the exposure, then AUTO back on",
+    "Live: off, then on again",
+    "One 2D capture (wait until the image is saved)",
+    "Condition menu: open it, then close it",
+]
 
 try:
     sys.stdout.reconfigure(errors="replace")
@@ -1106,9 +1120,13 @@ class Watcher:
         self.ticks, self.changes, self.slowest = 0, 0, 0.0
         self.prev = None
         self.vis = {w["hwnd"] for w in c.wins}
+        self.step = 0
+        self.by_step = collections.defaultdict(collections.Counter)
+        self.step_names = {0: "before the first step"}
 
     def log(self, s, console=True):
-        line = "%8.2f s  %s" % (time.time() - self.t0, s)
+        line = "%8.2f s  %s%s" % (time.time() - self.t0,
+                                  "[S%d] " % self.step if self.step else "", s)
         self.logf.write(line + "\n")
         self.logf.flush()
         if console:
@@ -1144,11 +1162,14 @@ class Watcher:
         for n, (r, d) in enumerate(changed):
             self.log("%s  %s" % (label(r), d), console=n < self.BULK)
             self.counts[label(r)] += 1
+            self.by_step[self.step][label(r)] += 1
             self.last[label(r)] = d
         if len(changed) > self.BULK:
             print("          ... %d more changes in this read (all in watch.log)"
                   % (len(changed) - self.BULK), flush=True)
         for what, rs in (("APPEARED", appeared), ("GONE", gone)):
+            if rs:
+                self.by_step[self.step]["%s (%d controls)" % (what, len(rs))] += 1
             for n, r in enumerate(sorted(rs, key=lambda x: x["i"])):
                 self.log("%-8s %s %s" % (what, label(r), state_text(r)[:100]),
                          console=n < 10)
@@ -1171,8 +1192,16 @@ class Watcher:
         return len(recs), dur
 
     def summary(self):
-        lines = ["%d reads, slowest %.1f s, %d changes" % (self.ticks, self.slowest, self.changes),
-                 "", "Controls that changed (count, last change):"]
+        lines = ["%d reads, slowest %.1f s, %d changes" % (self.ticks, self.slowest, self.changes)]
+        if len(self.step_names) > 1:
+            lines += ["", "By step (controls that changed during each step):"]
+            for k in sorted(self.step_names):
+                lines.append("  S%d %s" % (k, self.step_names[k]))
+                for lab, n in self.by_step[k].most_common(40):
+                    lines.append("      %4d  %s" % (n, lab[:110]))
+                if not self.by_step[k]:
+                    lines.append("      (nothing changed)")
+        lines += ["", "Controls that changed (count, last change):"]
         for lab, n in self.counts.most_common():
             lines.append("  %4d  %-90s %s" % (n, lab[:90], self.last[lab][:200]))
         return lines
@@ -1187,8 +1216,11 @@ def run_watch(c, w, seconds, every, stop=None, beat=10.0):
         if stop and stop(w):
             break
         if time.time() - last_beat >= beat:
-            print("  [%4.0f s] %d reads, %d changes, %d controls, %.2f s per read, %.0f s left"
-                  % (time.time() - w.t0, w.ticks, w.changes, n, dur, max(0, end - time.time())),
+            print("  [%4.0f s] %d reads, %d changes, %d controls, %.2f s per read, %.0f s left%s"
+                  % (time.time() - w.t0, w.ticks, w.changes, n, dur, max(0, end - time.time()),
+                     ("\n  NOW: step %d of %d: %s  (Enter when done, s+Enter to skip)"
+                      % (w.step, len(CHECKLIST), CHECKLIST[w.step - 1])
+                      if getattr(w, "guided", False) and 0 < w.step <= len(CHECKLIST) else "")),
                   flush=True)
             last_beat = time.time()
         time.sleep(max(0.0, every - (time.time() - ts)))
@@ -1201,12 +1233,56 @@ def cmd_watch(args):
     with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
         w = Watcher(c, logf, time.time())
         n = w.baseline()
-        c.say("Watching %d controls for %g s (one read takes %.1f s). Ctrl+C ends early; "
-              "note the time of each thing you do." % (n, args.seconds, c.uia.last_seconds))
+        if args.free:
+            c.say("Watching %d controls for %g s (one read takes %.1f s). Ctrl+C ends early; "
+                  "note the time of each thing you do." % (n, args.seconds, c.uia.last_seconds))
+            try:
+                run_watch(c, w, args.seconds, args.every)
+            except KeyboardInterrupt:
+                c.say("stopped with Ctrl+C")
+            return c.finish([""] + w.summary())
+        c.say("Guided watch: %d steps, one at a time; %d controls, one read takes %.1f s.\n"
+              "Do each step in DSX-BSW (or at the instrument), then come back here and press "
+              "Enter.\nType s and Enter to skip a step you cannot do; Ctrl+C ends early. "
+              "Changes print as they happen." % (len(CHECKLIST), n, c.uia.last_seconds))
+        w.guided = True
+        answers = queue.Queue()
+
+        def prompts():  # input() in its own thread; UI Automation stays in this one
+            for k, text in enumerate(CHECKLIST, 1):
+                answers.put(("start", k))
+                print("\n>>> Step %d of %d: %s\n    Enter when done, s+Enter to skip: "
+                      % (k, len(CHECKLIST), text), end="", flush=True)
+                try:
+                    a = input().strip().lower()
+                except EOFError:
+                    a = "s"
+                answers.put(("skip" if a.startswith("s") else "done", k))
+            answers.put(("end", 0))
+        threading.Thread(target=prompts, daemon=True).start()
+        state = {"end": None}
+
+        def stop(wt):
+            while not answers.empty():
+                what, k = answers.get()
+                if what == "start":
+                    wt.step = k
+                    wt.step_names[k] = CHECKLIST[k - 1]
+                    wt.log("=== STEP %d START: %s" % (k, CHECKLIST[k - 1]), console=False)
+                elif what in ("done", "skip"):
+                    wt.log("=== STEP %d %s" % (k, "DONE" if what == "done" else "SKIPPED"),
+                           console=False)
+                    if what == "skip":
+                        wt.step_names[k] += " (skipped)"
+                else:
+                    state["end"] = time.time() + 3  # a last few reads after the last step
+            return state["end"] is not None and time.time() > state["end"]
         try:
-            run_watch(c, w, args.seconds, args.every)
+            run_watch(c, w, args.seconds, args.every, stop=stop, beat=15.0)
         except KeyboardInterrupt:
             c.say("stopped with Ctrl+C")
+        c.say("Steps done: %d of %d" % (sum(1 for k in w.step_names if k and "(skipped)"
+                                             not in w.step_names[k]), len(CHECKLIST)))
     c.finish([""] + w.summary())
 
 
@@ -1318,8 +1394,10 @@ def main(argv=None):
     p.add_argument("--count", type=int, default=1, help="how many reads")
     p = common(sub.add_parser("discover", help="every control and value (read only)"))
     p.add_argument("--reveal", action="store_true", help="also expand collapsed groups")
-    p = common(sub.add_parser("watch", help="log every change of state (read only)"))
-    p.add_argument("--seconds", type=float, default=300)
+    p = common(sub.add_parser("watch", help="log every change of state, guided step by step "
+                                         "(read only)"))
+    p.add_argument("--seconds", type=float, default=1800, help="longest watch (default 30 min)")
+    p.add_argument("--free", action="store_true", help="no steps: just watch for --seconds")
     p = common(sub.add_parser("action", help="press one whitelisted control, log what changes"))
     p.add_argument("name", choices=sorted(ACTIONS))
     p.add_argument("--save-dir", help="the Auto Save folder, to see the file appear")

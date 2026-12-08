@@ -12,7 +12,7 @@ controls carry automation IDs); whether that is enough for a translator is what 
 
 | Phase | What | State |
 |---|---|---|
-| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | round 1 done (2026-12-08); probe 2026.12.08.2 for round 2 |
+| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | round 1 done (2026-12-08); probe 2026.12.08.3 for round 2 |
 
 ## What round 1 found (DSX-BSW 1.2.5.46, Python 3.14, session 1 Console)
 
@@ -46,7 +46,7 @@ command prints its progress; Ctrl+C ends any of them and still writes the result
 | D0 | `session` (over SSH from another computer) | Can an SSH session reach DSX-BSW's UI |
 | D1 | `read` (`--every 2 --count 30` to follow changes) | The instrument's state as the UI shows it, in seconds |
 | D2 | `discover --reveal` | Every control and value, also inside every collapsed group (collapsed again after) |
-| D3 | `watch --seconds 600` | Which controls change when a person changes zoom, Z, XY, light, exposure, live |
+| D3 | `watch` (guided: one step at a time, Enter when done) | Which controls change for each step: zoom, Z, AF, XY, method, light, exposure, live, capture |
 | D4 | `action live` / `action snap --save-dir DIR` / `action af` | One whitelisted press each: what changes, the saved file |
 | D5 | `dsxfile FILE.dsx` | The `.dsx` file's TIFF tags and XML metadata (any OS) |
 
