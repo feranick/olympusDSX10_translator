@@ -12,7 +12,7 @@ controls carry automation IDs); whether that is enough for a translator is what 
 
 | Phase | What | State |
 |---|---|---|
-| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1 and 2 done, SSH answered (2026-12-08); open: setting values, the Live switch |
+| 0 | Discovery: what can be read, what can be pressed, and from where (`tools/probe_dsx.py`) | rounds 1-3 done, SSH answered (2026-12-08); round 4 (probe 2026.12.08.7): the Live toggle, Auto save, a Z step |
 
 ## What round 1 found (DSX-BSW 1.2.5.46, Python 3.14, session 1 Console)
 
@@ -69,8 +69,28 @@ runs (started at logon), and what SSH starts (the MCP server) talks to it over a
 should be the PC's console session: a disconnected or minimized Remote Desktop session stops drawing its desktop.
 
 Also seen: the PC's OpenSSH server (a newer one, `sshd-session`) runs commands (`ssh -T ... "cmd"`) but fails to
-start an interactive shell ("shell request failed on channel 0"), which a translator does not need; port 22 is
-not reachable from the Mac yet (the connection hangs: firewall profile or network, to sort out).
+start an interactive shell ("shell request failed on channel 0"), which a translator does not need. It installed
+no firewall rule: port 22 opened with `New-NetFirewallRule -Name sshd-any -Direction Inbound -Protocol TCP
+-LocalPort 22 -Action Allow -Profile Any`. The key of an administrator account goes in
+`C:\ProgramData\ssh\administrators_authorized_keys` (`icacls ... /inheritance:r /grant "Administrators:F" /grant
+"SYSTEM:F"`). From the Mac: `ssh -T -x <user>@brkrspc-dsx.mit.edu "<command>"` (`-x`: Windows refuses X11).
+
+## What round 3 found (probe 2026.12.08.5)
+
+- **Setting values works.** `RangeValuePattern.SetValue` on a slider takes effect, reads back, and puts back:
+  - brightness `sldBrightnessUprightHighMagBFCoaxial` 10000 -> 5000 (label 5000; AUTO exposure answered,
+    21 -> 40 ms) and back;
+  - zoom `sldOverall` (positions 0-15) 0 -> 2: the zoom moved (x1.4, view 4373 um, label 82) and back;
+  - exposure: AUTO (`tglbAutoExposure...`, TogglePattern) off, `sldExposure...` 149 -> 74 (3.57 ms; the
+    slider is not linear in ms) and back, AUTO on again.
+  Each run ended with the state as before.
+- **Live** is the menu bar's LIVE button, a toggle (TogglePattern, `on` while live): it has no Invoke, so
+  the probe refused it; 2026.12.08.7 toggles it.
+- **Auto save** is in the UI: "Enable auto save" (CheckBox, Toggle), `txtAutoSaveFolder`,
+  `txtAutoSaveFileName`, `txtAutoSaveFileCounter` (ValuePattern, settable once the box is ticked). It was
+  off (it was on in round 1, before DSX-BSW restarted): a translator sets it itself before capturing.
+- **Z fine steps** (`btnFarSampleDetailMove`, `btnNearSampleDetailMove`) were off screen; the coarse ones
+  (`btnFarSampleRoughMove`, `btnNearSampleRoughMove`) and `btnContinuousMoveUp/Down` were on screen.
 
 ## The discovery probe
 
@@ -88,12 +108,12 @@ command prints its progress; Ctrl+C ends any of them and still writes the result
 | D5 | `set brightness` / `set zoom` / `set exposure` | Setting a slider through UI Automation: read back, then put back |
 | D6 | `dsxfile FILE.dsx` | The `.dsx` file's TIFF tags and XML metadata (any OS) |
 
-Round 3 (probe 2026.12.08.5): `session` over SSH; `action live` twice (the menu's LIVE button now);
-`action snap --save-dir "<Auto Save folder, full path>"`; `set brightness`, `set zoom`, `set exposure`;
-`action zfar`.
+Round 4 (probe 2026.12.08.7): `action live` twice (the LIVE toggle); `autosave <folder> <name>`; `action snap`
+(the file goes to the Auto save folder); `action zfar` (or `zfar_coarse` if the fine button is off screen).
 
-Only `action` and `set` change anything. `action` presses only `btnAcquisitionSnapStart`, `btnFocusMenuAF`,
-`btnFarSampleDetailMove` or the menu's LIVE button; `set` moves only the brightness, zoom or exposure slider (and
+Only `action`, `set` and `autosave` change anything. `action` presses only `btnAcquisitionSnapStart`, `btnFocusMenuAF`,
+`btnFarSampleDetailMove`, `btnFarSampleRoughMove` or the menu's LIVE toggle; `autosave` sets only the Auto save
+box, folder and file name; `set` moves only the brightness, zoom or exposure slider (and
 the AUTO exposure toggle), then puts them back. Each asks for a typed word first and needs exactly one enabled
 on-screen target. `--reveal` expands groups
 (WPF expanders) and nothing else.

@@ -24,23 +24,29 @@ writes the results. Results go to ~/dsx_probe/<time>_<command>/, zipped beside i
   watch [--free]             Guides you through a checklist, one step at a time (Enter when
                              each is done), and logs every change of readable state under
                              its step. Read only. --free: no steps, just watch --seconds.
-  action snap|af|live|zfar   Presses ONE whitelisted control after you type its name, then logs
-        [--save-dir DIR]     what changes, new windows and new files in DIR (the Auto Save
-                             folder, full path); snap stops once the file is written. live is
-                             the menu bar's LIVE button; zfar one fine Z step away from the sample.
+  action snap|af|live|zfar|zfar_coarse
+        [--save-dir DIR]     Presses ONE whitelisted control after you type its name, then logs
+                             what changes, new windows and new files (in DIR, or the Auto save
+                             folder when Auto save is on); snap stops once the file is written
+                             or the capture ends. live: the menu bar's LIVE toggle. zfar /
+                             zfar_coarse: one fine / coarse Z step away from the sample.
+  autosave FOLDER NAME | --off
+                             Turns DSX-BSW's Auto save on with that folder and file name (or
+                             off), and reads them back.
   set brightness|zoom|exposure [VALUE] [--keep]
                              Sets ONE whitelisted slider through UI Automation (exposure: AUTO
                              off first), reads back the slider, its label and the state, then
                              puts the value (and AUTO) back and compares the state with before.
   dsxfile PATH               Structure and metadata of a saved .dsx file (TIFF tags, XML).
 
-Round 3 at the DSX PC (DSX-BSW in its normal mode, not minimized; send back the zips):
-  R0  over SSH from the Mac:  ssh <user>@<pc> "python C:\\Users\\<user>\\probe_dsx.py session"
-  R1  python probe_dsx.py action live        (twice: off, then on; watch the live image)
-  R2  python probe_dsx.py action snap --save-dir "<Auto Save folder, full path>"
-  R3  python probe_dsx.py set brightness ;  set zoom ;  set exposure
-  R4  python probe_dsx.py action zfar        (watch which way Z moves)
-Earlier rounds: session, read, discover --reveal, watch (guided), action af.
+Round 4 at the DSX PC (DSX-BSW in its normal mode, not minimized; send back the zips):
+  T1  python probe_dsx.py action live        (twice: off, then on; watch the live image)
+  T2  mkdir C:\\Users\\<user>\\dsx_images
+      python probe_dsx.py autosave C:\\Users\\<user>\\dsx_images probe
+  T3  python probe_dsx.py action snap         (the file goes to the Auto save folder)
+  T4  python probe_dsx.py action zfar         (if refused: action zfar_coarse; watch which way Z moves)
+Earlier rounds: session (also over SSH), read, discover --reveal, watch (guided), action af,
+set brightness|zoom|exposure.
 """
 
 import argparse
@@ -62,7 +68,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "2026.12.08.5"
+VERSION = "2026.12.08.7"
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
 
@@ -75,6 +81,8 @@ ACTIONS = {
              "(starts or stops the live view)", "seconds": 15},
     "zfar": {"aid": "btnFarSampleDetailMove", "what": "Z: one fine step with the button "
              "'away from the sample' (btnFarSampleDetailMove): MOVES Z", "seconds": 15},
+    "zfar_coarse": {"aid": "btnFarSampleRoughMove", "what": "Z: one COARSE step with the button "
+                    "'away from the sample' (btnFarSampleRoughMove): MOVES Z", "seconds": 20},
 }
 
 # The only sliders `set` will move, and how to find their labels and AUTO toggles.
@@ -883,6 +891,21 @@ def extract_state(recs):
             busy.append(aid)
     st.update({"selected": radios, "toggles": toggles, "labels": labels,
                "combos": combos, "sliders": sliders, "cancel_buttons_on_screen": busy})
+    au = {}
+    for r in recs:  # on screen or not: the Auto save panel is usually collapsed
+        a = r.get("automation_id") or ""
+        if r.get("type") == "CheckBox" and r.get("name") == "Enable auto save":
+            au["on"] = r.get("toggle") == "on"
+        elif a == "txtAutoSaveFolder":
+            au["folder"] = r.get("value")
+        elif a == "txtAutoSaveFileName":
+            au["name"] = r.get("value")
+        elif a == "txtAutoSaveFileCounter":
+            au["counter"] = r.get("value")
+        elif a == "btnMenuLive" and r["parent"] >= 0 and "toggle" in recs[r["parent"]]:
+            st["live"] = recs[r["parent"]]["toggle"] == "on"
+    if au:
+        st["autosave"] = au
     return st
 
 
@@ -902,7 +925,12 @@ def state_line(st):
                 st.get("zoom"), lab.get("lblOverallValue"), "/".join(o.replace(" ", "") for o in obs),
                 ",".join(bri), ",".join(exp), ",".join(auto), ",".join(iso), "/".join(mode),
                 " | BUSY " + ",".join(st["cancel_buttons_on_screen"])
-                if st.get("cancel_buttons_on_screen") else ""))
+                if st.get("cancel_buttons_on_screen") else "")
+            + " | live %s | autosave %s" % (
+                {True: "on", False: "off"}.get(st.get("live"), "?"),
+                ("on -> %s\\%s" % ((st.get("autosave") or {}).get("folder"),
+                                    (st.get("autosave") or {}).get("name")))
+                if (st.get("autosave") or {}).get("on") else "off"))
 
 
 def flat(d, prefix=""):
@@ -1327,7 +1355,7 @@ def cmd_action(args):
     else:
         inst = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == spec["aid"]]
     ok = [(e, r) for e, r in inst if r.get("enabled") and not r.get("offscreen")
-          and "Invoke" in r.get("patterns", [])]
+          and {"Invoke", "Toggle"} & set(r.get("patterns", []))]
     for _, r in inst:
         c.say("  instance %s enabled %s offscreen %s rect %s" % (
             label(r), r.get("enabled"), r.get("offscreen"), r.get("rect")))
@@ -1336,6 +1364,14 @@ def cmd_action(args):
               % (len(ok), spec.get("aid") or "the Button of " + spec["child_aid"]))
         return c.finish()
     save_dir = Path(args.save_dir) if args.save_dir else None
+    autosave = st.get("autosave") or {}
+    if not save_dir and spec.get("until_file") and autosave.get("on") and autosave.get("folder"):
+        save_dir = Path(autosave["folder"])
+        c.say("Auto save is on: %s, file name %s, counter %s" % (
+            autosave["folder"], autosave.get("name"), autosave.get("counter")))
+    elif spec.get("until_file") and not save_dir:
+        c.say("Auto save is off and no --save-dir: the image stays in DSX-BSW (not saved); the "
+              "probe stops when the capture's Cancel button goes away.")
     before = {}
     if save_dir:
         if not save_dir.is_dir():
@@ -1355,16 +1391,31 @@ def cmd_action(args):
     with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
         w = Watcher(c, logf, 0)
         w.baseline()  # before the press, so every change after it is seen
-        target = ok[0][0]
+        target, trec = ok[0]
+        how = "Invoke" if "Invoke" in trec.get("patterns", []) else "Toggle"
         w.t0 = time.time()
-        c.uia.pattern(target, "Invoke").Invoke()
-        c.say("pressed at %s (Invoke returned after %.2f s); watching up to %.0f s%s" % (
-            now(), time.time() - w.t0, seconds,
-            ", until the file is written" if spec.get("until_file") and save_dir else ""))
+        if how == "Invoke":
+            c.uia.pattern(target, "Invoke").Invoke()
+        else:
+            c.uia.pattern(target, "Toggle").Toggle()
+        c.say("pressed (%s) at %s, returned after %.2f s; watching up to %.0f s%s" % (
+            how, now(), time.time() - w.t0, seconds,
+            ", until the file is written" if spec.get("until_file") and save_dir else
+            ", until the capture ends" if spec.get("until_file") else ""))
+        busy = {"seen": None, "gone": None}
 
         def stop(wt):
             if not save_dir:
-                return False
+                if not spec.get("until_file"):
+                    return False
+                on = light_rec(wt, "btnAcquisitionSnapCancel") is not None
+                if on and busy["seen"] is None:
+                    busy["seen"] = time.time()
+                    wt.log("capture running (Cancel on screen)")
+                if busy["seen"] and not on and busy["gone"] is None:
+                    busy["gone"] = time.time()
+                    wt.log("capture ended (Cancel gone) %.1f s after the press" % (busy["gone"] - wt.t0))
+                return bool(busy["gone"] and time.time() - busy["gone"] > 5)
             for p in save_dir.rglob("*"):
                 if not p.is_file():
                     continue
@@ -1543,6 +1594,77 @@ def cmd_set(args):
     c.finish([""] + w.summary())
 
 
+def cmd_autosave(args):
+    """Turns DSX-BSW's Auto save on (or off with --off) and sets its folder and file name."""
+    c = Ctx(args, "autosave")
+    if not c.uia:
+        return c.finish()
+    recs, elems = c.snap()
+    write_tree(c.out, "before", recs)
+    st0 = extract_state(recs)
+    c.say("before: autosave %s" % json.dumps(st0.get("autosave"), ensure_ascii=False))
+    pick = lambda f: [(e, r) for e, r in zip(elems, recs) if f(r)]
+    box = pick(lambda r: r.get("type") == "CheckBox" and r.get("name") == "Enable auto save"
+               and "Toggle" in r.get("patterns", []))
+    folder = pick(lambda r: r.get("automation_id") == "txtAutoSaveFolder" and "Value" in r.get("patterns", []))
+    name = pick(lambda r: r.get("automation_id") == "txtAutoSaveFileName" and "Value" in r.get("patterns", []))
+    if len(box) != 1 or len(folder) != 1 or len(name) != 1:
+        c.say("REFUSED: found %d 'Enable auto save' boxes, %d folder and %d file name fields; "
+              "exactly one of each is needed" % (len(box), len(folder), len(name)))
+        return c.finish()
+    want_on = not args.off
+    if want_on:
+        if not args.folder:
+            c.say("REFUSED: give the folder (and a file name): autosave \"C:\\...\\images\" test")
+            return c.finish()
+        if not Path(args.folder).is_dir():
+            c.say("REFUSED: %s is not a folder on this PC (make it first)" % args.folder)
+            return c.finish()
+    is_on = box[0][1].get("toggle") == "on"
+    what = ("turn Auto save %s and set folder %s, file name %s" % (
+        "on" if not is_on else "(already on)", args.folder, args.name) if want_on
+        else "turn Auto save off" if is_on else "nothing (Auto save is already off)")
+    if not confirm("About to %s in DSX-BSW." % what, "autosave", args.yes):
+        c.say("not confirmed: nothing changed")
+        return c.finish()
+    res = {"before": st0.get("autosave")}
+    try:
+        if is_on != want_on:
+            c.uia.pattern(box[0][0], "Toggle").Toggle()
+            c.say("Enable auto save toggled")
+            time.sleep(1.0)
+        if want_on:
+            for (e, r), val in ((folder[0], str(Path(args.folder))), (name[0], args.name)):
+                for attempt in range(10):  # the fields are enabled once the box is ticked
+                    try:
+                        c.uia.pattern(e, "Value").SetValue(val)
+                        break
+                    except Exception as ex:
+                        err = str(ex)[:120]
+                        time.sleep(0.5)
+                else:
+                    c.say("could not set %s: %s" % (r.get("automation_id"), err))
+                    res["error_" + r.get("automation_id")] = err
+                    continue
+                c.say("set %s = %s" % (r.get("automation_id"), val))
+    except Exception as ex:
+        c.say("ERROR: %s" % str(ex)[:200])
+        res["error"] = str(ex)[:200]
+    time.sleep(1.0)
+    recs2, _ = c.snap(what="reading back")
+    write_tree(c.out, "after", recs2)
+    au = extract_state(recs2).get("autosave") or {}
+    res["after"] = au
+    ok = (au.get("on") == want_on and (not want_on or (
+        os.path.normcase(str(au.get("folder") or "")) == os.path.normcase(str(Path(args.folder)))
+        and au.get("name") == args.name)))
+    res["ok"] = ok
+    c.say("after:  autosave %s -> %s" % (json.dumps(au, ensure_ascii=False),
+                                        "as asked" if ok else "NOT as asked"))
+    write_json(c.out / "autosave.json", res)
+    c.finish()
+
+
 def cmd_dsxfile(args):
     out = make_out("dsxfile", args.out)
     info = inspect_dsx(args.path, out)
@@ -1582,6 +1704,10 @@ def main(argv=None):
     p.add_argument("value", nargs="?", type=float, help="slider value (default: a nearby one)")
     p.add_argument("--keep", action="store_true", help="leave the new value (default: put back)")
     p.add_argument("--seconds", type=float, default=15, help="longest wait for each change")
+    p = common(sub.add_parser("autosave", help="turn Auto save on with a folder and file name"))
+    p.add_argument("folder", nargs="?", help="an existing folder on this PC")
+    p.add_argument("name", nargs="?", default="dsx", help="file name (default dsx)")
+    p.add_argument("--off", action="store_true", help="turn Auto save off")
     p = sub.add_parser("dsxfile", help="metadata of a saved .dsx file (any OS)")
     p.add_argument("path")
     p.add_argument("--out")
@@ -1590,7 +1716,8 @@ def main(argv=None):
         sys.exit("%s needs Windows (dsxfile runs anywhere)" % args.cmd)
     try:
         {"session": cmd_session, "read": cmd_read, "discover": cmd_discover, "watch": cmd_watch,
-         "action": cmd_action, "set": cmd_set, "dsxfile": cmd_dsxfile}[args.cmd](args)
+         "action": cmd_action, "set": cmd_set, "autosave": cmd_autosave,
+         "dsxfile": cmd_dsxfile}[args.cmd](args)
     except KeyboardInterrupt:
         if CURRENT and not CURRENT[-1].finished:
             CURRENT[-1].finish(["", "stopped with Ctrl+C"])
