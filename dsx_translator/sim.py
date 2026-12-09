@@ -182,6 +182,11 @@ class SimBackend:
         self.combo3d = combo
         self._add(combo, "ListItem", "lblCombItemCurrentPos", "Set at current pos.", patterns=["SelectionItem"])
         self._add(combo, "ListItem", "lblCombItemCenterBase", "Set at center pos.", patterns=["SelectionItem"])
+        # G6 with .13: once opened, the list's items are in the tree twice, under the list and in its pop-up window
+        self.popup3d = self._add(0, "Window", "", "", patterns=[])
+        self.popup_items = [self._add(self.popup3d, "ListItem", a, n, patterns=["SelectionItem"])
+                            for a, n in (("lblCombItemCurrentPos", "Set at current pos."),
+                                         ("lblCombItemCenterBase", "Set at center pos."))]
 
     def pitch3d(self) -> float:
         """The 3D pitch DSX-BSW picks (round 8 and G1: Fast 483.426 um at x1.0, 275.756 at x1.4, 142.024 at x2.5;
@@ -256,6 +261,8 @@ class SimBackend:
         for aid, v in self.BASE3D.items():
             self._set(aid, enabled=self.m.combo3d_open or v == self.m.base3d)
         self.tree[self.combo3d]["expand"] = "expanded" if self.m.combo3d_open else "collapsed"
+        for i in [self.popup3d, *self.popup_items]:
+            self.tree[i]["offscreen"] = not self.m.combo3d_open
         self.tree[self.range_edit]["value"] = self.m.pending.get("__range3d", f"{self.m.range3d:g}")
         start, end = self.span3d()
         pitch = self.pitch3d()
@@ -358,7 +365,8 @@ class SimBackend:
                 hide.add(i)
             elif self.tab_range in self.anc[i] and "range" not in self.m.built3d:
                 hide.add(i)
-            elif self.combo3d in self.anc[i] and "combo" not in self.m.built3d:
+            elif (self.combo3d in self.anc[i] or i == self.popup3d or self.popup3d in self.anc[i]) \
+                    and "combo" not in self.m.built3d:
                 hide.add(i)              # G6 with .12: a list's items exist once it was opened (after a restart)
         return hide
 

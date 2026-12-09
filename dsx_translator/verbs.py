@@ -711,15 +711,28 @@ def _base_list(ctx: Ctx, timeout: float = 10) -> bool:
     return True
 
 
+def _base_item(ctx: Ctx, aid: str) -> int:
+    """The base list's item: once the list was opened, Windows shows each item twice, under the list and in its
+    drop-down's own pop-up (G6 with .13, 2026-12-09: "lblCombItemCenterBase: 2 in the tree"). The one under the Range
+    tab's list; else the one on screen and enabled; exactly one, or ControlError."""
+    hits = C.find(ctx.recs, aid=aid, on_screen=False)
+    if len(hits) > 1:
+        combo = C.range_combo(ctx.recs)
+        own = [i for i in hits if combo is not None and combo in C.ancestors(ctx.recs, i)]
+        live = [i for i in hits if ctx.recs[i].get("enabled") and not ctx.recs[i].get("offscreen")]
+        hits = own if len(own) == 1 else live
+    if len(hits) != 1:
+        raise C.ControlError(f"{aid}: {len(hits)} in the tree; exactly one is needed (under the 3D base list, or on "
+                             "screen and enabled)")
+    return hits[0]
+
+
 def _select_in_list(ctx: Ctx, aid: str, timeout: float = 5) -> bool:
     """An item of the Range tab's base list (current / center) selected. With the list closed, DSX-BSW greys the
     item not selected (G3/G6, 2026-12-09: "lblCombItemCenterBase: 0 matching controls enabled" with "current"
     selected; G1 had passed with "center" already selected): the list is opened, the item selected once enabled,
     the list closed. False when it already was."""
-    hits = C.find(ctx.recs, aid=aid, on_screen=False)
-    if len(hits) != 1:
-        raise C.ControlError(f"{aid}: {len(hits)} in the tree; exactly one is needed")
-    i = hits[0]
+    i = _base_item(ctx, aid)
     r = ctx.refresh(i)                  # as it is now: the last read may have been taken with the list open
     if r.get("selected"):
         return False
