@@ -86,7 +86,7 @@ Before: the installer workflow for 2026.12.09.7 passed and `dsxt-setup-2026.12.0
 | H4 (passed .8, STOP from the small STOP window: DSX-BSW covered the session window; .9 keeps it on top) | The Mac's Claude app with `dsxt-mcp` over SSH: "what is the microscope set to?", then a series of 5 images (interval 20 s) | the status; in the window the Request row (id, running, its stage) and the last steps; STOP stops it between steps, DSX-BSW put back |
 | H5 (passed .8) | Minimize DSX-BSW | the DSX-BSW row says MINIMIZED within ~2 s; restore it |
 | H6 (passed .8) | The setup again (same version) with the Claude app open and the session running | the update finishes without quitting the Claude app; the session window closes (its heartbeat stopped); start the session again, reconnect the dsxt connector in the app, H4's status works |
-| H7 | End session with a request running | asks first; Yes stops the request (put back) and the bridge (`dsxt bridge status`: stopped) |
+| H7 (.8: asked first and stopped, but the bridge ended before the put-back: Auto save left on; fixed in .10, again with .10) | End session with a request running | asks first; Yes: "stopping: DSX-BSW is being put back"; the study stopped with every put-back ok (`restored`); then the window closes and `dsxt bridge status` says stopped |
 | H8 | Quit the Claude app on the Mac; ~10 s later at the PC: `Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='dsxt-mcp.exe'" \| Select ProcessId, CommandLine` | no dsxt-mcp left (before .8 each connection left one) |
 
 ## The installer (2026.12.08.34)

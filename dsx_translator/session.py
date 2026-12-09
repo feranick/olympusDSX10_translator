@@ -131,6 +131,11 @@ class Session:
     def stop(self, timeout: float = 5) -> bool:
         return self.bridge.stop_and_wait(timeout) if self.bridge else True
 
+    def stop_when_free(self, timeout: float = bridge.RESTORE_WAIT_S) -> bool:
+        """The installer's request to end: a running request (it took that as STOP) puts DSX-BSW back first."""
+        bridge.wait_for_request(timeout)
+        return self.stop()
+
     def raise_asked(self) -> bool:
         p = self.folder / RAISE
         if p.exists():
@@ -179,14 +184,30 @@ def _window(s: Session, minimized: bool, close_after: float | None) -> int:
         if rq.get("folder"):
             requests.cancel(Path(rq["folder"]), "the session window at the PC")
 
-    def end():
-        if state["request"] and not messagebox.askyesno(
-                "dsxt session", f"Request {state['request']['request']} is running. Stop it and end the session?"):
+    ending = {"t0": None}
+
+    def finish():
+        """After STOP: the request puts DSX-BSW back through this bridge, then lets the instrument go; then the
+        bridge stops (H7, 2026-12-09: stopping it at once left Auto save on and live view off)."""
+        if bridge.request_running() and time.time() - ending["t0"] < bridge.RESTORE_WAIT_S:
+            root.after(500, finish)
             return
-        if state["request"]:
-            stop_request()
         s.stop()
         root.destroy()
+
+    def end():
+        if ending["t0"]:
+            return
+        if state["request"] and not messagebox.askyesno(
+                "dsxt session", f"Request {state['request']['request']} is running. Stop it and end the session? "
+                "DSX-BSW is put back first."):
+            return
+        ending["t0"] = time.time()
+        if state["request"] or bridge.request_running():
+            stop_request()
+            vals["Request"].config(text="stopping: DSX-BSW is being put back, then the session ends")
+            stop_btn.config(state="disabled")
+        finish()
 
     stop_btn = tk.Button(bar, text="STOP the request", fg="white", bg="#b00020", activebackground="#d0002a",
                          font=("Segoe UI", 10, "bold"), command=stop_request, state="disabled")
@@ -209,7 +230,9 @@ def _window(s: Session, minimized: bool, close_after: float | None) -> int:
         for label, text in lines(snap):
             vals[label].config(text=text)
         log.config(text="\n".join(snap["log"]) or "(none yet)")
-        stop_btn.config(state="normal" if snap["request"] else "disabled")
+        stop_btn.config(state="normal" if snap["request"] and not ending["t0"] else "disabled")
+        if ending["t0"] and snap["request"]:
+            vals["Request"].config(text="stopping: DSX-BSW is being put back, then the session ends")
         if s.raise_asked():
             root.deiconify()
             root.lift()
@@ -242,7 +265,7 @@ def main(sim: bool | None = None, minimized: bool = False, close_after: float | 
     if not s.start():
         _tell(f"The bridge did not start: {s.error}")
         return 1
-    lifecycle.watch_exit(on_exit=s.stop)            # the installer's request to end: stopped, then the process ends
+    lifecycle.watch_exit(on_exit=s.stop_when_free)  # the installer's request: a running request put back first
     try:
         return _window(s, minimized, close_after)
     except Exception as ex:  # noqa: BLE001  (no Tk: the bridge serves without a window, as `dsxt bridge`)

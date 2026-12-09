@@ -270,6 +270,36 @@ class Bridge:
         return self.stopped.wait(timeout)
 
 
+RESTORE_WAIT_S = 50.0           # the setup's end script gives running requests 60 s
+
+
+def request_running() -> dict | None:
+    """The request holding the instrument, its runner alive: it still needs the bridge (a stopped request puts
+    DSX-BSW back through it before it lets the instrument go)."""
+    from . import lock
+    h = lock.holder() or {}
+    return h if h.get("request") and lock.pid_alive(h.get("pid")) else None
+
+
+def wait_for_request(timeout: float = RESTORE_WAIT_S, poll: float = 0.5) -> bool:
+    """Wait while a request holds the instrument (True: none any more). Before the bridge stops for the setup or
+    for End session: H7, 2026-12-09, ended the bridge right after STOP and the request could not put Auto save
+    and live view back."""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if not request_running():
+            return True
+        time.sleep(poll)
+    return not request_running()
+
+
+def end_when_free(b: "Bridge", timeout: float = RESTORE_WAIT_S) -> None:
+    """The setup's request to end (lifecycle): a running request sees it as STOP and puts DSX-BSW back through
+    this bridge first; then the bridge stops (its heartbeat says stopped)."""
+    wait_for_request(timeout)
+    b.stop_and_wait()
+
+
 def make_backend(sim: bool | None = None):
     if sim is None:
         sim = config.simulated()
@@ -291,7 +321,7 @@ def main_serve(sim: bool | None = None, folder: Path | None = None) -> int:
     print(f"DSX-BSW: {hb['dsx'].get('why')}")
     print("Ctrl+C stops it.")
     from . import lifecycle
-    lifecycle.watch_exit(on_exit=b.stop_and_wait)        # the setup's request to end: the heartbeat says stopped
+    lifecycle.watch_exit(on_exit=lambda: end_when_free(b))   # after a running request put DSX-BSW back
     try:
         b.serve()
     except KeyboardInterrupt:

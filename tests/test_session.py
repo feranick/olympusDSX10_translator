@@ -76,3 +76,22 @@ def test_always_on_top_is_on_until_turned_off(tmp_path):
     assert not session.Session(sim=True, folder=tmp_path / "b").on_top()
     s.set_on_top(True)
     assert s.on_top()
+
+
+def test_a_stopped_request_puts_dsx_bsw_back_before_the_bridge_ends(sim_bridge):
+    """H7 (2026-12-09): End session stopped the request and the bridge at once; the request could not put Auto save
+    and live view back. Now the bridge stays until the request has let the instrument go."""
+    r = api.run_studies({"s": {"kind": "series", "series": {"count": 5, "interval_s": 3}}}, wait_s=0, inline=False)
+    for _ in range(200):
+        if bridge.request_running():
+            break
+        time.sleep(0.05)
+    assert bridge.request_running()
+    time.sleep(1.5)                                  # a first capture, Auto save turned on
+    api.cancel(r["request"])
+    assert bridge.wait_for_request(60)               # what End session and the setup's end now wait for
+    sim_bridge.stop_and_wait(5)
+    st = api.study_status(r["request"], wait_s=5)
+    assert st["state"] == "stopped"
+    assert st.get("restored") and all(x.get("ok", True) for x in st["restored"] if isinstance(x, dict)), st.get(
+        "restored")
