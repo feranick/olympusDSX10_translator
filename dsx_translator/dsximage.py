@@ -146,7 +146,8 @@ def height_stats(h: np.ndarray, top_um: float | None = None) -> dict:
     """Heights in um: the robust span (1st to 99th percentile) and the extremes; with top_um (the 16-bit maximum
     in um), the fraction of the map there: no height found (G1 Fast, 2026-12-09: all of it)."""
     p1, p50, p99 = np.percentile(h, [1, 50, 99])
-    extra = {"at_top": round(float((h >= top_um * (1 - 1e-6)).mean()), 4)} if top_um else {}
+    # no_height: the share at the 16-bit maximum, where DSX-BSW found no height (not the top slice: G6, 2026-12-09)
+    extra = {"no_height": round(float((h >= top_um * (1 - 1e-6)).mean()), 4)} if top_um else {}
     return {"min_um": round(float(h.min()), 2), "p1_um": round(float(p1), 2), "median_um": round(float(p50), 2),
             "p99_um": round(float(p99), 2), "max_um": round(float(h.max()), 2), "span_um": round(float(p99 - p1), 2),
             "mean_um": round(float(h.mean()), 2), **extra}

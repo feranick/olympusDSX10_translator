@@ -139,8 +139,8 @@ def test_minimized_during_the_request_is_said_and_the_put_back_still_happens(sim
 
 def test_a_height_map_at_its_maximum_is_flagged():
     h = np.full((50, 50), 65535 * 0.0126)
-    assert dsximage.height_stats(h, top_um=65535 * 0.0126)["at_top"] == 1.0
-    assert dsximage.height_stats(h * 0.5, top_um=65535 * 0.0126)["at_top"] == 0.0
+    assert dsximage.height_stats(h, top_um=65535 * 0.0126)["no_height"] == 1.0
+    assert dsximage.height_stats(h * 0.5, top_um=65535 * 0.0126)["no_height"] == 0.0
 
 
 def test_an_image_when_dsx_bsw_was_left_in_3d(sim_bridge):
@@ -159,3 +159,30 @@ def test_an_image_in_2d_costs_no_extra_change(sim_bridge):
     r = api.run_studies({"i": {"kind": "image"}}, wait_s=2, inline=True)
     s = api.study_status(r["request"], wait_s=60)
     assert s["results"]["i"]["reliable"] and not any(x["what"] == "3D selected" for x in s["restored"])
+
+
+def test_g6_findings(sim_bridge, tmp_path):
+    """G6 (2026-12-09): the 3D image's saturation checked, few slices warned, the height map reachable."""
+    from dsx_translator import api, requests
+    r = api.run_studies({"g": {"kind": "efi", "efi": {"range_um": 600, "mode": "fast"}, "images": True}}, wait_s=0,
+                        inline=False)
+    st = api.study_status(r["request"], wait_s=5)
+    while st.get("awaiting_confirmation") is None and st["state"] not in ("finished", "failed", "stopped"):
+        st = api.study_status(r["request"], wait_s=5)
+    if st.get("awaiting_confirmation"):
+        api.confirm(r["request"], "yes", by="test")
+    for _ in range(60):
+        st = api.study_status(r["request"], wait_s=5)
+        if st["state"] in ("finished", "failed", "stopped"):
+            break
+    raw = requests.result(requests.find(r["request"]), "g")
+    res = api._summary(raw)
+    names = {c["name"] for c in raw["checks"]}
+    assert any(n.startswith("file0.saturated") for n in names)
+    e = res["efi"]
+    assert "scan_end_um" in e and "about" in e
+    if e["steps"] < 5:
+        assert any(w.startswith("only") for w in (res.get("warnings") or [])) or "efi.coarse" in names
+    h = api.get_image(r["request"], "g", height=True)
+    assert h["ok"] and h["path"].endswith("_height.png")
+    assert api.get_image(r["request"], "g")["path"].endswith(".png")

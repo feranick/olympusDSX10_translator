@@ -295,14 +295,17 @@ def jobs(n: int = 10) -> dict:
     return {"ok": True, "holder": lock.holder() or None, "requests": rows}
 
 
-def get_image(request: str, study: str, index: int = 0) -> dict:
-    """The PNG of a study's image (index among its captures): its path, for the MCP server to send as an image."""
+def get_image(request: str, study: str, index: int = 0, height: bool = False) -> dict:
+    """The PNG of a study's image (index among its captures), or with height its height map's (efi): its path, for
+    the MCP server to send as an image."""
     f = requests.find(request)
     res = requests.result(f, study) if f else {}
     files = res.get("files") or []
     if not files or index >= len(files):
         return {"ok": False, "errors": [f"no image {index} in {request}/{study} (images: true makes PNGs)"]}
-    png = (files[index].get("png") or {}).get("path")
+    png = (files[index].get("height_png" if height else "png") or {}).get("path")
     if not png or not Path(png).exists():
-        return {"ok": False, "errors": [f"{request}/{study} has no PNG: ask with images: true"]}
+        return {"ok": False, "errors": [f"{request}/{study} has no {'height map ' if height else ''}PNG: "
+                                        + ("only an efi study with images: true has one" if height else
+                                           "ask with images: true")]}
     return {"ok": True, "path": png, "file": files[index]["file"]}

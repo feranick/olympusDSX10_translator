@@ -143,10 +143,10 @@ def jobs() -> dict:
 
 
 @tool
-def get_image(request: str, study: str, index: int = 0):
-    """A study's image (its PNG preview; index among the study's captures) to look at. The study must have asked
-    images: true."""
-    r = api.get_image(request, study, index)
+def get_image(request: str, study: str, index: int = 0, height: bool = False):
+    """A study's image (its PNG preview; index among the study's captures) to look at; height: true for an efi
+    study's height map instead (bright is high). The study must have asked images: true."""
+    r = api.get_image(request, study, index, height)
     if not r.get("ok"):
         raise ToolError("; ".join(r["errors"]))
     with open(r["path"], "rb") as fh:

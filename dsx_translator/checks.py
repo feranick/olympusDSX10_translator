@@ -271,9 +271,14 @@ def efi_file(run, s) -> list[dict]:
     c, e = f["conditions"], s.result.get("efi") or {}
     h = f.get("height") or {}
     out = [_c("efi.height_map", bool(h), "the file has no height map (a 2D file?)")]
-    if h.get("at_top", 0) > 0.5:     # G1 Fast, 2026-12-09: every pixel at the 16-bit maximum, no height found
-        out.append(_warn("efi.height_found", f"{h['at_top']:.0%} of the height map is at its maximum (no height "
-                         "found there): a finer pitch (mode fine) or more relief", at_top=h["at_top"]))
+    none = h.get("no_height", h.get("at_top", 0))
+    if none > 0.5:                   # G1 Fast, 2026-12-09: every pixel at the 16-bit maximum, no height found
+        out.append(_warn("efi.height_found", f"{none:.0%} of the height map has no height (DSX-BSW found none "
+                         "there): a finer pitch (mode fine) or more relief", no_height=none))
+    if e.get("steps") and e["steps"] < 5:          # G6, 2026-12-09: 3 slices, the heights only the slice levels
+        out.append(_warn("efi.coarse", f"only {e['steps']} slices of {e.get('pitch_um')} um: the heights are the "
+                         "slice levels, not a topography; a higher zoom (a finer pitch) or a smaller range_um",
+                         steps=e["steps"], pitch_um=e.get("pitch_um")))
     if c.get("ZSliceTotal") is not None and e.get("steps"):
         out.append(_c("efi.slices", int(c["ZSliceTotal"]) == int(e["steps"]), f"the file records "
                       f"{c['ZSliceTotal']:g} slices, DSX-BSW showed {e['steps']} steps", file=c["ZSliceTotal"],
@@ -296,7 +301,7 @@ CHECKS = {
     "series": [readback, file_conditions, *CAPTURE_CHECKS, series_timing, series_drift, series_brightness],
     "calibration": [readback, *CAPTURE_CHECKS, calibration_lines, calibration_vs_file],
     "measure": [measured],
-    "efi": [readback, efi_plan, efi_written, file_conditions, efi_file, no_dialog, same_process, tutorial_off,
+    "efi": [readback, efi_plan, efi_written, file_conditions, exposure_ok, efi_file, no_dialog, same_process, tutorial_off,
             state_read_after, no_other_change, z_by_others],
 }
 

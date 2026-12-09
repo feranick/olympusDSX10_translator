@@ -311,6 +311,17 @@ def scan_plan_ok(run: Run, s: Study) -> None:
     hi = lo + e["steps"] * e["pitch_um"] if lo is not None and e.get("pitch_um") else e.get("end_um")
     far = max(abs((lo or z) - z), abs((hi or z) - z)) if z is not None else None
     e["travel_um"] = round(far, 1) if far is not None else None
+    # G6, 2026-12-09: three numbers for one scan, each with its meaning
+    e["about"] = {"start_um/end_um": "the range DSX-BSW shows (as asked)",
+                  "scan_end_um": "start + steps x pitch: how the file records the scan's end (ZEndPosition)",
+                  "travel_um": "the farthest Z may go from where it was, by that convention (checked against "
+                               "limits.z_travel_um)",
+                  "heights": "DSX-BSW's own numbers (their origin is DSX-BSW's): differences between points are "
+                             "meaningful, not the values themselves; with few slices they are the slice levels",
+                  "pixel_um": "a 3D file records its own pixel size (G6: 1.7% below the 2D one at the same zoom); "
+                              "measurements on it use it"}
+    if lo is not None and e.get("pitch_um"):
+        e["scan_end_um"] = round(hi, 2)
     if far is not None and lim and far > lim:
         raise StepFailed(f"the 3D scan would take Z {far:.0f} um from where it is ({lo:.0f} to {hi:.0f} um): more "
                          f"than limits.z_travel_um ({lim})")
