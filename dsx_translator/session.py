@@ -159,13 +159,21 @@ class Session:
 
 
 # ---------------------------------------------------------------- the window (Tk)
-def _window(s: Session, minimized: bool, close_after: float | None) -> int:
+def _window(s: Session, minimized: bool, close_after: float | None, until_free: bool = False) -> int:
+    """until_free: after a facility session ended with a request running (facility_session): the window shows the
+    request and STOP and closes by itself once the request has let the instrument go."""
     import tkinter as tk
     from tkinter import messagebox
 
     root = tk.Tk()
-    root.title(f"dsxt session {__version__}" + (" (simulator)" if s.sim else ""))
+    root.title(f"dsxt session {__version__}" + (" (simulator)" if s.sim else "")
+               + (": the session ended, its request runs on" if until_free else ""))
     root.minsize(560, 300)
+    if until_free:          # DSX-BSW fills the screen: the window says itself why it is there (no title bar seen)
+        tk.Label(root, text="The session ended. Its request runs on: dsxt serves it until it has put DSX-BSW back, "
+                            "then this window closes. STOP ends it now (DSX-BSW is put back first).",
+                 font=("Segoe UI", 10, "bold"), fg="#8a4b00", anchor="w", justify="left", wraplength=540,
+                 padx=12, pady=8).pack(fill="x")
     rows, vals = tk.Frame(root, padx=12, pady=10), {}
     rows.pack(fill="x")
     for r, label in enumerate(("Bridge", "DSX-BSW", "Request")):
@@ -241,6 +249,9 @@ def _window(s: Session, minimized: bool, close_after: float | None) -> int:
         if s.thread is not None and not s.thread.is_alive():
             root.destroy()                       # the bridge ended (the installer's request): nothing to show
             return
+        if until_free and not snap["request"] and not bridge.request_running():
+            root.destroy()                       # the request ended and put DSX-BSW back: the bridge can stop
+            return
         root.after(POLL_MS, poll)
 
     if minimized:
@@ -253,6 +264,9 @@ def _window(s: Session, minimized: bool, close_after: float | None) -> int:
 
 
 def main(sim: bool | None = None, minimized: bool = False, close_after: float | None = None) -> int:
+    if config.facility_active() and not close_after:     # a facility PC: labt's session (pairing, policy, the line)
+        from . import facility_session
+        return facility_session.main(sim, minimized)
     s = Session(sim)
     other = s.other()
     if other:

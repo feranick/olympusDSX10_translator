@@ -59,6 +59,21 @@ def _efi(st: dict, parts: list) -> list:
                     ("restore", TIMES["restore"][0] + TIMES["setup_3d"][0])]
 
 
+def images(st: dict) -> int:
+    """How many images a study takes (limits.images_max is per request)."""
+    kind = st.get("kind")
+    if kind == "image":
+        acq = _block(st, "acquire")
+        return acq.get("count", 1) if isinstance(acq.get("count", 1), int) else 1
+    if kind == "series":
+        n = _block(st, "series").get("count")
+        return n if isinstance(n, int) else 2
+    if kind == "calibration":
+        zp = _block(st, "calibration").get("zoom_positions")
+        return len(zp) if isinstance(zp, list) and zp else 1
+    return 1 if kind == "efi" else 0
+
+
 KIND_PARTS = {"efi": _efi, "series": _series, "calibration": _calibration, "measure": _measure}
 
 

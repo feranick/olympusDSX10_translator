@@ -58,11 +58,15 @@ only with the person's own answer, never your own, and only if answer_in lists t
 whenever the person asks; never ask "are you sure" first.
 
 Limits come from the profile a person reviewed; you cannot change them: give the person the command (dsxt profile
-set KEY VALUE). Units: um, ms, s. If the bridge is not running, say what the error says (start it at the instrument
+set KEY VALUE). On a shared facility PC (a session paired through labt-client) the limits are this account's, set by
+the instrument's admin: a refusal says so and whom to ask; never suggest a way around it. Units: um, ms, s. If the bridge is not running, say what the error says (start it at the instrument
 PC, in the desktop session where DSX-BSW runs); do not try to start it yourself. Past ~5 minutes of polling, say
 when the request should finish and stop polling."""
 
 server = _Server("dsx-translator", instructions=INSTRUCTIONS)
+# what a facility user's session serves (labt.sessions.MCPTools): every tool; instrument's discover answers admins only
+USER_TOOLS = ("study_format", "validate_studies", "instrument", "run_studies", "study_status", "confirm", "cancel",
+              "jobs", "get_image")
 
 
 def _errors_said(fn):
@@ -95,7 +99,7 @@ def study_format() -> dict:
 def validate_studies(studies: dict) -> dict:
     """Static checks of {name: study}: {studies: {name: {ok, kind, errors (each says the fix), warnings,
     estimate (minutes, parts, which timings are assumed), runs_from_phase}}, order, minutes}."""
-    return api.validate(studies)
+    return api.validate_request(studies)
 
 
 @tool

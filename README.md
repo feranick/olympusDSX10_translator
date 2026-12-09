@@ -19,7 +19,8 @@ and [planning.md](planning.md).
 | 1 | Read only: the bridge and its file protocol, the simulator, the profile (propose / import / set), the study format and validation with estimates, CLI, MCP server, tests | **passed at the instrument** (2026.12.08.15, TESTING B1-B10): over SSH from another computer, and from the Claude app through `dsxt-mcp`; reading works with Remote Desktop minimized, disconnected or locked |
 | 2 | `image` and `focus`: the runner, the go-ahead, STOP, restore, the checker on the `.dsx` | **passed** at the instrument (TESTING C1-C11, 2026-12-08) |
 | 3 | First group, no new controls: `series` (drift and brightness over time), `calibration` (um per pixel from a stage micrometer), `measure` (distances and areas on a finished image, no instrument); dsxt's own image analysis | **built** (.33), on the simulator; at the instrument: TESTING E1-E6 |
-| 3 | `efi`: DSX-BSW's 3D acquisition (round 8): the set-up through the Range tab, the scan with the go-ahead, the height map | **built** (2026.12.09.4), on the simulator; at the instrument: TESTING G1-G6. `move`, `panorama` next (round 8: XY needs real mouse clicks) |
+| 3 | `efi`: DSX-BSW's 3D acquisition (round 8): the set-up through the Range tab, the scan with the go-ahead, the height map | **passed** at the instrument (TESTING G1-G6). `move`, `panorama` next (round 8: XY needs real mouse clicks) |
+| - | A facility PC through labt (as ls6t and phnt): the admin's policy and limits per account, sessions paired from users' own chats (labt-client), the admin page, usage | **built** (2026.12.09.18), on the simulator; at the instrument: TESTING L1-L8; [INSTALL.md](INSTALL.md), "A facility PC" |
 
 ## Install
 
@@ -31,7 +32,8 @@ writes `connect.txt`, the Claude app's entry. An update ends dsxt's processes fi
 steps and puts DSX-BSW's set-up back) and the MCP server, not the Claude app: reconnect its dsxt connector after.
 Everything about it, and moving from a pip install: [INSTALL.md](INSTALL.md).
 
-**From a clone** (development, or before the installer): `python -m pip install -e ".[mcp]"`, then `dsxt status`;
+**From a clone** (development, or before the installer): `python installer/labt.py install` (labt, the facility layer:
+not on PyPI, so the pinned version comes from its tag), `python -m pip install -e ".[mcp]"`, then `dsxt status`;
 updates are `git pull` and a restart of the bridge and the chat app's connector, and `pip install -e ".[mcp]"` again
 when `pyproject.toml` changed (quit the chat app first: Windows locks a running program's files). Uninstall it before
 using the installer (`python -m pip uninstall dsx-translator`). If `dsxt` is not on the PATH, `python -m

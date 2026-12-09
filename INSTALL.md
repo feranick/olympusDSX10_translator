@@ -70,6 +70,37 @@ settings on the Mac:
 The bridge must run at the PC (Start > dsxt > dsxt session, or at log-in): an SSH session cannot reach DSX-BSW's
 window, only the bridge's files.
 
+## A facility PC: users with their own chats (labt)
+
+dsxt uses labt ([lab_translator](https://github.com/feranick/lab_translator)), as ls6t and phnt do, so that other
+people can run the DSX from their own chats, each within the limits an admin sets. The installer carries it; nothing
+changes until an admin makes the facility folder.
+
+1. **Once, as an elevated Administrator** (PowerShell, *Run as administrator*): `dsxt admin init`. It makes
+   `C:\ProgramData\dsxt` with this account's reviewed profile (users read it, cannot change it), the first policy
+   (nobody allowed yet; you an admin), the session's certificate and the folders' permissions. From then on every
+   account's dsxt works with it: one request at a time, whoever's (the lock is in its `live` folder), and a usage line
+   per request and per session.
+2. **The admin page**: `dsxt admin` (elevated, on the PC) or `dsxt admin --ssh <user>@<pc>` from your Mac (over SSH,
+   nothing new listens on the PC). Allow accounts, the kinds each may run (`image`, `series`, `measure` at first: no
+   Z moves until you allow `focus` and `efi`), and lower the limits: longest study and request, most images a request,
+   farthest Z move. Usage per account, CSV.
+3. **A user**, logged in at the PC: *Start > dsxt > dsxt session*. The window shows the line to pair a chat (address,
+   code, fingerprint; also as a QR code), the DSX and the request with its go-ahead (Yes / No) and STOP. Their chat
+   needs **labt-client** once (Claude desktop: `labt-client-dsxt.mcpb`; other apps: `labt-client-setup.exe` with
+   the DSX ticked, or `install-labt-client.sh --name dsxt`), from labt's
+   [releases](https://github.com/feranick/lab_translator/releases/latest). They type the line in the chat; the chat
+   pairs and runs studies within their limits, the refusals saying so and whom to ask.
+4. **End session**: the chat loses access at once; a request that is running runs on, and dsxt keeps serving it (a
+   small window with the request and STOP) until it has put DSX-BSW back. Leaving the PC: lock the screen, do not log
+   off.
+5. **Your own SSH entry** (`dsxt-mcp`) stays the admin's way in. While someone else has a session its requests are
+   refused, saying whose session it is: end it from the admin page first if you need the DSX.
+
+The installer opens TCP port 8873 in Windows' firewall for the users' chats (domain and private networks; the section
+"Open port 8873 for users' chats"); a university network may also need it open between the users' computers and
+the PC.
+
 ## Building the installer
 
 `installer/build_installer.py` stages python.org's embeddable Python for 64-bit Windows, installs the package and its
@@ -95,6 +126,7 @@ request), installs it again over a running bridge, uninstalls it, and attaches t
 
 ```
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
+python installer/labt.py install                    # labt, the pinned version, from its tag on GitHub
 pip install -e ".[mcp,test]"
 DSXT_MODE=sim dsxt bridge &                         # the simulator
 DSXT_MODE=sim dsxt instrument status --line

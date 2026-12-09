@@ -42,13 +42,17 @@ def find(request: str) -> Path | None:
     return None
 
 
-def create(studies: dict, order: list[str], by: str) -> Path:
+def create(studies: dict, order: list[str], by: str, policy: dict | None = None, access: str = "single") -> Path:
+    """policy: a facility user's limits, kept for the whole run (labt: a lowered limit applies from the next
+    request)."""
+    from lab_translator.facility import current_user
     req_id = new_id()
     f = folder_of(req_id)
     f.mkdir(parents=True)
-    store.write_json(f / "request.json", {"id": req_id, "by": by, "user": getpass.getuser(),
+    store.write_json(f / "request.json", {"id": req_id, "by": by, "user": current_user(),
                                           "host": socket.gethostname(), "created": time.time(),
-                                          "dsxt": __version__, "mode": config.mode(), "order": order})
+                                          "dsxt": __version__, "mode": config.mode(), "order": order,
+                                          "access": access, **({"policy": policy} if policy else {})})
     store.write_json(f / "studies.json", studies)
     store.write_json(f / "state.json", {"state": "queued", "updated": time.time()})
     for name in order:

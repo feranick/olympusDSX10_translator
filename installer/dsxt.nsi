@@ -7,8 +7,9 @@
 ; log-in. Each account keeps
 ; its own profile and results (~\dsxt, ~\dsxt_runs). Python does the rest (dsx_translator.winsetup): checks,
 ; precompiling, PATH, connect.txt. The Claude app runs on another computer and starts dsxt-mcp here over SSH.
-; phnt's installer (phenom_translator/installer/phnt.nsi) is the model; dsxt has no facility, sessions or firewall
-; rule (yet).
+; phnt's installer (phenom_translator/installer/phnt.nsi) is the model. From 2026.12.09.18 dsxt is a labt translator:
+; the session's port (8873, TCP) is opened in the firewall for users' chats (an optional section), and a facility
+; folder (C:\ProgramData\dsxt, made by `dsxt admin init`) is kept on uninstall.
 
 Unicode true
 SetCompressor /SOLID lzma
@@ -278,6 +279,14 @@ Section /o "Start the session at log-in (every account)" SecLogin
     "$INSTDIR\python\pythonw.exe" 0 SW_SHOWMINIMIZED
 SectionEnd
 
+; The facility session (labt): users' chats reach the session's HTTPS port from their own computers.
+Section "Open port 8873 for users' chats (facility PC)" SecFirewall
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="dsxt session"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="dsxt session" dir=in action=allow protocol=TCP localport=8873 profile=domain,private'
+  Pop $0
+SectionEnd
+
 Section "-setup" SecSetup
   StrCpy $1 "--compile"
   ${If} ${SectionIsSelected} ${SecPath}
@@ -298,9 +307,10 @@ Section "-setup" SecSetup
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The dsxt commands, the session (the bridge in a window), the MCP server, a private Python with every package (numpy, scipy, scikit-image, tifffile, Pillow, comtypes, mcp, Tk), the guides and examples."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The dsxt commands, the session (the bridge in a window; on a facility PC, labt's session for users' chats), the admin page, the MCP server, a private Python with every package (numpy, scipy, scikit-image, tifffile, Pillow, comtypes, mcp, labt, Tk), the guides and examples."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "dsxt and dsxt-mcp for every account, also over SSH (the Claude app's entry is then simply dsxt-mcp)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Every account: dsxt session, dsxt PowerShell, the guides, Connect from another computer. Administrators only: Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "A facility PC (dsxt admin init): the firewall lets users' chats reach dsxt session on TCP 8873 (domain and private networks). Off: no one else can pair."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecLogin} "dsxt session starts minimized at every log-in, in the desktop where DSX-BSW runs. Off: start it from the Start menu when needed."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -344,5 +354,7 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   DeleteRegKey HKLM "${UNINSTKEY}"
   DeleteRegKey HKLM "Software\dsxt"
-  DetailPrint "Kept: every account's profile and results (~\dsxt, ~\dsxt_runs)."
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="dsxt session"'
+  Pop $0
+  DetailPrint "Kept: every account's profile and results (~\dsxt, ~\dsxt_runs), and the facility folder (C:\ProgramData\dsxt) if there is one."
 SectionEnd

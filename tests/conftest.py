@@ -12,8 +12,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("DSXT_MODE", "sim")
     monkeypatch.setenv("DSXT_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("DSXT_OUT", str(tmp_path / "out"))
-    for v in ("DSXT_PROFILE", "DSXT_BRIDGE_DIR", "DSXT_MAX_MINUTES"):
+    for v in ("DSXT_PROFILE", "DSXT_BRIDGE_DIR", "DSXT_MAX_MINUTES", "DSXT_ACCESS"):
         monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("DSXT_FACILITY", str(tmp_path / "no_facility"))    # never the PC's own ProgramData\dsxt
     return tmp_path
 
 

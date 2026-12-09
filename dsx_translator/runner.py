@@ -176,6 +176,21 @@ def release(run: Run) -> None:
 FINAL_STEPS = [restore, release]
 
 
+def usage(run: Run, outcome: str) -> None:
+    """The facility's usage line (labt; nothing without a facility folder; a failure never stops a request)."""
+    try:
+        from .facility import FAC
+        if not FAC.active():
+            return
+        req = {**run.req, "studies": run.studies,
+               "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(run.req.get("created") or time.time()))}
+        FAC.record_usage(FAC.request_usage(run.f, req, outcome, acquisition_s=time.time() - run.t0,
+                                           images=sum(len(requests.result(run.f, n).get("files") or [])
+                                                      for n in run.order)))
+    except Exception:  # noqa: BLE001 - a record only
+        pass
+
+
 def run(folder: Path, call=None) -> dict:
     r = Run(Path(folder), call)
     r.progress(state="running", pid=os.getpid(), started=time.time())
@@ -197,6 +212,7 @@ def run(folder: Path, call=None) -> dict:
                 error = (error or "") + f"; {step.__name__}: {ex}"
     summary = {n: {k: requests.result(r.f, n).get(k) for k in ("complete", "reliable", "skipped")}
                for n in r.order if requests.result(r.f, n)}
+    usage(r, outcome)
     return r.progress(state=outcome, error=error, stopped_from=stopped, restored=r.restored, studies_done=summary,
                       go_ahead=r.go_ahead, finished=time.time(), seconds=round(time.time() - r.t0, 1),
                       stage="done")

@@ -17,6 +17,7 @@ dependencies = [
     "tifffile>=2023.1",                             # the .dsx files' pixels
     "Pillow>=10",                                   # PNG previews, screenshots
     "psutil>=5.9",                                  # the MCP server ends with the SSH connection that started it
+    "lab_translator==2026.12.9.11",                 # labt: the facility layer (installer/labt.py fetches its tag)
     "comtypes>=1.2; sys_platform == 'win32'",       # UI Automation, for the bridge on the instrument PC
 ]
 

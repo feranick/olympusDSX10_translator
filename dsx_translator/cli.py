@@ -14,6 +14,9 @@
   dsxt session [--sim] [--minimized]  the bridge in a window, where DSX-BSW runs (Start > dsxt > dsxt session)
   dsxt bridge [--sim] [--folder DIR]  the same bridge in this console instead (Ctrl+C ends it)
   dsxt bridge status|ping|timing      the bridge's heartbeat; one round trip; how long DSX-BSW takes to read
+  dsxt admin [--ssh USER@PC]          the facility's admin page (labt), in this computer's browser
+  dsxt admin init [--from DIR]        make the facility folder (an elevated Administrator, once)
+  dsxt admin-feed                     (internal) what `dsxt admin --ssh` reads over SSH
   dsxt run-request FOLDER             (internal) the runner of one request
   dsxt window ask|stop FOLDER         (internal) the go-ahead / STOP window at the PC
 """
@@ -162,6 +165,32 @@ def _session_args(p):
     p.add_argument("--close-after", type=float, help="end the session after this many seconds (tests)")
 
 
+def cmd_admin(a):
+    from lab_translator import adminpanel, tls
+    from .facility import FAC
+    if a.action == "init":
+        try:
+            return _out({"ok": True, **FAC.init(Path(a.copy_from) if a.copy_from else None,
+                                                make_cert=lambda d: tls.ensure_cert(d, "dsxt"))})
+        except (PermissionError, RuntimeError) as ex:
+            return _out({"ok": False, "errors": [str(ex)]})
+    return adminpanel.main(FAC, ssh=a.ssh, port=a.port, open_browser=not a.no_browser)
+
+
+def _admin_args(p):
+    p.add_argument("action", nargs="?", default="page", choices=["page", "init"])
+    p.add_argument("--ssh", help="USER@PC: the instrument PC's page from this computer, over SSH")
+    p.add_argument("--port", type=int, default=0, help="the page's local port (default: any free one)")
+    p.add_argument("--no-browser", action="store_true", help="print the address only")
+    p.add_argument("--from", dest="copy_from", help="init: the folder to copy (default this account's DSXT_HOME)")
+
+
+def cmd_admin_feed(a):
+    from lab_translator import adminpanel
+    from .facility import FAC
+    return adminpanel.feed(adminpanel.Local(FAC))
+
+
 def cmd_run_request(a):
     st = runner.run(Path(a.folder))
     return 0 if st.get("state") == "finished" else 1
@@ -220,6 +249,7 @@ COMMANDS = {
     "instrument": (_instrument_args, cmd_instrument), "profile": (_profile_args, cmd_profile),
     "bridge": (_bridge_args, cmd_bridge), "run-request": (lambda p: p.add_argument("folder"), cmd_run_request),
     "window": (_window_args, cmd_window), "session": (_session_args, cmd_session),
+    "admin": (_admin_args, cmd_admin), "admin-feed": (None, cmd_admin_feed),
 }
 
 

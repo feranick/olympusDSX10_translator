@@ -5,17 +5,20 @@ is taken over only when the holder's process is gone (white paper 3.2).
 """
 from __future__ import annotations
 
-import getpass
 import json
 import os
 import socket
 import time
 from pathlib import Path
 
-from . import store
+from . import config, store
 
 
 def path() -> Path:
+    """This account's home (sim: output) folder; with a facility folder its live\\ folder, shared by every account
+    (one request at a time, whoever's)."""
+    if config.facility_active():
+        return config.facility_dir() / "live" / (("sim_" if config.simulated() else "") + "lock.json")
     return store.path("lock.json")
 
 
@@ -48,7 +51,8 @@ def pid_alive(pid) -> bool:
 
 
 def _mine(request: str) -> dict:
-    return {"request": request, "pid": os.getpid(), "host": socket.gethostname(), "user": getpass.getuser(),
+    from lab_translator.facility import current_user
+    return {"request": request, "pid": os.getpid(), "host": socket.gethostname(), "user": current_user(),
             "since": time.strftime("%Y-%m-%dT%H:%M:%S")}
 
 

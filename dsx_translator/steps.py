@@ -54,6 +54,9 @@ class Run:
         self.studies = requests.studies(self.f)
         self.order: list[str] = self.req.get("order") or list(self.studies)
         self.prof = profile.load()
+        if self.req.get("policy"):              # a facility user's limits, as validated (labt)
+            from .facility import FAC
+            self.prof = FAC.apply_limits(self.prof, self.req["policy"].get("limits") or {})
         self._call = call or bridge_client.call
         self.found: dict = {}          # the imaging set-up as found
         self.expect: dict = {}         # what it should be now (found + what dsxt set)

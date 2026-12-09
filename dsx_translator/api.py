@@ -34,25 +34,33 @@ def status() -> dict:
             "platform": sys.platform, "settings": config.settings(),
             "profile": {"path": prof["path"], "exists": prof["exists"], "reviewed": prof["reviewed"],
                         "reviewed_on": prof["reviewed_on"], "problems": prof["problems"]},
-            "bridge": bridge}
+            "bridge": bridge, "facility": _facility().status(), "labt": _labt_version()}
+
+
+def _labt_version() -> str:
+    from lab_translator import __version__ as v
+    return v
 
 
 def study_format() -> dict:
-    prof = profile.load()
+    prof = _facility().for_request({})["profile"]       # a facility user's: the account's limits
     return {"format": fmt.describe(prof), "status": status()}
 
 
-def validate(studies) -> dict:
+def validate(studies, prof: dict | None = None) -> dict:
+    """Static checks with time estimates; prof: the profile to check against (a facility user's has the account's
+    limits)."""
     if not isinstance(studies, dict) or not studies:
         return {"ok": False, "errors": ["a request is {name: study, ...} with at least one study"]}
-    prof = profile.load()
-    out, total = {}, 0.0
+    prof = profile.load() if prof is None else prof
+    out, total, n_img = {}, 0.0, 0
     for name in fmt.order(studies):
         r = fmt.validate_study(name, studies[name], prof)
         if r["ok"]:
             r["estimate"] = plan.estimate(studies[name])
             m = r["estimate"].get("minutes")
             total += m or 0
+            n_img += plan.images(studies[name])
             if m and m > prof["limits"]["study_minutes_max"]:
                 r["ok"] = False
                 r["errors"].append(f"estimated {m:.1f} min: over limits.study_minutes_max "
@@ -65,8 +73,15 @@ def validate(studies) -> dict:
                 r["warnings"].append(f"{r['kind']} runs from phase {r['runs_from_phase']} (this is phase {PHASE}): "
                                      "it validates now, it cannot run yet")
         out[name] = r
-    return {"ok": all(r["ok"] for r in out.values()), "studies": out, "order": fmt.order(studies),
-            "minutes": round(total, 2)}
+    lim, errors = prof["limits"], []
+    if lim.get("request_minutes_max") and total > lim["request_minutes_max"]:
+        errors.append(f"the request is estimated at {total:.1f} min: over limits.request_minutes_max "
+                      f"({lim['request_minutes_max']}); split it into requests")
+    if lim.get("images_max") and n_img > lim["images_max"]:
+        errors.append(f"the request takes {n_img} images: over limits.images_max ({lim['images_max']}); "
+                      "split it into requests")
+    return {"ok": all(r["ok"] for r in out.values()) and not errors, "studies": out, "order": fmt.order(studies),
+            "minutes": round(total, 2), "images": n_img, **({"errors": errors} if errors else {})}
 
 
 def _w_partial(res, st, dsx, prof):
@@ -128,6 +143,9 @@ def instrument(action: str = "status") -> dict:
     prof = profile.load()
     if action not in ("status", "discover"):
         return {"ok": False, "errors": [f"action {action!r}: status or discover"]}
+    if action == "discover" and _facility().is_user():
+        return {"ok": False, "errors": ["discover is for the instrument's admin (it proposes a new profile): use "
+                                        "status"]}
     try:
         if action == "status":
             res = bridge_client.call("state", timeout_s=60)
@@ -182,14 +200,61 @@ def _runnable(v: dict) -> list[str]:
     return later + waiting
 
 
+def _facility():
+    from .facility import FAC
+    return FAC
+
+
+def checked(studies) -> tuple[dict, list, dict]:
+    """(validation, every error, the facility's view): the studies against the profile with this account's limits
+    (a facility user's: the policy's, its refusals in the policy's words; single and admin: the profile's)."""
+    fac = _facility()
+    fr = fac.for_request(studies if isinstance(studies, dict) else {})
+    v = validate(studies, fr["profile"])
+    errors = (list(fr["errors"]) + [f"{n}: {e}" for n, es in fr["study_errors"].items() for e in es]
+              + [f"{n}: {e}" for n, r in v.get("studies", {}).items() for e in r.get("errors", [])]
+              + v.get("errors", []) + (_runnable(v) if v.get("studies") else []))
+    if fr["mode"] == "user" and errors:
+        errors = fac.user_errors(errors, fr["user"], fr["profile"])
+    return v, errors, fr
+
+
+def validate_request(studies) -> dict:
+    """validate_studies: as validate, for this account (a facility user's limits), every error listed."""
+    v, errors, fr = checked(studies)
+    return {**v, "ok": not errors, "errors": errors, **({"access": fr["mode"]} if fr["mode"] != "single" else {})}
+
+
+def _session_errors(fr: dict, v: dict, offline: bool) -> list:
+    """Facility rules beyond the studies: an admin's requests wait while another account has a session (its
+    instrument for now, 2026-12-09); a session's requests end within it unless the account may run unsupervised."""
+    if fr["mode"] == "single":
+        return []
+    from . import facility
+    from lab_translator import sessions
+    if not offline:
+        other = facility.other_session()
+        if other and fr["mode"] == "admin":
+            return [f"{other.get('display') or other.get('user')} has a session on the DSX (since "
+                    f"{time.strftime('%H:%M', time.localtime(other.get('started_at') or 0))}, until "
+                    f"{other.get('until')}): end it from the admin page (dsxt admin) first, or wait for it to end"]
+    s = sessions.active()
+    if s is not None and not s.ended:
+        why = s.check_request(float(v.get("minutes") or 0))
+        if why:
+            return [why]
+    return []
+
+
 def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = False) -> dict:
     """Validate, write the request folder, start its runner; return within wait_s with the progress so far."""
-    v = validate(studies)
-    errors = ([f"{n}: {e}" for n, r in v.get("studies", {}).items() for e in r.get("errors", [])]
-              + v.get("errors", []) + (_runnable(v) if v.get("studies") else []))
+    v, errors, fr = checked(studies)
     if errors:
         return {"ok": False, "started": False, "errors": errors, "validation": v}
     offline = kinds.offline(studies)        # measure only: files, no instrument
+    errors = _session_errors(fr, v, offline)
+    if errors:
+        return {"ok": False, "started": False, "errors": errors}
     alive, why = bridge_client.alive(bridge_client.heartbeat())
     if not alive and not offline:           # no request folder for a request that cannot start
         return {"ok": False, "started": False, "errors": [why]}
@@ -197,7 +262,12 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
     if held and lock.pid_alive(held.get("pid")) and not offline:
         return {"ok": False, "started": False, "errors": [f"the instrument is busy with request "
                                                           f"{held.get('request')}: wait, or cancel it"]}
-    f = requests.create(studies, v["order"], by)
+    policy = _facility().policy_for_request() if fr["mode"] == "user" else None
+    f = requests.create(studies, v["order"], by, policy=policy, access=fr["mode"])
+    from lab_translator import sessions
+    s = sessions.active()
+    if s is not None and not s.ended:
+        s.note_request(f.name[4:])
     if inline:      # tests and the simulator: the runner in a thread of this process
         threading.Thread(target=runner.run, args=(f,), daemon=True).start()
         how = "in this process (inline)"

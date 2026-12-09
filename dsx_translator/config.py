@@ -5,7 +5,9 @@
 | DSXT_MODE | instrument (DSX-BSW through the bridge) or sim (the bridge answers from the simulator, any OS) | instrument |
 | DSXT_HOME | profile, discovery, the bridge's folder, the lock | ~/dsxt |
 | DSXT_OUT | request folders; the simulator's records (sim_*) | ~/dsxt_runs |
-| DSXT_PROFILE | the machine profile (a person reviews it) | $DSXT_HOME/profile.json |
+| DSXT_PROFILE | the machine profile (a person reviews it) | $DSXT_HOME/profile.json; with a facility folder, its own |
+| DSXT_FACILITY | the facility folder (labt: policy, usage, the shared profile and lock) | %ProgramData%\\dsxt on Windows |
+| DSXT_ACCESS | `user`: this process is a facility user whatever its account (an admin's test entry) | unset |
 | DSXT_BRIDGE_DIR | the bridge's command, answer and heartbeat files | $DSXT_HOME/bridge (sim: $DSXT_OUT/sim_bridge) |
 | DSXT_MAX_MINUTES | ceiling for one study's estimated time (when lower than the profile's) | unset |
 
@@ -44,8 +46,26 @@ def out_dir() -> Path:
     return _path("DSXT_OUT", Path.home() / "dsxt_runs")
 
 
+def facility_dir() -> Path | None:
+    """The facility folder (labt), whether or not `dsxt admin init` has made it."""
+    v = os.environ.get("DSXT_FACILITY", "").strip()
+    if v:
+        return Path(v).expanduser()
+    if os.name == "nt":
+        return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "dsxt"
+    return None
+
+
+def facility_active() -> bool:
+    f = facility_dir()
+    return bool(f and (f / "facility.json").exists())
+
+
 def profile_path() -> Path:
-    return _path("DSXT_PROFILE", home() / "profile.json")
+    """The profile: DSXT_PROFILE; with a facility folder the facility's (every account reads the one a person
+    reviewed; users cannot change it); else this account's."""
+    default = (facility_dir() / "profile.json") if facility_active() else (home() / "profile.json")
+    return _path("DSXT_PROFILE", default)
 
 
 def discovery_dir() -> Path:
@@ -70,4 +90,5 @@ def max_minutes_env() -> float | None:
 def settings() -> dict:
     return {"DSXT_MODE": mode(), "DSXT_HOME": str(home()), "DSXT_OUT": str(out_dir()),
             "DSXT_PROFILE": str(profile_path()), "DSXT_BRIDGE_DIR": str(bridge_dir()),
+            "DSXT_FACILITY": str(facility_dir()) if facility_dir() else None, "facility": facility_active(),
             "DSXT_MAX_MINUTES": max_minutes_env()}

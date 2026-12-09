@@ -123,6 +123,20 @@ def build_wheel() -> Path:
     return whl[-1]
 
 
+def labt_wheel(wheels: str | None) -> Path:
+    """labt (not on PyPI): the pinned version's wheel, from a --wheels folder or built from its tag on GitHub."""
+    sys.path.insert(0, str(HERE))
+    import labt
+    if wheels:
+        return Path(wheels)
+    out = BUILD / "labt"
+    shutil.rmtree(out, ignore_errors=True)
+    run([sys.executable, HERE / "labt.py", "wheel", out])
+    if not list(out.glob(f"lab_translator-{labt.version()}-*.whl")):
+        raise SystemExit(f"labt {labt.version()} was not built from {labt.requirement()}")
+    return out
+
+
 def install_packages(whl: Path, site: Path, tag: str, wheels: str | None) -> None:
     pyver = f"{tag[0]}.{tag[1:]}"
     cmd = [sys.executable, "-m", "pip", "install", "--target", site, "--platform", "win_amd64",
@@ -130,6 +144,8 @@ def install_packages(whl: Path, site: Path, tag: str, wheels: str | None) -> Non
            "--upgrade", "--no-warn-script-location", "--disable-pip-version-check"]
     if wheels:
         cmd += ["--no-index", "--find-links", wheels]
+    else:
+        cmd += ["--find-links", labt_wheel(None)]
     run(cmd + [f"{whl}[{EXTRAS}]"] + WINDOWS_ONLY)
     shutil.rmtree(site / "bin", ignore_errors=True)            # scripts made for the build computer
     for pkg in SLIM:
