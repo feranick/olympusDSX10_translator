@@ -207,7 +207,8 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
     return {"ok": True, "started": True, "request": f.name[4:], "runner": how, **out}
 
 
-FILE_KEYS = ("ObservationMethod", "zoom", "pixel_um", "Zposition", "stage_x_um", "stage_y_um")
+FILE_KEYS = ("ObservationMethod", "zoom", "pixel_um", "Zposition", "stage_x_um", "stage_y_um", "stage_x_um_first",
+             "stage_y_um_first")
 FILE_KEYS_3D = ("ZStartPosition", "ZEndPosition", "ZPitchTravel", "ZSliceTotal", "ExtendMode")
 
 

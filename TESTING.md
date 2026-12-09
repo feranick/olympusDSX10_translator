@@ -80,14 +80,14 @@ Before: the installer workflow for 2026.12.09.7 passed and `dsxt-setup-2026.12.0
 
 | Test | Steps | Expected |
 |---|---|---|
-| H1 | From pip to the installer (INSTALL.md): Ctrl+C the PowerShell bridge, quit the Claude app this once, `python -m pip uninstall dsx-translator`, the setup (all but the log-in choice) | finishes; Start > dsxt has dsxt session (no dsxt bridge); `where.exe dsxt` gives C:\Program Files\dsxt\bin |
-| H2 | Start > dsxt > dsxt session | a window, no console (none flashing either: .8): Bridge idle, "answered since"; DSX-BSW 1.2.5.46 reachable; Request none; `dsxt bridge status` (dsxt PowerShell) alive, `kind` session |
+| H1 (passed .7) | From pip to the installer (INSTALL.md): Ctrl+C the PowerShell bridge, quit the Claude app this once, `python -m pip uninstall dsx-translator`, the setup (all but the log-in choice) | finishes; Start > dsxt has dsxt session (no dsxt bridge); `where.exe dsxt` gives C:\Program Files\dsxt\bin |
+| H2 (passed .7; a console flashed behind it, fixed in .8) | Start > dsxt > dsxt session | a window, no console (none flashing either: .8): Bridge idle, "answered since"; DSX-BSW 1.2.5.46 reachable; Request none; `dsxt bridge status` (dsxt PowerShell) alive, `kind` session |
 | H3 (passed .8) | Start > dsxt > dsxt session again | no second window: the first comes to the front, a note says so |
 | H4 (passed .8, STOP from the small STOP window: DSX-BSW covered the session window; .9 keeps it on top) | The Mac's Claude app with `dsxt-mcp` over SSH: "what is the microscope set to?", then a series of 5 images (interval 20 s) | the status; in the window the Request row (id, running, its stage) and the last steps; STOP stops it between steps, DSX-BSW put back |
 | H5 (passed .8) | Minimize DSX-BSW | the DSX-BSW row says MINIMIZED within ~2 s; restore it |
 | H6 (passed .8) | The setup again (same version) with the Claude app open and the session running | the update finishes without quitting the Claude app; the session window closes (its heartbeat stopped); start the session again, reconnect the dsxt connector in the app, H4's status works |
-| H7 (.8: asked first and stopped, but the bridge ended before the put-back: Auto save left on; fixed in .10, again with .10) | End session with a request running | asks first; Yes: "stopping: DSX-BSW is being put back"; the study stopped with every put-back ok (`restored`); then the window closes and `dsxt bridge status` says stopped |
-| H8 | Quit the Claude app on the Mac; ~10 s later at the PC: `Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='dsxt-mcp.exe'" \| Select ProcessId, CommandLine` | no dsxt-mcp left (before .8 each connection left one) |
+| H7 (.8: asked first and stopped, but the bridge ended before the put-back: Auto save left on; **passed .10**: the session ended only after the put-back) | End session with a request running | asks first; Yes: "stopping: DSX-BSW is being put back"; the study stopped with every put-back ok (`restored`); then the window closes and `dsxt bridge status` says stopped |
+| H8 (passed) | Quit the Claude app on the Mac; ~10 s later at the PC: `Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='dsxt-mcp.exe'" \| Select ProcessId, CommandLine` | no dsxt-mcp left (before .8 each connection left one) |
 
 ## The installer (2026.12.08.34)
 
@@ -134,8 +134,8 @@ it (often 10 um lines, every 10th longer). DSX-BSW in BF.
 
 | Test | Steps | Expected |
 |---|---|---|
-| E1 | Something with features in view (a coin, a printed page), in focus: `{"s": {"kind": "series", "series": {"count": 5}}}` | five `.dsx` in the study's folder; `series.rows`: t_s 0 then rising, `dx_um`, `dy_um` near 0 (the stage still), `match` above 0.9; reliable |
-| E2 | E1 with `"interval_s": 20`, and between the 2nd and 3rd image move the stage a little in X by hand (the joystick or the knob) | the later rows show the move in `dx_um` (sign: + when the features moved right in the image), `match` stays high; a `z.unchanged` or no warning; the intervals ~20 s |
+| E1 (passed .10: x1.0 BF, a coin; drift 0 to 0.27 um, match 0.995, Z held; unreliable only for 1.3% saturated highlights, the exposure check) | Something with features in view (a coin, a printed page), in focus: `{"s": {"kind": "series", "series": {"count": 5}}}` | five `.dsx` in the study's folder; `series.rows`: t_s 0 then rising, `dx_um`, `dy_um` near 0 (the stage still), `match` above 0.9; reliable |
+| E2 (passed .10: exact 20 s; a 100 um jog in DSX-BSW's ">>" mode measured 99.1 um, >>> (stage +X) gave dx -99: the sign as designed; the file's first StagePosition never moved, its second did: read since .11) | E1 with `"interval_s": 20`, and between the 2nd and 3rd image move the stage a little in X by hand (the joystick or the knob) | the later rows show the move in `dx_um` (sign: + when the features moved right in the image), `match` stays high; a `z.unchanged` or no warning; the intervals ~20 s |
 | E3 | The micrometer in view, its lines running up and down, in focus, at x2.5: `{"cal": {"kind": "calibration", "calibration": {"target": "micrometer", "pitch_um": <its pitch>}}}` | `calibration.rows[0]`: `lines` several, `contrast` high, `pixel_um` within a few % of the file's (`file_pixel_um`, ~2.15) and the table's; reliable. If the pitch is too fine for x2.5, try the larger divisions' pitch |
 | E4 | E3 with `"zoom_positions": [3, 5, 9]` (and refocus between them by hand if needed: run them one per request instead) | one row per position, each `pixel_um` near the file's; the zoom put back once at the end (`restored`: one zoom) |
 | E5 | E3 with `"axis": "y"` (lines still up and down) | unreliable: "no clear grating ... lines along the other axis" |

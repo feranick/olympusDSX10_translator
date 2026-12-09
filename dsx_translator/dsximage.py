@@ -62,9 +62,18 @@ def conditions(path: Path) -> dict:
             out[f] = _value(m.group(1))
     if isinstance(out.get("ImageDataPerPixelX"), float):
         out["pixel_um"] = out["ImageDataPerPixelX"] / 1e6           # pm -> um
+    # The file holds two StagePosition pairs; the LAST follows the stage (E2, 2026-12-09: three 100 um jogs moved it by
+    # exactly 100.000 um while the first stayed at 5130.313 / -3324.688 um in every file). stage_x_um is the last;
+    # stage_x_um_first the first, when it differs.
     for k in ("StagePositionX", "StagePositionY"):
-        if isinstance(out.get(k), float):
-            out[k.replace("StagePosition", "stage_").lower() + "_um"] = out[k] / 1000.0   # nm -> um
+        vals = [_value(v) for v in re.findall(rf"<{k}>([^<]*)</{k}>", text)]
+        vals = [v for v in vals if isinstance(v, float)]
+        if vals:
+            out[k] = vals[-1]
+            key = k.replace("StagePosition", "stage_").lower() + "_um"
+            out[key] = vals[-1] / 1000.0                       # nm -> um
+            if len(vals) > 1 and vals[0] != vals[-1]:
+                out[key.replace("_um", "_um_first")] = vals[0] / 1000.0
     if isinstance(out.get("HeightDataPerPixelZ"), float):
         out["height_um_per_count"] = out["HeightDataPerPixelZ"] / 1e6     # pm -> um
     z = out.get("OpiticalZoomMagnification")
