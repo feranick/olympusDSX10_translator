@@ -44,8 +44,9 @@ def watch_exit(every_s: float = 1.0, on_exit=None) -> threading.Thread:
                     if on_exit:
                         on_exit()
                 finally:
-                    sys.stderr.write("dsxt: ending, the setup is replacing dsxt's files\n")
-                    sys.stderr.flush()
+                    if sys.stderr:            # None under pythonw (the session, the windows at the PC)
+                        sys.stderr.write("dsxt: ending, the setup is replacing dsxt's files\n")
+                        sys.stderr.flush()
                     os._exit(0)
     t = threading.Thread(target=loop, name="dsxt-exit-watch", daemon=True)
     t.start()

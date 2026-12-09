@@ -2,8 +2,9 @@
 ;   makensis /DVERSION=<version> /DSTAGE=<staged files> /DOUTFILE=<setup exe> dsxt.nsi
 ; STAGE holds python\ (the embeddable Python with every package in Lib\site-packages, and tkinter), bin\ (launchers),
 ; docs\, examples\. Per machine, as phnt's: an administrator installs it in C:\Program Files\dsxt for every account;
-; dsxt and dsxt-mcp on the machine's PATH (every account, SSH logins); the Start menu for every account (dsxt bridge,
-; dsxt PowerShell, the guides; Uninstall for administrators only); optionally the bridge at log-in. Each account keeps
+; dsxt and dsxt-mcp on the machine's PATH (every account, SSH logins); the Start menu for every account (dsxt session:
+; the bridge in a window; dsxt PowerShell, the guides; Uninstall for administrators only); optionally the session at
+; log-in. Each account keeps
 ; its own profile and results (~\dsxt, ~\dsxt_runs). Python does the rest (dsx_translator.winsetup): checks,
 ; precompiling, PATH, connect.txt. The Claude app runs on another computer and starts dsxt-mcp here over SSH.
 ; phnt's installer (phenom_translator/installer/phnt.nsi) is the model; dsxt has no facility, sessions or firewall
@@ -60,7 +61,7 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 !define MUI_WELCOMEPAGE_TITLE "${APPNAME} ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "This installs dsxt for every account on this PC: LLM apps run studies on the Olympus / Evident DSX1000 through DSX-BSW's user interface, with every setting read back and checked.$\r$\n$\r$\nIt goes to C:\Program Files\dsxt, with its own Python and every package. Each account keeps its own profile and results. DSX-BSW can stay open.$\r$\n$\r$\ndsxt's running processes are ended for the update (a running request is stopped cleanly first, and DSX-BSW's set-up put back)."
 !define MUI_FINISHPAGE_TITLE "dsxt is installed"
-!define MUI_FINISHPAGE_TEXT "Next steps:$\r$\n$\r$\n1. Start > dsxt > dsxt bridge, in the account where DSX-BSW runs (or tick 'the bridge at log-in').$\r$\n2. The Claude app on another computer: connect.txt has its entry (dsxt-mcp over SSH).$\r$\n3. A first look: Start > dsxt > dsxt PowerShell, then dsxt instrument status --line."
+!define MUI_FINISHPAGE_TEXT "Next steps:$\r$\n$\r$\n1. Start > dsxt > dsxt session, in the account where DSX-BSW runs (or tick 'the session at log-in'): its window runs the bridge.$\r$\n2. The Claude app on another computer: connect.txt has its entry (dsxt-mcp over SSH).$\r$\n3. A first look: Start > dsxt > dsxt PowerShell, then dsxt instrument status --line."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Show how to connect from another computer"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenConnect
@@ -258,8 +259,9 @@ SectionEnd
 
 Section "Start menu for every account" SecMenu
   CreateDirectory "$SMPROGRAMS\dsxt"
-  CreateShortcut "$SMPROGRAMS\dsxt\dsxt bridge.lnk" "$INSTDIR\python\python.exe" "-m dsx_translator.cli bridge" \
-    "$INSTDIR\python\python.exe" 0
+  Delete "$SMPROGRAMS\dsxt\dsxt bridge.lnk"            ; before 2026.12.09.7: the bridge in a console
+  CreateShortcut "$SMPROGRAMS\dsxt\dsxt session.lnk" "$INSTDIR\python\pythonw.exe" "-m dsx_translator.cli session" \
+    "$INSTDIR\python\pythonw.exe" 0
   CreateShortcut "$SMPROGRAMS\dsxt\dsxt PowerShell.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
     '-NoExit -NoLogo -ExecutionPolicy Bypass -File "$INSTDIR\bin\dsxt-shell.ps1"' "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" 0
   CreateShortcut "$SMPROGRAMS\dsxt\dsxt guides.lnk" "$INSTDIR\docs"
@@ -268,11 +270,12 @@ Section "Start menu for every account" SecMenu
   !insertmacro AdminsOnly "$SMPROGRAMS\dsxt\Uninstall dsxt.lnk"
 SectionEnd
 
-; Unticked by default: the bridge then starts at every log-in of every account, minimized, in that account's desktop
-; session (where DSX-BSW runs); it waits for DSX-BSW if it is not running yet.
-Section /o "Start the bridge at log-in (every account)" SecLogin
-  CreateShortcut "$SMSTARTUP\dsxt bridge.lnk" "$INSTDIR\python\python.exe" "-m dsx_translator.cli bridge" \
-    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED
+; Unticked by default: the session then starts at every log-in of every account, minimized, in that account's desktop
+; session (where DSX-BSW runs); its bridge waits for DSX-BSW if it is not running yet.
+Section /o "Start the session at log-in (every account)" SecLogin
+  Delete "$SMSTARTUP\dsxt bridge.lnk"
+  CreateShortcut "$SMSTARTUP\dsxt session.lnk" "$INSTDIR\python\pythonw.exe" "-m dsx_translator.cli session --minimized" \
+    "$INSTDIR\python\pythonw.exe" 0 SW_SHOWMINIMIZED
 SectionEnd
 
 Section "-setup" SecSetup
@@ -295,10 +298,10 @@ Section "-setup" SecSetup
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The dsxt commands, the bridge, the MCP server, a private Python with every package (numpy, scipy, scikit-image, tifffile, Pillow, comtypes, mcp, Tk), the guides and examples."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The dsxt commands, the session (the bridge in a window), the MCP server, a private Python with every package (numpy, scipy, scikit-image, tifffile, Pillow, comtypes, mcp, Tk), the guides and examples."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "dsxt and dsxt-mcp for every account, also over SSH (the Claude app's entry is then simply dsxt-mcp)."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Every account: dsxt bridge, dsxt PowerShell, the guides, Connect from another computer. Administrators only: Uninstall."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecLogin} "The bridge starts minimized at every log-in, in the session where DSX-BSW runs. Off: start it from the Start menu when needed."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Every account: dsxt session, dsxt PowerShell, the guides, Connect from another computer. Administrators only: Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecLogin} "dsxt session starts minimized at every log-in, in the desktop where DSX-BSW runs. Off: start it from the Start menu when needed."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function .onInit
@@ -327,6 +330,7 @@ Section "Uninstall"
   ${EndIf}
   RMDir /r "$SMPROGRAMS\dsxt"
   Delete "$SMSTARTUP\dsxt bridge.lnk"
+  Delete "$SMSTARTUP\dsxt session.lnk"
   RMDir /r "$INSTDIR\python"
   RMDir /r "$INSTDIR\bin"
   RMDir /r "$INSTDIR\docs"

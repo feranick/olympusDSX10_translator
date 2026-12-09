@@ -94,8 +94,9 @@ class UIABackend:
 
 
 class Bridge:
-    def __init__(self, backend, folder: Path | None = None):
+    def __init__(self, backend, folder: Path | None = None, kind: str = "console"):
         self.b = backend
+        self.kind = kind                     # console (`dsxt bridge`) or session (`dsxt session`, a window)
         self.dir = Path(folder or config.bridge_dir())
         self.dir.mkdir(parents=True, exist_ok=True)
         self.started = time.time()
@@ -121,6 +122,7 @@ class Bridge:
             self._dsx_at = now
         with self._lock:
             hb = {"protocol": PROTOCOL, "version": __version__, "mode": self.b.mode, "pid": os.getpid(),
+                  "kind": self.kind,
                   "instance": self.instance,
                   "started": round(self.started, 3), "time": round(now, 3), "state": self.state,
                   "verb": self.verb, "seq": self.seq, "since": self.since, "allowance_s": self.allowance,
@@ -281,7 +283,8 @@ def main_serve(sim: bool | None = None, folder: Path | None = None) -> int:
     b = Bridge(make_backend(sim), folder)
     other = b.other_bridge()
     if other:
-        print(f"Another dsxt bridge (pid {other.get('pid')}) is serving {b.dir}: stop it first.")
+        where = "A dsxt session window" if other.get("kind") == "session" else "Another dsxt bridge"
+        print(f"{where} (pid {other.get('pid')}) is serving {b.dir}: stop it first.")
         return 1
     hb = b.heartbeat()
     print(f"dsxt bridge {__version__} ({b.b.mode}) serving {b.dir}")

@@ -12,33 +12,47 @@ MCP SDK, Tk for the windows at the PC).
 
 1. **Get it** from the repository's *Releases* page (built for every version tag, see
    [Building the installer](#building-the-installer)) and copy it to the instrument PC.
-2. **Quit the Claude app** on your other computer (a running dsxt is ended for the update anyway: a running request
-   is stopped between steps and DSX-BSW's set-up put back first). DSX-BSW can stay open.
+2. **The Claude app can stay open** on your other computer: the setup ends dsxt-mcp (the MCP server it started over
+   SSH) and a running request (stopped between steps, DSX-BSW's set-up put back first). DSX-BSW can stay open.
 3. **Run it** and accept Windows' administrator prompt. It is not code-signed, so SmartScreen may say *"Windows
    protected your PC"*: *More info > Run anyway*.
 4. **Choose** (all but the last are on):
    - *Add dsxt to every account's PATH*: `dsxt` and `dsxt-mcp` in every terminal and over SSH;
-   - *Start menu for every account*: **dsxt bridge**, **dsxt PowerShell**, the guides, *Connect from another
+   - *Start menu for every account*: **dsxt session**, **dsxt PowerShell**, the guides, *Connect from another
      computer*; *Uninstall* for administrators only;
-   - *Start the bridge at log-in (every account)*: off by default. On, the bridge starts minimized at each log-in,
-     in the desktop session where DSX-BSW runs.
+   - *Start the session at log-in (every account)*: off by default. On, dsxt session starts minimized at each
+     log-in, in the desktop session where DSX-BSW runs.
 5. **At the end** it checks that every package loads, that the MCP server starts and that Tk works, precompiles,
    and writes `C:\Program Files\dsxt\connect.txt` (the Claude app's entry). Its log: `C:\Program Files\dsxt\install.log`.
 
-Then, in the account where DSX-BSW runs: **Start > dsxt > dsxt bridge**, and `dsxt instrument status --line` in
-*dsxt PowerShell*. Each account keeps its own profile and results (`%USERPROFILE%\dsxt`, `%USERPROFILE%\dsxt_runs`);
+Then, in the account where DSX-BSW runs: **Start > dsxt > dsxt session**, and `dsxt instrument status --line` in
+*dsxt PowerShell*.
+
+**dsxt session** is the bridge in a window, with no console: it shows the bridge (idle, or the verb it is answering),
+DSX-BSW (found, its version, minimized, Remote Desktop), the request running with a **STOP** button (as `dsxt
+cancel`), and the last steps; **End session** (or closing the window) stops the bridge, asking first when a request
+runs. Only one runs at a time: starting it again brings the running one to the front. `dsxt bridge` in a console
+still works, for tests and diagnosis. Each account keeps its own profile and results (`%USERPROFILE%\dsxt`, `%USERPROFILE%\dsxt_runs`);
 the installer and the uninstaller never touch them.
 
 **Updating**: run the newer setup the same way. It ends dsxt's processes first (the bridge, the MCP servers the Claude
 app started over SSH, the windows at the PC); a dsxt started while the files are replaced ends at once. If Windows
 ran some of them with administrator rights (over SSH, for an administrator account), the setup offers to end them as
-an administrator. Then start the bridge again.
+an administrator. Then start dsxt session again, and in the Claude app reconnect the dsxt connector (its MCP server
+was ended; the app itself is not). This is why updates go through the setup and not pip: pip cannot replace files a
+running dsxt-mcp holds open (numpy's and scipy's compiled modules), and it cannot end that process.
 
 **Uninstalling**: *Settings > Apps*, or Start > dsxt > Uninstall dsxt. The program files, the Start menu, the PATH
 entry and the log-in shortcut go; every account's profile and results stay.
 
-**A pip install before** (`pip install -e ".[mcp]"` in a clone): uninstall it first (`python -m pip uninstall
-dsx-translator`) so that `dsxt` on the PATH is the installed one; the profile and results are the same files and stay.
+**From a pip install to the installer** (`pip install -e ".[mcp]"` in a clone, on the system Python):
+1. End what runs from it: the bridge's PowerShell window (Ctrl+C), and quit the Claude app on the Mac this last time
+   (pip's files are held open by its dsxt-mcp).
+2. `python -m pip uninstall dsx-translator` (the dependencies can stay; the installer has its own).
+3. Run `dsxt-setup-<version>.exe` from the release; then Start > dsxt > dsxt session.
+4. The Claude app's entry: `dsxt-mcp` over SSH, as in `connect.txt` (the installed one, on the machine's PATH). An
+   entry that named the system Python (`python -m dsx_translator.mcp_server`) must change.
+The profile and results are the same files and stay. From then on, updates are the setup (above).
 
 ## From another computer, over SSH
 
@@ -51,7 +65,7 @@ settings on the Mac:
 {"mcpServers": {"dsxt": {"command": "ssh", "args": ["-T", "-x", "-o", "BatchMode=yes", "<user>@<pc>", "dsxt-mcp"]}}}
 ```
 
-The bridge must run at the PC (Start > dsxt > dsxt bridge, or at log-in): an SSH session cannot reach DSX-BSW's
+The bridge must run at the PC (Start > dsxt > dsxt session, or at log-in): an SSH session cannot reach DSX-BSW's
 window, only the bridge's files.
 
 ## Building the installer

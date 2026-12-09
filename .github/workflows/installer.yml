@@ -74,7 +74,7 @@ jobs:
         run: |
           $mk = (Get-Command makensis -ErrorAction SilentlyContinue).Source
           if (-not $mk) { foreach ($p in @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "${env:ProgramFiles}\NSIS\makensis.exe", "C:\nsis\nsis-3.10\makensis.exe")) { if (Test-Path $p) { $mk = $p; break } } }
-          python installer/build_installer.py --makensis $mk
+          python installer/build_installer.py --makensis $mk --require-tk
           if ($LASTEXITCODE -ne 0) { throw "the installer did not build" }
 
       - name: Install for every account, silently, and test on the simulator
@@ -89,15 +89,19 @@ jobs:
           # 2: installed with warnings; anything else but 0 fails
           if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 2) { throw "installer exit code $($p.ExitCode)" }
           if (-not (Select-String -Path "$dir\install.log" -Pattern "the MCP server loads" -Quiet)) { throw "the MCP server did not load" }
-          if (-not (Select-String -Path "$dir\install.log" -Pattern "tkinter .*windows at the PC can open" -Quiet)) { throw "no tkinter in the installed Python" }
+          if (-not (Select-String -Path "$dir\install.log" -Pattern "tkinter .*windows at the PC can open" -Quiet)) {
+            & "$dir\python\python.exe" -c "import tkinter; print(tkinter.Tcl().eval('info patchlevel'))"
+            Get-ChildItem "$dir\python" -Filter *.dll | Select-Object Name
+            throw "no tkinter in the installed Python"
+          }
           # per machine: HKLM, every account's Start menu, the uninstaller for administrators only, the machine PATH
           if (-not (Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\dsxt")) { throw "no HKLM uninstall entry" }
-          foreach ($l in @("dsxt bridge", "dsxt PowerShell", "dsxt guides", "Connect from another computer (SSH)", "Uninstall dsxt")) {
+          foreach ($l in @("dsxt session", "dsxt PowerShell", "dsxt guides", "Connect from another computer (SSH)", "Uninstall dsxt")) {
             if (-not (Test-Path "$menu\$l.lnk")) { throw "no Start menu shortcut '$l' for every account" }
           }
           $acl = (icacls "$menu\Uninstall dsxt.lnk") -join "`n"
           if ($acl -match "BUILTIN\\Users") { $acl; throw "'Uninstall dsxt' is visible to Users" }
-          if (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\dsxt bridge.lnk") { throw "the bridge at log-in is on by default" }
+          if (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\dsxt session.lnk") { throw "the session at log-in is on by default" }
           $mp = [Environment]::GetEnvironmentVariable("Path", "Machine")
           if (-not ($mp -split ";" | Where-Object { $_ -ieq "$dir\bin" })) { throw "dsxt's bin is not on the machine PATH" }
           if (-not (Select-String -Path "$dir\connect.txt" -Pattern '"dsxt-mcp"' -Quiet)) { throw "connect.txt does not give dsxt-mcp" }
@@ -109,15 +113,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "winsetup check failed" }
           & "$dir\python\python.exe" -c "import tkinter; r = tkinter.Tk(); print('tk', tkinter.TkVersion); r.destroy()"
           if ($LASTEXITCODE -ne 0) { throw "tkinter does not work in the bundled Python" }
-          # the simulator: a bridge, a status, the examples, a request through the detached runner
+          # the simulator: a session (the bridge in a window, under pythonw as the Start menu runs it), a status, the
+          # examples, a request through the detached runner
           $env:DSXT_MODE = "sim"
           $env:DSXT_HOME = "$env:RUNNER_TEMP\dsxt"
           $env:DSXT_OUT = "$env:RUNNER_TEMP\dsxt_runs"
-          $bridge = Start-Process "$dir\python\python.exe" -ArgumentList "-m", "dsx_translator.cli", "bridge", "--sim" -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\bridge.out" -RedirectStandardError "$env:RUNNER_TEMP\bridge.err"
-          Start-Sleep -Seconds 5
+          $bridge = Start-Process "$dir\python\pythonw.exe" -ArgumentList "-m", "dsx_translator.cli", "session", "--sim" -PassThru
+          Start-Sleep -Seconds 8
+          $hb = Get-Content "$env:DSXT_OUT\sim_bridge\heartbeat.json" -Raw | ConvertFrom-Json
+          if ($hb.kind -ne "session" -or $hb.state -eq "stopped") { $hb | ConvertTo-Json; throw "dsxt session did not start its bridge" }
+          # a second session does not start a second bridge: it ends (exit 1), the first stays
+          $second = Start-Process "$dir\python\python.exe" -ArgumentList "-c", "import sys; from dsx_translator import session; s = session.Session(True); sys.exit(1 if s.other() else 0)" -Wait -PassThru
+          if ($second.ExitCode -ne 1) { throw "a second session did not see the first" }
           & "$dir\bin\dsxt.cmd" instrument status | Out-File -Encoding utf8 status.json
           $s = Get-Content status.json -Raw | ConvertFrom-Json
-          if (-not $s.summary.can_image) { Get-Content status.json; Get-Content "$env:RUNNER_TEMP\bridge.*"; throw "instrument status on the simulator failed" }
+          if (-not $s.summary.can_image) { Get-Content status.json; Get-Content "$env:DSXT_OUT\sim_bridge\bridge.log" -ErrorAction SilentlyContinue; throw "instrument status on the simulator failed" }
           & "$dir\bin\dsxt.cmd" validate "$dir\examples\studies.json" | Out-File -Encoding utf8 validate.json
           if ($LASTEXITCODE -ne 0) { Get-Content validate.json; throw "the examples do not validate" }
           '{"a": {"kind": "image", "setup": {"zoom": 2.5, "method": "BF"}, "images": true}, "s": {"kind": "series", "series": {"count": 2}}}' | Out-File -Encoding ascii studies.json
@@ -133,7 +143,7 @@ jobs:
             $st | ConvertTo-Json -Depth 8; throw "the request on the simulator did not finish reliably"
           }
           if (-not (Get-ChildItem "$($r.folder)\a\*.png" -ErrorAction SilentlyContinue)) { throw "no PNG preview" }
-          # an update over a running bridge: the installer asks it to end (dsxt-exit), its heartbeat says stopped
+          # an update over a running session: the installer asks it to end (dsxt-exit), its heartbeat says stopped
           $p2 = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
           if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" -Tail 5 }
           if ($p2.ExitCode -ne 0 -and $p2.ExitCode -ne 2) { throw "the update over a running bridge failed ($($p2.ExitCode))" }

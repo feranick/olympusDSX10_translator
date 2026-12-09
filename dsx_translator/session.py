@@ -1,0 +1,251 @@
+"""session.py: `dsxt session`, the bridge in a window at the PC (Start > dsxt > dsxt session, or at log-in).
+
+The bridge must run in the desktop session where DSX-BSW runs; a console window (`dsxt bridge` in PowerShell) did
+that until 2026.12.09.7. A session runs the same bridge in a thread of a small window that shows what it does:
+
+  - the bridge: idle, or the verb it is answering; how many it has answered;
+  - DSX-BSW: found or not, its version, minimized, over Remote Desktop;
+  - the request running (whose, which study, its stage) with STOP (as `dsxt cancel`);
+  - the last steps (bridge.log);
+  - End session: the bridge stops (asked first when a request runs); closing the window does the same.
+
+One at a time: a second `dsxt session` asks the first to come to the front and ends. The installer's request to end
+(lifecycle) stops the bridge cleanly, its heartbeat saying stopped, and closes the window. In phnt and ls6t a
+session gives remote users a QR code and a link; dsxt has no remote users yet: that would go in this window.
+
+The window (Tk) is a thin view: what it shows comes from `snapshot` and `lines`, plain functions on the bridge's
+files, tested without a display.
+"""
+from __future__ import annotations
+
+import os
+import threading
+import time
+from pathlib import Path
+
+from . import __version__, bridge, config, lifecycle, lock, requests, store
+
+POLL_MS = 1000
+RAISE = "session_raise"          # a second `dsxt session` writes it: the running one comes to the front
+LOG_LINES = 6
+
+
+# ---------------------------------------------------------------- what the window shows (plain functions)
+def _log_tail(folder: Path, n: int = LOG_LINES) -> list[str]:
+    try:
+        with open(folder / "bridge.log", encoding="utf-8") as f:
+            return [ln.rstrip() for ln in f.readlines()[-n:]]
+    except OSError:
+        return []
+
+
+def _request() -> dict:
+    """The request holding the instrument, if one runs: its id, who, its stage and study."""
+    h = lock.holder() or {}
+    if not h.get("request") or not lock.pid_alive(h.get("pid")):
+        return {}
+    f = requests.find(h["request"])
+    st = requests.state(f) if f else {}
+    if st.get("state") in requests.FINISHED:
+        return {}
+    return {"request": h["request"], "user": h.get("user"), "state": st.get("state"), "stage": st.get("stage"),
+            "study": st.get("study"), "folder": str(f) if f else None}
+
+
+def snapshot(folder: Path) -> dict:
+    """Everything the window shows, from the bridge's own files."""
+    return {"heartbeat": store.read_json(folder / "heartbeat.json"), "request": _request(),
+            "log": _log_tail(folder)}
+
+
+def _dsx_line(d: dict) -> str:
+    if not d:
+        return "not looked at yet"
+    if not d.get("running"):
+        return d.get("why") or "not running"
+    bits = [f"DSX-BSW {d.get('version') or ''}".strip(), "reachable" if d.get("reachable") else
+            f"not reachable ({d.get('why')})"]
+    if d.get("minimized"):
+        bits.append("MINIMIZED: restore its window")
+    if d.get("remote_desktop"):
+        bits.append("over Remote Desktop")
+    return ", ".join(bits)
+
+
+def lines(snap: dict) -> list[tuple[str, str]]:
+    """(label, text) rows for the window."""
+    hb, rq = snap.get("heartbeat") or {}, snap.get("request") or {}
+    if hb.get("state") == "busy":
+        bridge_text = f"answering {hb.get('verb')} (#{hb.get('seq')})"
+    else:
+        bridge_text = hb.get("state") or "starting"
+    bridge_text += f"; {hb.get('handled', 0)} answered since {time.strftime('%H:%M', time.localtime(hb['started']))}" \
+        if hb.get("started") else ""
+    req = (f"{rq['request']} by {rq.get('user') or '?'}: {rq.get('state')}, "
+           f"{rq.get('stage') or ''} {rq.get('study') or ''}".strip()) if rq else "none"
+    return [("Bridge", bridge_text), ("DSX-BSW", _dsx_line(hb.get("dsx") or {})), ("Request", req)]
+
+
+# ---------------------------------------------------------------- the bridge in a thread
+class Session:
+    """The bridge, served in a thread of this process (the window keeps the main thread)."""
+
+    def __init__(self, sim: bool | None = None, folder: Path | None = None):
+        self.sim = config.simulated() if sim is None else sim
+        self.folder = Path(folder or config.bridge_dir())
+        self.bridge: bridge.Bridge | None = None
+        self.ready = threading.Event()
+        self.error: str | None = None
+        self.thread: threading.Thread | None = None
+
+    def other(self) -> dict | None:
+        """A live bridge or session already serving this folder."""
+        hb = store.read_json(self.folder / "heartbeat.json")
+        if hb and hb.get("state") != "stopped" and time.time() - float(hb.get("time") or 0) < 5 * bridge.HEARTBEAT_S \
+                and lock.pid_alive(hb.get("pid")) and hb.get("pid") != os.getpid():
+            return hb
+        return None
+
+    def _serve(self) -> None:
+        try:
+            if os.name == "nt" and not self.sim:
+                import comtypes                  # UI Automation is COM: this thread needs it initialised
+                comtypes.CoInitializeEx()
+            self.bridge = bridge.Bridge(bridge.make_backend(self.sim), self.folder, kind="session")
+            self.bridge.heartbeat()
+        except Exception as ex:  # noqa: BLE001
+            self.error = f"{type(ex).__name__}: {ex}"
+            self.ready.set()
+            return
+        self.ready.set()
+        self.bridge.serve()
+
+    def start(self, timeout: float = 30) -> bool:
+        self.thread = threading.Thread(target=self._serve, name="dsxt-bridge", daemon=True)
+        self.thread.start()
+        self.ready.wait(timeout)
+        return self.bridge is not None and self.error is None
+
+    def stop(self, timeout: float = 5) -> bool:
+        return self.bridge.stop_and_wait(timeout) if self.bridge else True
+
+    def raise_asked(self) -> bool:
+        p = self.folder / RAISE
+        if p.exists():
+            try:
+                p.unlink()
+            except OSError:
+                pass
+            return True
+        return False
+
+    def ask_other_to_raise(self) -> None:
+        store.write_json(self.folder / RAISE, {"pid": os.getpid(), "time": time.time()})
+
+
+# ---------------------------------------------------------------- the window (Tk)
+def _window(s: Session, minimized: bool, close_after: float | None) -> int:
+    import tkinter as tk
+    from tkinter import messagebox
+
+    root = tk.Tk()
+    root.title(f"dsxt session {__version__}" + (" (simulator)" if s.sim else ""))
+    root.minsize(560, 300)
+    rows, vals = tk.Frame(root, padx=12, pady=10), {}
+    rows.pack(fill="x")
+    for r, label in enumerate(("Bridge", "DSX-BSW", "Request")):
+        tk.Label(rows, text=label + ":", font=("Segoe UI", 10, "bold"), anchor="w").grid(row=r, column=0, sticky="nw")
+        vals[label] = tk.Label(rows, text="", anchor="w", justify="left", wraplength=470, font=("Segoe UI", 10))
+        vals[label].grid(row=r, column=1, sticky="w", padx=(8, 0))
+    tk.Label(root, text="Last steps", font=("Segoe UI", 9, "bold"), anchor="w", padx=12).pack(fill="x")
+    log = tk.Label(root, text="", anchor="nw", justify="left", font=("Consolas", 8), padx=12, fg="#444")
+    log.pack(fill="both", expand=True)
+    bar = tk.Frame(root, padx=12, pady=10)
+    bar.pack(fill="x")
+    state = {"request": {}}
+
+    def stop_request():
+        rq = state["request"]
+        if rq.get("folder"):
+            requests.cancel(Path(rq["folder"]), "the session window at the PC")
+
+    def end():
+        if state["request"] and not messagebox.askyesno(
+                "dsxt session", f"Request {state['request']['request']} is running. Stop it and end the session?"):
+            return
+        if state["request"]:
+            stop_request()
+        s.stop()
+        root.destroy()
+
+    stop_btn = tk.Button(bar, text="STOP the request", fg="white", bg="#b00020", activebackground="#d0002a",
+                         font=("Segoe UI", 10, "bold"), command=stop_request, state="disabled")
+    stop_btn.pack(side="left")
+    tk.Button(bar, text="End session", command=end, font=("Segoe UI", 10)).pack(side="right")
+    root.protocol("WM_DELETE_WINDOW", end)
+
+    def poll():
+        snap = snapshot(s.folder)
+        state["request"] = snap["request"]
+        for label, text in lines(snap):
+            vals[label].config(text=text)
+        log.config(text="\n".join(snap["log"]) or "(none yet)")
+        stop_btn.config(state="normal" if snap["request"] else "disabled")
+        if s.raise_asked():
+            root.deiconify()
+            root.lift()
+            root.attributes("-topmost", True)
+            root.after(500, lambda: root.attributes("-topmost", False))
+        if s.thread is not None and not s.thread.is_alive():
+            root.destroy()                       # the bridge ended (the installer's request): nothing to show
+            return
+        root.after(POLL_MS, poll)
+
+    if minimized:
+        root.iconify()
+    if close_after:
+        root.after(int(close_after * 1000), end)
+    poll()
+    root.mainloop()
+    return 0
+
+
+def main(sim: bool | None = None, minimized: bool = False, close_after: float | None = None) -> int:
+    s = Session(sim)
+    other = s.other()
+    if other:
+        s.ask_other_to_raise()
+        _tell(f"dsxt is already serving DSX-BSW here: {'a session' if other.get('kind') == 'session' else 'a bridge in '
+              'a console'} (pid {other.get('pid')}). "
+              + ("Its window was brought to the front." if other.get("kind") == "session" else
+                 "Stop it (Ctrl+C in its window) to use a session instead."))
+        return 1
+    if not s.start():
+        _tell(f"The bridge did not start: {s.error}")
+        return 1
+    lifecycle.watch_exit(on_exit=s.stop)            # the installer's request to end: stopped, then the process ends
+    try:
+        return _window(s, minimized, close_after)
+    except Exception as ex:  # noqa: BLE001  (no Tk: the bridge serves without a window, as `dsxt bridge`)
+        _tell(f"no window ({type(ex).__name__}: {ex}); the bridge serves until Ctrl+C")
+        try:
+            while s.thread.is_alive():
+                time.sleep(1)
+        except KeyboardInterrupt:
+            s.stop()
+        return 0
+
+
+def _tell(msg: str) -> None:
+    """A message the person sees: a dialog under pythonw (no console), else the console."""
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+        r = tk.Tk()
+        r.withdraw()
+        messagebox.showinfo("dsxt session", msg)
+        r.destroy()
+    except Exception:  # noqa: BLE001
+        import sys
+        if sys.stderr:
+            sys.stderr.write(msg + "\n")

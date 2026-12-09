@@ -74,6 +74,20 @@ under the objective (a coin, a printed page), DSX-BSW in BF, live on, not minimi
 | C11 | The Claude app: "take an image at x2.5 in BF and show it to me" | `run_studies`, `study_status`, `get_image`; the reliability reported |
 
 
+## dsxt session and the move to the installer (2026.12.09.7)
+
+Before: the installer workflow for 2026.12.09.7 passed and `dsxt-setup-2026.12.09.7.exe` is on the release page.
+
+| Test | Steps | Expected |
+|---|---|---|
+| H1 | From pip to the installer (INSTALL.md): Ctrl+C the PowerShell bridge, quit the Claude app this once, `python -m pip uninstall dsx-translator`, the setup (all but the log-in choice) | finishes; Start > dsxt has dsxt session (no dsxt bridge); `where.exe dsxt` gives C:\Program Files\dsxt\bin |
+| H2 | Start > dsxt > dsxt session | a window, no console: Bridge idle, "answered since"; DSX-BSW 1.2.5.46 reachable; Request none; `dsxt bridge status` (dsxt PowerShell) alive, `kind` session |
+| H3 | Start > dsxt > dsxt session again | no second window: the first comes to the front, a note says so |
+| H4 | The Mac's Claude app with `dsxt-mcp` over SSH: "what is the microscope set to?", then a series of 5 images (interval 20 s) | the status; in the window the Request row (id, running, its stage) and the last steps; STOP stops it between steps, DSX-BSW put back |
+| H5 | Minimize DSX-BSW | the DSX-BSW row says MINIMIZED within ~2 s; restore it |
+| H6 | The setup again (same version) with the Claude app open and the session running | the update finishes without quitting the Claude app; the session window closes (its heartbeat stopped); start the session again, reconnect the dsxt connector in the app, H4's status works |
+| H7 | End session with a request running | asks first; Yes stops the request (put back) and the bridge (`dsxt bridge status`: stopped) |
+
 ## The installer (2026.12.08.34)
 
 The GitHub workflow tests a silent install on a clean Windows; these are what it cannot (the real PC, a person).

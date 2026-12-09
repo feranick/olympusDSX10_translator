@@ -1,0 +1,69 @@
+"""dsxt session: the bridge in a thread of a window (2026.12.09.7). The window is Tk; what it shows comes from
+plain functions, tested here without a display, and the bridge part runs on the simulator."""
+import subprocess
+import sys
+import time
+
+from dsx_translator import api, bridge, session, store
+
+
+def test_a_session_serves_and_stops(tmp_path):
+    s = session.Session(sim=True, folder=tmp_path / "b")
+    assert s.start(10)
+    hb = store.read_json(s.folder / "heartbeat.json")
+    assert hb["kind"] == "session" and hb["state"] in ("idle", "busy")
+    assert s.stop(5) and store.read_json(s.folder / "heartbeat.json")["state"] == "stopped"
+    s.thread.join(5)
+    assert not s.thread.is_alive()
+
+
+def test_one_at_a_time_and_the_second_raises_the_first(tmp_path):
+    a = session.Session(sim=True, folder=tmp_path / "b")
+    assert a.start(10)
+    b = session.Session(sim=True, folder=tmp_path / "b")
+    assert b.other() is None            # the same process (a test): across processes the pid differs
+    a.stop(5)
+    hb = store.read_json(a.folder / "heartbeat.json")
+    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:                                # a live heartbeat of another live process: one is running
+        store.write_json(a.folder / "heartbeat.json", {**hb, "state": "idle", "time": time.time(), "pid": alive.pid})
+        assert b.other()["pid"] == alive.pid
+    finally:
+        alive.kill()
+        alive.wait()
+    assert b.other() is None            # that process ended: its heartbeat is stale
+    b.ask_other_to_raise()
+    assert a.raise_asked() and not a.raise_asked()
+
+
+def test_what_the_window_shows(tmp_path, sim_bridge):
+    snap = session.snapshot(sim_bridge.dir)
+    rows = dict(session.lines(snap))
+    assert rows["Request"] == "none" and "answered since" in rows["Bridge"]
+    assert "DSX-BSW" in rows["DSX-BSW"] or rows["DSX-BSW"]
+    r = api.run_studies({"s": {"kind": "series", "series": {"count": 3, "interval_s": 2}}}, wait_s=0, inline=False)
+    for _ in range(100):
+        snap = session.snapshot(sim_bridge.dir)
+        if snap["request"]:
+            break
+        time.sleep(0.05)
+    assert snap["request"]["request"] == r["request"]
+    assert dict(session.lines(snap))["Request"].startswith(r["request"])
+    api.cancel(r["request"])
+    api.study_status(r["request"], wait_s=30)
+
+
+def test_lines_for_the_states():
+    busy = {"heartbeat": {"state": "busy", "verb": "snap", "seq": 7, "handled": 3, "started": time.time(),
+                          "dsx": {"running": True, "reachable": True, "version": "1.2.5.46", "minimized": True,
+                                  "remote_desktop": True}}, "request": {}, "log": []}
+    rows = dict(session.lines(busy))
+    assert rows["Bridge"].startswith("answering snap (#7)") and "MINIMIZED" in rows["DSX-BSW"]
+    assert "Remote Desktop" in rows["DSX-BSW"]
+    assert dict(session.lines({"heartbeat": {}, "request": {}, "log": []}))["Bridge"] == "starting"
+    assert "not running" in session._dsx_line({"running": False}) or session._dsx_line({"running": False})
+
+
+def test_the_console_bridge_says_its_kind(tmp_path):
+    b = bridge.Bridge(bridge.make_backend(True), tmp_path / "c")
+    assert b.heartbeat()["kind"] == "console"

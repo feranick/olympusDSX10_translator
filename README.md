@@ -26,9 +26,10 @@ and [planning.md](planning.md).
 **The installer** (from .34, as phnt's): `dsxt-setup-<version>.exe` from the repository's *Releases* page, run by an
 administrator on the DSX PC. It installs dsxt for every account in `C:\Program Files\dsxt` with its own Python and
 every package (numpy, scipy, scikit-image, tifffile, Pillow, comtypes, the MCP SDK, Tk), puts `dsxt` and `dsxt-mcp` on
-the machine's PATH (SSH logins too), adds **Start > dsxt > dsxt bridge** (and, if ticked, the bridge at log-in), and
+the machine's PATH (SSH logins too), adds **Start > dsxt > dsxt session** (the bridge in a window; if ticked, at log-in), and
 writes `connect.txt`, the Claude app's entry. An update ends dsxt's processes first (a running request stops between
-steps and puts DSX-BSW's set-up back). Everything about it: [INSTALL.md](INSTALL.md).
+steps and puts DSX-BSW's set-up back) and the MCP server, not the Claude app: reconnect its dsxt connector after.
+Everything about it, and moving from a pip install: [INSTALL.md](INSTALL.md).
 
 **From a clone** (development, or before the installer): `python -m pip install -e ".[mcp]"`, then `dsxt status`;
 updates are `git pull` and a restart of the bridge and the chat app's connector, and `pip install -e ".[mcp]"` again
@@ -41,7 +42,8 @@ dsxt bridge` in one terminal, `DSXT_MODE=sim dsxt instrument status --line` in a
 
 | Command | What it does |
 |---|---|
-| `dsxt bridge` | Runs the bridge **here**: start it in the desktop session where DSX-BSW runs (at the PC, not over SSH) and leave it running. `--sim`: the simulator |
+| `dsxt session` | The bridge in a window at the PC (Start > dsxt > dsxt session): its state, DSX-BSW's, the request running with STOP, the last steps, End session. One at a time. `--sim`: the simulator; `--minimized` (at log-in) |
+| `dsxt bridge` | The same bridge in a console instead: start it in the desktop session where DSX-BSW runs (at the PC, not over SSH) and leave it running. `--sim`: the simulator |
 | `dsxt bridge status` / `ping` | The bridge's heartbeat (alive, busy, DSX-BSW reachable and drawn, its version and start); one round trip |
 | `dsxt instrument status [--line]` | The instrument as DSX-BSW shows it: objective, stage XY and Z (um), view, zoom, method, brightness, exposure and AUTO, ISO, live, Auto save, busy; `summary.can_image`, warnings (minimized, Tutorial mode, busy, an untested DSX-BSW version, DSX-BSW restarted) |
 | `dsxt instrument discover` | The same plus every control, saved in `~/dsxt/discovery/`, and `profile.proposed.json` |

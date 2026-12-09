@@ -37,17 +37,17 @@ def heartbeat(d: Path | None = None) -> dict:
 def alive(hb: dict) -> tuple[bool, str]:
     if not hb.get("present"):
         return False, ("the dsxt bridge has never run with this folder: start it in the desktop session where "
-                       "DSX-BSW runs (dsxt bridge, or its Start menu entry)")
+                       "DSX-BSW runs (Start > dsxt > dsxt session at the PC)")
     age = hb.get("age_s", 1e9)
     if hb.get("state") == "stopped":
-        return False, f"the dsxt bridge was stopped {age:.0f} s ago: start it again (dsxt bridge)"
+        return False, f"the dsxt bridge was stopped {age:.0f} s ago: start it again (Start > dsxt > dsxt session at the PC)"
     if age <= FRESH_S:
         return True, "fresh heartbeat"
     if hb.get("state") == "busy" and hb.get("since") and \
             time.time() - float(hb["since"]) <= float(hb.get("allowance_s") or 0) + FRESH_S:
         return True, f"busy with {hb.get('verb')} (within its allowance)"
     return False, (f"the dsxt bridge's heartbeat is {age:.0f} s old: it is not running (or its session is not "
-                   "drawn); start it in the desktop session where DSX-BSW runs")
+                   "drawn); start it in the desktop session where DSX-BSW runs (Start > dsxt > dsxt session)")
 
 
 def _seq() -> str:

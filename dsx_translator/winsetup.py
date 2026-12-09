@@ -168,7 +168,7 @@ def write_connect(folder: Path, python: Path, on_path: bool, log: Log) -> Path |
             "(Claude desktop: Settings > Developer > Edit Config, claude_desktop_config.json). The account is the one\n"
             "that installed dsxt: use the account you log in with over SSH (OpenSSH Server must be on, and your SSH\n"
             "key in that account's authorized_keys). The bridge must run at the PC, in the desktop session where\n"
-            "DSX-BSW runs (Start > dsxt > dsxt bridge).\n\n" + json.dumps(connect_entry(on_path, python), indent=2) + "\n")
+            "DSX-BSW runs (Start > dsxt > dsxt session).\n\n" + json.dumps(connect_entry(on_path, python), indent=2) + "\n")
     try:
         p.write_text(text, encoding="utf-8")
         log(f"how to connect from another computer: {p}")

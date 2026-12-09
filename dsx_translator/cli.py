@@ -11,7 +11,8 @@
   dsxt instrument status [--line]     the instrument as DSX-BSW shows it (through the bridge), read only
   dsxt instrument discover            the same plus every control, saved, and a profile proposal
   dsxt profile show|default|propose [DISCOVERY]|import FILE|set KEY VALUE
-  dsxt bridge [--sim] [--folder DIR]  run the bridge here: in the desktop session where DSX-BSW runs
+  dsxt session [--sim] [--minimized]  the bridge in a window, where DSX-BSW runs (Start > dsxt > dsxt session)
+  dsxt bridge [--sim] [--folder DIR]  the same bridge in this console instead (Ctrl+C ends it)
   dsxt bridge status|ping|timing      the bridge's heartbeat; one round trip; how long DSX-BSW takes to read
   dsxt run-request FOLDER             (internal) the runner of one request
   dsxt window ask|stop FOLDER         (internal) the go-ahead / STOP window at the PC
@@ -150,6 +151,17 @@ def cmd_bridge(a):
     return BRIDGE[a.action](folder)
 
 
+def cmd_session(a):
+    from . import session
+    return session.main(sim=True if a.sim else None, minimized=a.minimized, close_after=a.close_after)
+
+
+def _session_args(p):
+    p.add_argument("--sim", action="store_true", help="the simulator (any OS)")
+    p.add_argument("--minimized", action="store_true", help="start with the window minimized (at log-in)")
+    p.add_argument("--close-after", type=float, help="end the session after this many seconds (tests)")
+
+
 def cmd_run_request(a):
     st = runner.run(Path(a.folder))
     return 0 if st.get("state") == "finished" else 1
@@ -207,13 +219,13 @@ COMMANDS = {
     "confirm": (_confirm_args, cmd_confirm), "cancel": (_request, cmd_cancel), "jobs": (None, cmd_jobs),
     "instrument": (_instrument_args, cmd_instrument), "profile": (_profile_args, cmd_profile),
     "bridge": (_bridge_args, cmd_bridge), "run-request": (lambda p: p.add_argument("folder"), cmd_run_request),
-    "window": (_window_args, cmd_window),
+    "window": (_window_args, cmd_window), "session": (_session_args, cmd_session),
 }
 
 
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="dsxt", description="dsxt: studies (JSON) -> an Olympus DSX1000 through "
-                                                          "DSX-BSW. Phase 2: images and autofocus.")
+                                                          "DSX-BSW. Phase 3: images, focus, 3D, series, calibration, measure.")
     ap.add_argument("--version", action="version", version=__version__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, (args, _) in COMMANDS.items():
