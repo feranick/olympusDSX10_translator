@@ -40,6 +40,8 @@ class Model:
     method: str = "BF"
     shown: str = "BF"          # whose light controls are on screen: DSX-BSW swaps them in over >1 s (2026-12-08)
     lag: int = 0               # reads / refreshes until they are
+    just_captured: bool = False   # D1: live turned off now shows the captured image ...
+    review: bool = False          # ... and greys the zoom and light sliders until live is on again
     zoom: int = 0
     brightness: dict = field(default_factory=lambda: {s: 10000.0 for s in SUFFIX.values()})
     exposure: dict = field(default_factory=lambda: {s: 40.0 for s in SUFFIX.values()})
@@ -155,6 +157,7 @@ class SimBackend:
         self._render_zoom()
         self._render_light()
         self._render_status()
+        self._render_review()
         self._render_autosave()
         self._render_panels()
         self._render_dialog()
@@ -193,6 +196,12 @@ class SimBackend:
                 r["name"] = _ms_label(optics.ms_at(optics.EXPOSURE, self.m.exposure[sfx]) or 0.04)
             elif a.startswith("tglbAutoExposure"):
                 r["toggle"] = "on" if self.m.auto[sfx] else "off"
+
+    def _render_review(self) -> None:
+        for r in self.tree:
+            a = r.get("automation_id") or ""
+            if a == "sldOverall" or a.startswith("sldBrightness"):
+                r["enabled"] = not self.m.review
 
     def _render_status(self) -> None:
         z = f"{self.m.z:.0f}"
@@ -330,6 +339,9 @@ class SimBackend:
             self.m.saveas = not self.m.saveas
         elif r["i"] == self.tree[self.aids["btnMenuLive"][0]]["parent"]:
             self.m.live = not self.m.live
+            self.m.review = not self.m.live and self.m.just_captured
+            if self.m.live:
+                self.m.just_captured = self.m.review = False
 
     def _op_select(self, r, v):
         m = RADIO.get(r.get("automation_id"))
@@ -387,6 +399,7 @@ class SimBackend:
                   "BFLightBrightnessLevel": int(self.m.brightness[SUFFIX["BF"]]), "ObjectiveLensType": "SXLOB",
                   "ObjectiveLensMagnification": 3, "PBF": "In" if self.m.method == "OBQ" else "Out"}
         self.m.live = True          # 2026-12-08: DSX-BSW turns live on for a capture
+        self.m.just_captured = True
         path = Path(self.m.folder) / f"{self.m.name}_{self.m.counter:04d}.dsx"
         dsximage.write_test(path, fields, level=int(self.faults.get("level") or 128))
         self.m.counter += 1

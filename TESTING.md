@@ -45,8 +45,8 @@ and "DIC" (.27 checks them).
 
 | Test | Steps | Expected |
 |---|---|---|
-| D1 | .28, Remote Desktop connected, live on: C2 (`{"c2": {"kind": "image", "setup": {"zoom": 2.5, "method": "MIX", "brightness": 6000, "exposure_ms": 6.65}, "images": true}}`) | live goes off at the start, comes on for the capture and off again, back on at the end (`restored` ends with live); reliable; well under 108 s (C2 disconnected-speed reads) |
-| D2 | .28, Remote Desktop connected: C4 (autofocus) | autofocus works with live off; live off again after it; back on at the end |
+| D1 | Remote Desktop connected, live on: C2 (`{"c2": {"kind": "image", "setup": {"zoom": 2.5, "method": "MIX", "brightness": 6000, "exposure_ms": 6.65}, "images": true}}`) | live goes off at the start, comes on for the capture and stays on; every `restored` ok; reliable. .28: study 53 s, but zoom and brightness not restored (live turned off after the capture greys them): .29 |
+| D2 | Remote Desktop connected: C4 (autofocus) | autofocus works with live off at the start; back on at the end |
 
 Before each test: `dsxt bridge status` shows the version expected (an old bridge still running answers instead of
 the new one). A failed request has `calls.jsonl`; each window at the PC writes `window_<kind>.log`. Disconnect

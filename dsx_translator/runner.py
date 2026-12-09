@@ -57,8 +57,9 @@ def preflight(run: Run) -> None:
 
 
 def live_for_reads(run: Run) -> None:
-    """Live off for the request, back on at the end (2026-12-08, Remote Desktop connected: a light read 6.7 s
-    with live on, 1.3 s with it off). profile operator.live_off: remote_desktop (default), always, never."""
+    """Live off from the start of the request until DSX-BSW turns it on for the first capture (2026-12-08, Remote
+    Desktop connected: a light read 6.7 s with live on, 1.3 s with it off; never turned off after a capture, D1),
+    back on at the end. profile operator.live_off: remote_desktop (default), always, never."""
     mode = run.prof["operator"].get("live_off", "remote_desktop")
     wanted = mode == "always" or (mode == "remote_desktop" and getattr(run, "remote_desktop", False))
     if not wanted or not run.found.get("live"):
@@ -70,7 +71,7 @@ def live_for_reads(run: Run) -> None:
     run.expect["live"] = False
     if run.live_off:     # the slow reads are dealt with: no warning about them
         run.warnings = [w for w in run.warnings if "Remote Desktop" not in w]
-        run.progress(live_off="live off during the request, back on at the end (faster reads)")
+        run.progress(live_off="live off until the first capture, back on at the end (faster reads)")
 
 
 def stop_window(run: Run) -> None:

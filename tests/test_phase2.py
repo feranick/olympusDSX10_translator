@@ -299,18 +299,30 @@ def test_method_reports_its_own_suffix(b, method):
     assert call(b, "set_method", method=method)["suffix"] == C.METHOD_SUFFIX[method]
 
 
-def test_live_off_for_the_request_and_after_each_capture(sim_bridge):
-    """2026-12-08: over Remote Desktop, reads ~5x faster with live off; a capture turns live on again."""
+def test_live_off_until_the_first_capture_and_the_restore_works(sim_bridge):
+    """2026-12-08: over Remote Desktop, reads ~5x faster with live off. D1: live turned off again right after a
+    capture greyed the zoom and light controls and the restore failed: live is left on after a capture."""
     p = profile.load()
     p["operator"]["live_off"] = "always"
     profile.save(p)
-    r = api.run_studies({"a": {"kind": "image", "acquire": {"count": 2}}}, wait_s=20, inline=True)
+    r = api.run_studies({"a": {"kind": "image", "setup": {"zoom": 2.5, "method": "MIX", "brightness": 6000},
+                               "acquire": {"count": 2}}}, wait_s=20, inline=True)
     s = api.study_status(r["request"], wait_s=30)
     assert s["results"]["a"]["reliable"], s["results"]["a"]
-    assert [x["what"] for x in s["restored"]][-1] == "live" and sim_bridge.b.m.live is True
-    lines = [json.loads(x) for x in (requests.find(r["request"]) / "calls.jsonl").read_text().splitlines()]
-    snaps = [x["answer"] for x in lines if x["verb"] == "snap"]
-    assert all(x["live_off_again"] for x in snaps) and all(x["reads"]["reads"] == 1 for x in snaps)
+    assert all(x["ok"] for x in s["restored"]), s["restored"]
+    m = sim_bridge.b.m
+    assert (m.zoom, m.brightness["UprightHighMagMIXCoaxial"], m.method, m.live) == (0, 10000.0, "BF", True)
+
+
+def test_live_off_after_a_capture_greys_the_sliders(b, tmp_path):
+    """D1 at the instrument: capture, live off, the zoom slider greyed and ignored."""
+    call(b, "set_autosave", on=True, folder=str(tmp_path), name="d1", no_transfer=True)
+    call(b, "snap", folder=str(tmp_path), stable_s=0.05)
+    call(b, "set_live", on=False)
+    with pytest.raises(RuntimeError, match="sldOverall"):
+        call(b, "set_zoom", position=3)
+    call(b, "set_live", on=True)
+    assert call(b, "set_zoom", position=3)["reached"]
 
 
 def test_a_capture_turning_live_on_is_not_someone_elses_change(sim_bridge):

@@ -108,7 +108,7 @@ def no_other_change(run, s) -> list[dict]:
                                                          "auto_exposure", "live")}
     if run.expect.get("auto_exposure", after.get("auto_exposure")):
         exp = {k: v for k, v in exp.items() if k not in VOLATILE}
-    if s.spec.get("kind") == "image" and not getattr(run, "live_off", False):
+    if s.spec.get("kind") == "image":
         exp.pop("live", None)      # DSX-BSW turns live on for a capture (2026-12-08)
     diff = {k: [v, after.get(k)] for k, v in exp.items() if after.get(k) is not None and after.get(k) != v}
     return [_c("no_other_change", not diff, f"changed by someone or something else during the study: {diff}",

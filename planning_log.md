@@ -55,4 +55,6 @@
 - 2026-12-08: RD minimized: no faster. RD connected, live off: 4.1 / 1.3 s (as disconnected). The live view in a
   remote session is the cost. A capture turns live on by itself (t1, good image). .28: live off during a request
   over RD, off again after captures and autofocus, back on at the end. Next: TESTING D1, D2.
+- 2026-12-08: D1 with .28: study right and faster (53 s), restore failed for zoom and MIX brightness: live off right
+  after a capture greys them (confirmed by hand). .29 leaves live on after a capture.
 
