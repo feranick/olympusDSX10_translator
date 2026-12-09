@@ -413,15 +413,21 @@ def calibration_analysis(run: Run, s: Study) -> None:
     """um per pixel at each position from the micrometer's lines: pitch / period, against the file and the table."""
     b = s.spec["calibration"]
     axis, pitch = b.get("axis", "x"), float(b["pitch_um"])
+    region = b.get("region")
     rows = []
     for cap, f in zip(s.result.get("captures", []), s.result.get("files", [])):
-        per = analysis.period(analysis.profile(dsximage.pixels(Path(f["file"])), axis))
+        img = dsximage.pixels(Path(f["file"]))
+        if region:              # a scale in a strip (a chip's vernier, 2026-12-09): only that part
+            h, w = img.shape[:2]
+            img = img[int(region[1] * h):max(int(region[3] * h), int(region[1] * h) + 1),
+                      int(region[0] * w):max(int(region[2] * w), int(region[0] * w) + 1)]
+        per = analysis.period(analysis.profile(img, axis))
         pos = cap.get("zoom_position")
         row = (optics.zoom_row(run.prof["zoom"]["table"], int(pos)) if pos is not None else None) or {}
         rows.append({"zoom_position": pos, **per,
                      "pixel_um": round(pitch / per["period_px"], 5) if per["period_px"] else None,
                      "file_pixel_um": f["conditions"].get("pixel_um"), "table_pixel_um": row.get("pixel_um")})
-    s.result["calibration"] = {"axis": axis, "pitch_um": pitch, "rows": rows}
+    s.result["calibration"] = {"axis": axis, "pitch_um": pitch, "rows": rows, **({"region": region} if region else {})}
 
 
 # ================================================================ measure (phase 3: no instrument)

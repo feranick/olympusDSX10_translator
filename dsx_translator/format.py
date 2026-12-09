@@ -68,7 +68,10 @@ BLOCKS = {
                     "pitch_um": ("num", "the micrometer's line pitch in um (e.g. 10)"),
                     "zoom_positions": ("list", "zoom slider positions to measure at (0-15); default: as it is"),
                     "axis": ("enum:x,y", "which way the lines repeat across the image: x (the lines run up and "
-                                         "down) or y; default x")},
+                                         "down) or y; default x"),
+                    "region": ("list", "[left, top, right, bottom] as fractions of the image (0..1): only that part "
+                                       "is analysed, for a scale that fills a strip (a chip's vernier); default the "
+                                       "whole image")},
     "measure": {"request": ("str", "a finished request id"), "study": ("str", "its study"),
                 "index": ("int", "which of the study's images (default 0)"),
                 "what": ("enum:distance,area", "distance: each segment between the points and the total; "
@@ -292,6 +295,10 @@ def check_calibration(st, prof) -> list[str]:
     if "zoom" in _block(st, "setup") or "zoom_position" in _block(st, "setup"):
         if zp:
             errs.append("calibration: zoom_positions or setup's zoom, not both")
+    r = b.get("region")
+    if r is not None and not (isinstance(r, list) and len(r) == 4 and all(_num(v) and 0 <= v <= 1 for v in r)
+                              and r[0] < r[2] and r[1] < r[3]):
+        errs.append("calibration.region: [left, top, right, bottom], fractions 0..1, left < right and top < bottom")
     return errs
 
 

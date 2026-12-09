@@ -167,3 +167,39 @@ def test_measure_on_a_finished_request_needs_no_bridge(sim_bridge, monkeypatch):
     assert res["reliable"] and res["measure"]["segments_um"] == [pytest.approx(half, abs=0.01)] * 2
     assert res["measure"]["total_um"] == pytest.approx(2 * half, abs=0.02)
     assert not requests.state(requests.find(r2["request"])).get("go_ahead")
+
+
+def test_calibration_on_a_strip_with_region(tmp_path):
+    """A chip's vernier (2026-12-09, x9.3): a 5 um scale fills a thin strip among other features; region analyses
+    only that strip (the whole image gives no clear grating)."""
+    import numpy as np
+    from types import SimpleNamespace
+    from dsx_translator import dsximage, format as fmt, steps
+
+    period_px = 5.0 / 0.58                          # 5 um bars at 0.58 um/px
+
+    def chip(x, y):
+        strip = (y > 0.45 * 600) & (y < 0.55 * 600)
+        bars = 90 * (np.cos(2 * np.pi * x / period_px) > 0)
+        pads = 110 * (np.cos(2 * np.pi * x / 31.0) > 0)             # the chip's wide lines: another, stronger repeat
+        return np.where(strip, bars, pads)
+
+    f = dsximage.write_test(tmp_path / "chip.dsx", {"ImageDataPerPixelX": 0.58e6}, w=600, h=600, pattern=chip)
+    run = SimpleNamespace(prof={"zoom": {"table": []}})
+
+    def study(region=None):
+        spec = {"calibration": {"pitch_um": 5.0, **({"region": region} if region else {})}}
+        return SimpleNamespace(spec=spec, result={"captures": [{"zoom_position": None}],
+                                                  "files": [{"file": str(f), "conditions": {"pixel_um": 0.58}}]})
+    s = study([0.0, 0.46, 1.0, 0.54])
+    steps.calibration_analysis(run, s)
+    row = s.result["calibration"]["rows"][0]
+    assert abs(row["pixel_um"] - 0.58) / 0.58 < 0.02 and s.result["calibration"]["region"] == [0.0, 0.46, 1.0, 0.54]
+    whole = study()
+    steps.calibration_analysis(run, whole)
+    w = whole.result["calibration"]["rows"][0]
+    assert abs(w["period_px"] - 31.0) < 1.0          # the whole image finds the wide lines, not the scale
+    prof = __import__("dsx_translator").profile.default()
+    bad = fmt.check_calibration({"calibration": {"pitch_um": 5, "region": [0.5, 0.2, 0.4, 0.9]}}, prof)
+    assert any("region" in e for e in bad)
+    assert not fmt.check_calibration({"calibration": {"pitch_um": 5, "region": [0, 0.46, 1, 0.54]}}, prof)
