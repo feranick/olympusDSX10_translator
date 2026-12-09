@@ -59,4 +59,5 @@
   after a capture greys them (confirmed by hand). .29 leaves live on after a capture.
 - 2026-12-08: D1 passed with .29 (71 s). D2: the AF button is greyed with live off (refused, nothing moved); .30
   turns live on before autofocus.
+- 2026-12-08: D2 passed with .30. Phase 2 complete at the instrument, over Remote Desktop too (C1-C11, D1, D2).
 
