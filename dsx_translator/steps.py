@@ -337,7 +337,7 @@ def heights(run: Run, s: Study) -> None:
         h = dsximage.height(Path(f["file"]), per) if per else None
         if h is None:
             continue
-        f["height"] = dsximage.height_stats(h)
+        f["height"] = dsximage.height_stats(h, top_um=65535 * per)
         if s.spec.get("images"):
             f["height_png"] = dsximage.height_preview(h, Path(f["file"]).with_name(Path(f["file"]).stem
                                                                                     + "_height.png"))
@@ -456,7 +456,16 @@ def state_after(run: Run, s: Study) -> None:
 
 # ================================================================ restore
 def restore(run: Run) -> None:
-    """Every change undone, newest first; each attempt recorded, none stops the others."""
+    """Every change undone, newest first; each attempt recorded, none stops the others. DSX-BSW's window is
+    brought back first if it was minimized meanwhile (G1, 2026-12-09: every put-back was refused)."""
+    if run.undo:
+        try:
+            res = run.call("unminimize")
+            if res.get("was_minimized"):
+                run.restored.append({"what": "DSX-BSW's window (it was minimized)", "to": {"state": "normal"},
+                                     "ok": bool(res.get("reached"))})
+        except Exception:  # noqa: BLE001
+            pass
     while run.undo:
         verb, args, what = run.undo.pop()
         try:

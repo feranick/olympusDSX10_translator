@@ -93,6 +93,14 @@ Before: `git pull` (or the installer), the bridge restarted; `limits.z_travel_um
 in focus (a coin's edge, a printed letter), BF, zoom x2.5; DSX-BSW in 2D, its 3D settings as you left them (note
 them). Remote Desktop connected is fine.
 
+**G1 passed** (2026.12.09.4, 2026-12-09, x1.4): Fine, 600 um around the focus: 5 steps of 137.878 um, the file
+with 5 slices, heights 310-395 um (1st-99th percentile), Z back at 39992, 15 checks; Auto save writes 3D files
+(**G2 passed**). A first try with Fast (4 steps of 275.756 um, Fast's pitch twice Fine's) found no height
+anywhere (the whole map at its 16-bit maximum); DSX-BSW was then minimized by mistake, the state after came back
+empty and every put-back was refused (2026.12.09.5: the window is brought back first; the study says it could not
+read DSX-BSW after). **G4 passed**: x1.0 Fast, 200 um: pitch 483.426 um, 1 step, refused before Z moved, no
+message from DSX-BSW, put back.
+
 | Test | Steps | Expected |
 |---|---|---|
 | G1 | `{"g1": {"kind": "efi", "efi": {"range_um": 600, "mode": "fast"}, "images": true}}` | the go-ahead names a 3D scan of up to 600 um; at the PC 3D, the Range tab, Manual, "Set at center pos." and 600 appear; Steps >= 2; Z goes through the range and back; `efi`: pitch, steps, start and end, heights in um, the height PNG; reliable |

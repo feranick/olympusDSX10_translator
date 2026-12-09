@@ -176,6 +176,14 @@ def v_show_window(ctx, a):
     return window.spawn(a.get("kind", "ask"), a["folder"], simulated=ctx.b.mode == "sim")
 
 
+def v_unminimize(ctx, a):
+    """DSX-BSW's window back from minimized (the put-back needs it: G1, 2026-12-09, minimized by mistake during a
+    request, refused every restore). Changes no setting; waits until a read is no longer minimized."""
+    was = bool(ctx.b.unminimize())
+    ok = not was or ctx.wait(lambda recs: not uia.minimized(recs), 10)
+    return _result(ctx, was_minimized=was, reached=bool(ok))
+
+
 def v_timing(ctx, a):
     """How long DSX-BSW takes to answer: a full read, a light read, one control refreshed (x5)."""
     out = {}
@@ -766,6 +774,7 @@ TABLE: dict[str, Verb] = {
     "dialogs": Verb(0, 30, v_dialogs, False),
     "show_window": Verb(0, 10, v_show_window, False),
     "timing": Verb(0, 120, v_timing, False),
+    "unminimize": Verb(0, 20, v_unminimize, False),
     "set_zoom": Verb(1, 90, v_set_zoom),
     "set_method": Verb(1, 40, v_set_method),
     "set_brightness": Verb(1, 40, v_set_brightness),

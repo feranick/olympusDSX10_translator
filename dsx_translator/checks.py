@@ -234,12 +234,30 @@ def measured(run, s) -> list[dict]:
 # ---------------------------------------------------------------- efi (DSX-BSW's 3D acquisition)
 def efi_plan(run, s) -> list[dict]:
     e = s.result.get("efi") or {}
-    return [_c("efi.steps", (e.get("steps") or 0) >= 2, f"{e.get('steps')} step(s): DSX-BSW needs 2 or more",
-               steps=e.get("steps"), pitch_um=e.get("pitch_um")),
-            _c("efi.within_travel", e.get("travel_um") is not None and (
-                not run.prof["limits"].get("z_travel_um") or e["travel_um"] <= run.prof["limits"]["z_travel_um"]),
-               f"the scan reached {e.get('travel_um')} um from Z: more than limits.z_travel_um",
-               travel_um=e.get("travel_um"))]
+    lim = run.prof["limits"].get("z_travel_um") or 0
+    out = [_c("efi.steps", (e.get("steps") or 0) >= 2, f"{e.get('steps')} step(s): DSX-BSW needs 2 or more",
+              steps=e.get("steps"), pitch_um=e.get("pitch_um"))]
+    if e.get("travel_um") is not None:          # worked out only once the steps were enough (G4)
+        out.append(_c("efi.within_travel", not lim or e["travel_um"] <= lim, f"the scan would take Z "
+                      f"{e['travel_um']} um from where it was: more than limits.z_travel_um ({lim})",
+                      travel_um=e["travel_um"]))
+    return out
+
+
+def efi_written(run, s) -> list[dict]:
+    """The file, only once the scan was started (G4: refused before it, '0 of 1 captures' was noise)."""
+    return files_written(run, s) if (s.result.get("efi") or {}).get("how") else []
+
+
+def state_read_after(run, s) -> list[dict]:
+    """DSX-BSW could be read after the study (G1, 2026-12-09: minimized, the state after was empty and the study
+    still passed)."""
+    after = s.result.get("after")
+    if after is None:
+        return []
+    ok = any(after.get(k) is not None for k in ("method", "zoom_position", "z"))
+    return [_c("state.read_after", ok, "DSX-BSW could not be read after the study (minimized, or not drawn?): "
+               "the checks of what it shows after were not made")]
 
 
 def efi_file(run, s) -> list[dict]:
@@ -249,7 +267,11 @@ def efi_file(run, s) -> list[dict]:
     if f is None:
         return []
     c, e = f["conditions"], s.result.get("efi") or {}
-    out = [_c("efi.height_map", bool(f.get("height")), "the file has no height map (a 2D file?)")]
+    h = f.get("height") or {}
+    out = [_c("efi.height_map", bool(h), "the file has no height map (a 2D file?)")]
+    if h.get("at_top", 0) > 0.5:     # G1 Fast, 2026-12-09: every pixel at the 16-bit maximum, no height found
+        out.append(_warn("efi.height_found", f"{h['at_top']:.0%} of the height map is at its maximum (no height "
+                         "found there): a finer pitch (mode fine) or more relief", at_top=h["at_top"]))
     if c.get("ZSliceTotal") is not None and e.get("steps"):
         out.append(_c("efi.slices", int(c["ZSliceTotal"]) == int(e["steps"]), f"the file records "
                       f"{c['ZSliceTotal']:g} slices, DSX-BSW showed {e['steps']} steps", file=c["ZSliceTotal"],
@@ -261,17 +283,19 @@ def efi_file(run, s) -> list[dict]:
     return out
 
 
-CAPTURE_CHECKS = [files_written, exposure_ok, no_dialog, same_process, tutorial_off, no_other_change, z_by_others]
+CAPTURE_CHECKS = [files_written, exposure_ok, no_dialog, same_process, tutorial_off, state_read_after,
+                  no_other_change, z_by_others]
 
 CHECKS = {
     "image": [readback, files_written, file_conditions, exposure_ok, no_dialog, focus_found, z_within, same_process,
-              tutorial_off, no_other_change, z_by_others],
-    "focus": [readback, focus_found, z_within, same_process, tutorial_off, no_other_change, z_by_others],
+              tutorial_off, state_read_after, no_other_change, z_by_others],
+    "focus": [readback, focus_found, z_within, same_process, tutorial_off, state_read_after, no_other_change,
+              z_by_others],
     "series": [readback, file_conditions, *CAPTURE_CHECKS, series_timing, series_drift, series_brightness],
     "calibration": [readback, *CAPTURE_CHECKS, calibration_lines, calibration_vs_file],
     "measure": [measured],
-    "efi": [readback, efi_plan, files_written, file_conditions, efi_file, no_dialog, same_process, tutorial_off,
-            no_other_change, z_by_others],
+    "efi": [readback, efi_plan, efi_written, file_conditions, efi_file, no_dialog, same_process, tutorial_off,
+            state_read_after, no_other_change, z_by_others],
 }
 
 

@@ -83,6 +83,15 @@ class UIABackend:
         """The one access call that changes DSX-BSW (actions.OPS)."""
         return actions.act(self._uia, handle, op, value)
 
+    def unminimize(self) -> bool:
+        """DSX-BSW's main window back from minimized (ShowWindow SW_RESTORE); True when it was minimized."""
+        _, wins = self._procs_wins()
+        if not wins or not wins[0].get("minimized"):
+            return False
+        import ctypes
+        ctypes.windll.user32.ShowWindow(wins[0]["hwnd"], 9)
+        return True
+
 
 class Bridge:
     def __init__(self, backend, folder: Path | None = None):

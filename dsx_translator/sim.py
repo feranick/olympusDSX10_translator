@@ -181,10 +181,10 @@ class SimBackend:
         self._add(combo, "ListItem", "lblCombItemCenterBase", "Set at center pos.", patterns=["SelectionItem"])
 
     def pitch3d(self) -> float:
-        """The 3D pitch DSX-BSW picks (round 8: Fast 483.426 um at x1.0 and 142.024 at x2.5, Fine 137.878 at x1.4);
-        a power law through those, for the simulator only."""
+        """The 3D pitch DSX-BSW picks (round 8 and G1: Fast 483.426 um at x1.0, 275.756 at x1.4, 142.024 at x2.5;
+        Fine half of Fast: 137.878 at x1.4); a power law near those, for the simulator only."""
         zoom = optics.ZOOM[self.m.zoom][1]
-        return round(483.426 * zoom ** -1.336 * (0.455 if self.m.mode3d == "fine" else 1.0), 3)
+        return round(483.426 * zoom ** -1.336 * (0.5 if self.m.mode3d == "fine" else 1.0), 3)
 
     def span3d(self) -> tuple[float, float]:
         """Start and End (um) the Range tab shows for the range and base."""
@@ -361,6 +361,10 @@ class SimBackend:
                 "version": VERSION, "session": 1, "session_name": "Console", "windows": 1 + bool(self.m.dialog),
                 "minimized": bool(self.faults.get("minimized")), "title": "DSX-BSW",
                 "why": "reachable: 1 window(s), main 'DSX-BSW' (simulator)"}
+
+    def unminimize(self) -> bool:
+        was = bool(self.faults.pop("minimized", None))
+        return was
 
     def session(self) -> dict:
         return {"session_id": 1, "session_name": "Console", "ssh": False, "simulator": True}

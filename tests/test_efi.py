@@ -107,3 +107,37 @@ def test_height_preview_is_percentile_scaled(tmp_path):
     h[40:60, 40:60] = 10.0
     out = dsximage.height_preview(h, tmp_path / "h.png")
     assert out["black_um"] == 0 and out["white_um"] == 10 and (tmp_path / "h.png").exists()
+
+
+def test_too_few_steps_reports_only_what_applies(sim_bridge):
+    """G4 (2026-12-09): refused before the scan; 'reached None um' and '0 of 1 captures' were noise."""
+    sim_bridge.b.m.zoom = 0
+    r, s = _run({"h": {"kind": "efi", "efi": {"range_um": 300, "mode": "fast"}}})
+    failed = [c["name"] for c in s["results"]["h"]["checks_failed"]]
+    assert failed == ["efi.steps"], failed
+
+
+def test_minimized_during_the_request_is_said_and_the_put_back_still_happens(sim_bridge):
+    """G1 (2026-12-09): DSX-BSW minimized by mistake; the state after was empty, the study passed, every put-back
+    was refused. Now: unreliable (state.read_after) and the window is brought back before the put-back."""
+    b = sim_bridge.b
+    b.m.zoom = 5
+    orig = b._op_select
+
+    def select_then_minimize(r, v):                       # minimized once 2D is back, before the state after
+        orig(r, v)
+        if r.get("automation_id") == "rbtnSnap" and not b.faults.get("done"):
+            b.fault("minimized")
+            b.fault("done")
+    b._op_select = select_then_minimize
+    r, s = _run({"h": {"kind": "efi", "efi": {"range_um": 800}}})
+    res = s["results"]["h"]
+    assert not res["reliable"] and any("could not be read after" in w for w in res["unreliable_because"])
+    assert s["restored"][0]["what"].startswith("DSX-BSW's window") and all(x["ok"] for x in s["restored"])
+    assert not b.m.acq3d and not b.m.autosave and not b.faults.get("minimized")
+
+
+def test_a_height_map_at_its_maximum_is_flagged():
+    h = np.full((50, 50), 65535 * 0.0126)
+    assert dsximage.height_stats(h, top_um=65535 * 0.0126)["at_top"] == 1.0
+    assert dsximage.height_stats(h * 0.5, top_um=65535 * 0.0126)["at_top"] == 0.0
