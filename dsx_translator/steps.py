@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import analysis, bridge_client, lifecycle, config, dsximage, optics, profile, requests, verbs
+from . import analysis, bridge_client, checks, lifecycle, config, dsximage, optics, profile, requests, verbs
 
 
 LATE_S = 600     # a verb slower than its allowance is still waited for: its undo must be known before restoring
@@ -423,8 +423,9 @@ def calibration_analysis(run: Run, s: Study) -> None:
                       int(region[0] * w):max(int(region[2] * w), int(region[0] * w) + 1)]
         per = analysis.period(analysis.profile(img, axis))
         pos = cap.get("zoom_position")
-        row = (optics.zoom_row(run.prof["zoom"]["table"], int(pos)) if pos is not None else None) or {}
-        rows.append({"zoom_position": pos, **per,
+        table = checks.objective_table(run, f["conditions"])
+        row = (optics.zoom_row(table, int(pos)) if pos is not None else None) or {}
+        rows.append({"zoom_position": pos, **per, "objective_x": f["conditions"].get("ObjectiveLensMagnification"),
                      "pixel_um": round(pitch / per["period_px"], 5) if per["period_px"] else None,
                      "file_pixel_um": f["conditions"].get("pixel_um"), "table_pixel_um": row.get("pixel_um")})
     s.result["calibration"] = {"axis": axis, "pitch_um": pitch, "rows": rows, **({"region": region} if region else {})}

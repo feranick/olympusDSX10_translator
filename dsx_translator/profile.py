@@ -24,9 +24,12 @@ DEFAULT = {
     "reviewed_on": None,
     "source": "built-in defaults (phase 0, one DSX10-UZH, DSX-BSW 1.2.5.46)",
     "dsx": {"process": "DSX-BSW-APP.exe", "versions": ["1.2.5.46"]},
-    "objectives": {"DSX10-SXLOB3X": {"magnification": 3, "working_distance_mm": None}},
+    "objectives": {"DSX10-SXLOB3X": {"magnification": 3, "working_distance_mm": None},
+                   "DSX10-SXLOB10X": {"magnification": 10, "working_distance_mm": None}},
     "zoom": {"positions": [0, 15], "pixel_um": {"0": 5.385},     # slider position -> um per image pixel (P1.7)
-             "table": optics.zoom_table()},                       # round 7: position -> zoom, view, um/pixel
+             "table": optics.zoom_table(),                        # round 7: position -> zoom, view, um/pixel
+             "objective": optics.TABLE_OBJECTIVE,                 # ... taken with this objective
+             "tables": {}},                                       # objective -> its own measured table (else scaled)
     "methods": ["BF", "OBQ", "DF", "MIX", "DIC"],                 # PO was disabled with SXLOB3X
     "brightness": {"min": 0, "max": 10000, "step": 100},
     "exposure": {"slider": [0, 373], "ms": [None, None],          # slider -> ms is not linear (P1.12)
@@ -62,7 +65,7 @@ def default() -> dict:
 def _merge(base: dict, over: dict, problems: list, prefix="") -> dict:
     out = copy.deepcopy(base)
     for k, v in over.items():
-        if k not in base and prefix not in ("objectives.", "zoom.pixel_um."):
+        if k not in base and prefix not in ("objectives.", "zoom.pixel_um.", "zoom.tables."):
             if prefix == "" and k in ("proposed_from", "notes", "changes"):
                 out[k] = v
                 continue
@@ -114,8 +117,8 @@ def propose(discovery: dict) -> dict:
         prof["dsx"]["versions"] = [dsx["version"]]
     if st.get("objective"):
         mag = re.search(r"(\d+(?:\.\d+)?)X$", st["objective"])
-        prof["objectives"] = {st["objective"]: {"magnification": _num(mag.group(1)) if mag else None,
-                                                "working_distance_mm": None}}
+        prof["objectives"].setdefault(st["objective"], {"magnification": _num(mag.group(1)) if mag else None,
+                                                        "working_distance_mm": None})
     methods = [METHOD_IDS[r["automation_id"]] for r in tree
                if r.get("automation_id") in METHOD_IDS and r.get("enabled") and "frmSpeculum" in (r.get("path") or "")]
     if methods:

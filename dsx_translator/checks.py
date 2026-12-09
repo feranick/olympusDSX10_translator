@@ -33,7 +33,20 @@ def _zoom_row(run, s, k: int = 0) -> dict | None:
     caps = s.result.get("captures", [])
     pos = caps[k].get("zoom_position") if k < len(caps) and caps[k].get("zoom_position") is not None else \
         (s.result.get("after") or {}).get("zoom_position")
-    return optics.zoom_row(run.prof["zoom"]["table"], int(pos)) if pos is not None else None
+    files = s.result.get("files", [])
+    table = objective_table(run, files[k]["conditions"] if k < len(files) else None)
+    return optics.zoom_row(table, int(pos)) if pos is not None else None
+
+
+def objective_table(run, conditions: dict | None = None) -> list[dict]:
+    """The zoom table for the objective a file was taken with (its recorded magnification), else the one DSX-BSW
+    showed at the start (2026-12-09: SXLOB3X and SXLOB10X; DSX-BSW names the one mounted)."""
+    mag = (conditions or {}).get("ObjectiveLensMagnification")
+    try:
+        mag = float(mag) if mag not in (None, "") else None
+    except (TypeError, ValueError):
+        mag = None
+    return optics.table_for(run.prof, None if mag else getattr(run, "objective", None), mag)
 
 
 # the method as DSX-BSW writes it in the file (C2: MIX is "BFDF"; 2026-12-08: OBQ is "PBF", DIC is "DIC")

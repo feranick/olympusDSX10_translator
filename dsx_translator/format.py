@@ -111,6 +111,12 @@ def describe(prof: dict) -> dict:
         "this_instrument": {"objectives": prof["objectives"], "methods": prof["methods"],
                             "zoom": [{k: r[k] for k in ("position", "zoom", "view_um", "pixel_um")}
                                      for r in prof["zoom"]["table"]],
+                            "zoom_objective": prof["zoom"].get("objective") or optics.TABLE_OBJECTIVE,
+                            "pixel_um_by_objective": {
+                                o: {"pixel_um": [r["pixel_um"] for r in optics.table_for(prof, o)],
+                                    "measured": o in (prof["zoom"].get("tables") or {})
+                                    or o == (prof["zoom"].get("objective") or optics.TABLE_OBJECTIVE)}
+                                for o in prof["objectives"]},
                             "brightness": prof["brightness"], "brightness_note": "not in DF (its light is a ring)",
                             "exposure_slider": prof["exposure"]["slider"],
                             "exposure_ms": list(optics.ms_range(prof["exposure"]["table"])),

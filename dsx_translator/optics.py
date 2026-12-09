@@ -10,6 +10,7 @@ The profile carries both tables (a person can correct them); these are its defau
 from __future__ import annotations
 
 import math
+import re
 
 # position, zoom (status bar), view um, lblOverallValue (round 7, DSX10-SXLOB3X)
 ZOOM = [(0, 1.0, 6247, 24), (1, 1.1, 5830, 26), (2, 1.4, 4373, 35), (3, 1.8, 3498, 44), (4, 2.1, 2915, 53),
@@ -27,6 +28,38 @@ def zoom_table() -> list[dict]:
 
 def exposure_table() -> list[list[float]]:
     return [[p, ms] for p, ms in EXPOSURE]
+
+
+TABLE_OBJECTIVE = "DSX10-SXLOB3X"      # the objective the measured table (ZOOM) was taken with
+
+
+def magnification(prof: dict, objective: str | None) -> float | None:
+    """An objective's magnification: the profile's, else the number before the X in its name (DSX10-SXLOB10X)."""
+    if not objective:
+        return None
+    m = ((prof.get("objectives") or {}).get(objective) or {}).get("magnification")
+    if m:
+        return float(m)
+    g = re.search(r"(\d+(?:\.\d+)?)X$", str(objective))
+    return float(g.group(1)) if g else None
+
+
+def table_for(prof: dict, objective: str | None = None, mag: float | None = None) -> list[dict]:
+    """The zoom table for this objective (by name, or by magnification as a file records it): one measured for it
+    (profile zoom.tables.<objective>), else the measured one scaled by the magnifications (the field of view and the
+    pixel go as 1/magnification; the zoom positions are the same), its rows marked scaled. Unknown: the measured."""
+    z = prof["zoom"]
+    base_obj = z.get("objective") or TABLE_OBJECTIVE
+    mag = mag or magnification(prof, objective)
+    for name, t in (z.get("tables") or {}).items():
+        if (objective and name == objective) or (not objective and mag and magnification(prof, name) == mag):
+            return t
+    base_mag = magnification(prof, base_obj)
+    if not mag or not base_mag or objective == base_obj or abs(mag - base_mag) < 1e-9:
+        return z["table"]
+    f = base_mag / mag
+    return [{**r, "view_um": round(r["view_um"] * f, 1), "pixel_um": round(r["pixel_um"] * f, 4),
+             "scaled_from": base_obj} for r in z["table"]]
 
 
 def zoom_row(table: list[dict], position: int) -> dict | None:

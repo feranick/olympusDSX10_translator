@@ -203,3 +203,38 @@ def test_calibration_on_a_strip_with_region(tmp_path):
     bad = fmt.check_calibration({"calibration": {"pitch_um": 5, "region": [0.5, 0.2, 0.4, 0.9]}}, prof)
     assert any("region" in e for e in bad)
     assert not fmt.check_calibration({"calibration": {"pitch_um": 5, "region": [0, 0.46, 1, 0.54]}}, prof)
+
+
+def test_zoom_table_per_objective():
+    """2026-12-09: the DSX has an SXLOB3X and an SXLOB10X; the zoom table was measured with the 3X."""
+    prof = profile.default()
+    t3, t10 = optics.table_for(prof, "DSX10-SXLOB3X"), optics.table_for(prof, "DSX10-SXLOB10X")
+    assert t3 == prof["zoom"]["table"]
+    r3, r10 = optics.zoom_row(t3, 9), optics.zoom_row(t10, 9)
+    assert r10["zoom"] == r3["zoom"] and r10["pixel_um"] == pytest.approx(r3["pixel_um"] * 0.3, abs=1e-4)
+    assert r10["scaled_from"] == "DSX10-SXLOB3X"
+    assert optics.table_for(prof, None, 10.0) == t10                  # by a file's magnification
+    assert optics.zoom_row(optics.table_for(prof, "DSX10-SXLOB20X"), 9)["pixel_um"] == pytest.approx(
+        r3["pixel_um"] * 0.15, abs=1e-4)                               # not listed: the X in its name
+    assert optics.table_for(prof, "something else") == t3              # unknown: the measured table
+    measured = [{**r, "pixel_um": round(r["pixel_um"] * 0.31, 4)} for r in t3]
+    prof["zoom"]["tables"]["DSX10-SXLOB10X"] = measured                # E3 with the 10X, saved in the profile
+    assert optics.table_for(prof, "DSX10-SXLOB10X") == measured and optics.table_for(prof, None, 10) == measured
+    this = fmt.describe(prof)["this_instrument"]
+    assert this["pixel_um_by_objective"]["DSX10-SXLOB10X"]["measured"]
+    assert not fmt.describe(profile.default())["this_instrument"]["pixel_um_by_objective"]["DSX10-SXLOB10X"]["measured"]
+
+
+def test_calibration_with_the_10x(sim_bridge):
+    """The 10X mounted: the file records x10 and a pixel 0.3 of the 3X's; the checks use the 10X's table (before,
+    every file failed its pixel check against the 3X table)."""
+    sim_bridge.b.m.objective_x = 10
+    sim_bridge.b.fault("grating", 20)
+    st = {"kind": "calibration", "calibration": {"target": "micrometer", "pitch_um": 20, "zoom_positions": [9]}}
+    res = _finished(api.run_studies({"c": st}, wait_s=1, inline=True)["request"])["results"]["c"]
+    assert res["reliable"], res
+    row = res["calibration"]["rows"][0]
+    want = optics.zoom_row(optics.zoom_table(), 9)["pixel_um"] * 0.3
+    assert row["pixel_um"] == pytest.approx(want, rel=0.02) and row["table_pixel_um"] == pytest.approx(want, rel=1e-3)
+    assert row["objective_x"] == 10
+    assert not [w for w in res.get("warnings", []) if "pixel" in str(w)]

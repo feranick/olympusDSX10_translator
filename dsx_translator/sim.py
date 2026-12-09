@@ -57,6 +57,7 @@ class Model:
     auto: dict = field(default_factory=lambda: {s: True for s in SUFFIX.values()})
     live: bool = True
     z: float = 50500.0
+    objective_x: int = 3       # SXLOB3X; 10 for SXLOB10X (2026-12-09: both at the DSX; DSX-BSW names the one mounted)
     autosave: bool = False
     folder: str = ""
     name: str = ""
@@ -553,11 +554,12 @@ class SimBackend:
         if not (self.m.autosave and self.m.folder and Path(self.m.folder).is_dir()):
             return
         pos, zoom, view, _ = optics.ZOOM[self.m.zoom]
+        view = view * 3 / self.m.objective_x
         fields = {"ObservationMethod": XML_METHOD[self.m.method], "OpiticalZoomMagnification": zoom,
                   "DigitalZoomMagnification": 1, "ImageDataPerPixelX": view / optics.PIXELS_KEPT * 1e6,
                   "Zposition": self.m.z, "StagePositionX": 0, "StagePositionY": 0,
                   "BFLightBrightnessLevel": int(self.m.brightness[SUFFIX["BF"]]), "ObjectiveLensType": "SXLOB",
-                  "ObjectiveLensMagnification": 3, "PBF": "In" if self.m.method == "OBQ" else "Out"}
+                  "ObjectiveLensMagnification": self.m.objective_x, "PBF": "In" if self.m.method == "OBQ" else "Out"}
         self.m.live = True          # 2026-12-08: DSX-BSW turns live on for a capture
         self.m.just_captured = True
         path = Path(self.m.folder) / f"{self.m.name}_{self.m.counter:04d}.dsx"
@@ -577,6 +579,7 @@ class SimBackend:
         if self.faults.get("3d_no_file") or not (self.m.autosave and self.m.folder and Path(self.m.folder).is_dir()):
             return
         pos, zoom, view, _ = optics.ZOOM[self.m.zoom]
+        view = view * 3 / self.m.objective_x
         z_range = steps * pitch
         per_count = z_range / 65535.0
         y, x = np.mgrid[0:IMAGE_PX, 0:IMAGE_PX].astype(np.float64)
@@ -589,6 +592,7 @@ class SimBackend:
                   "ExtendMode": self.m.mode3d.capitalize(), "ZRangeMode": "Manual",
                   "ManualExtendMode": "RangeCenterBase" if self.m.base3d == "center" else "RangeBottomBase",
                   "HeightDataPerPixelZ": per_count * 1e6, "ObjectiveLensType": "SXLOB",
+                  "ObjectiveLensMagnification": self.m.objective_x,
                   "BFLightBrightnessLevel": int(self.m.brightness[SUFFIX["BF"]])}
         path = Path(self.m.folder) / f"{self.m.name}_{self.m.counter:04d}.dsx"
         dsximage.write_test(path, fields, w=IMAGE_PX, h=IMAGE_PX, heights=counts.astype(np.uint16))
