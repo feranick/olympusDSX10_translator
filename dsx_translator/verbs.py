@@ -379,26 +379,36 @@ def v_set_autosave(ctx, a):
             f = C.one(ctx.recs, "the Auto save folder", aid="txtAutoSaveFolder", enabled=None)
             if ctx.wait_one(f, lambda r: bool(r.get("enabled")), 10):
                 ctx.read()                  # the file fields are enabled only now
+            # both fields keep typed text only when they lose the focus (C1 with .18: the folder, set alone, went
+            # back): focus in, type, focus the other field
             if a.get("folder"):
-                done["folder"] = set_text(ctx, "txtAutoSaveFolder", str(a["folder"]))
+                done["folder"] = set_text(ctx, "txtAutoSaveFolder", str(a["folder"]), focus_out="txtAutoSaveFileName")
             if a.get("name") is not None:
                 done["name"] = set_text(ctx, "txtAutoSaveFileName", str(a["name"]), focus_out="txtAutoSaveFolder")
         after = autosave_now(ctx.read())
     finally:
         close_panels(ctx, opened)
-    return _result(ctx, before=before, after=after, steps=done, opened=opened, ok=_autosave_ok(a, after))
+    bad = autosave_mismatches(a, after)
+    return _result(ctx, before=before, after=after, steps=done, opened=opened, ok=not bad, mismatches=bad)
 
 
-def _autosave_ok(a: dict, after: dict) -> bool:
-    same = lambda x, y: os.path.normcase(str(x or "")).rstrip("\\/") == os.path.normcase(str(y or "")).rstrip("\\/")
-    ok = a.get("on") is None or after["on"] == a["on"]
-    if a.get("on") and a.get("folder"):
-        ok = ok and same(after["folder"], a["folder"])
-    if a.get("on") and a.get("name") is not None:
-        ok = ok and after["name"] == a["name"]
-    if a.get("no_transfer") is not None:
-        ok = ok and after["no_transfer"] == a["no_transfer"]
-    return ok
+def _same_path(x, y) -> bool:
+    return os.path.normcase(str(x or "")).rstrip("\\/") == os.path.normcase(str(y or "")).rstrip("\\/")
+
+
+def autosave_mismatches(a: dict, after: dict) -> list[str]:
+    """What did not come out as asked, one sentence each (empty: as asked)."""
+    want = {"on": a.get("on"), "no_transfer": a.get("no_transfer")}
+    if a.get("on"):
+        want.update(folder=a.get("folder") or None, name=a.get("name"))
+    bad = []
+    for k, v in want.items():
+        if v is None:
+            continue
+        ok = _same_path(after.get(k), v) if k == "folder" else after.get(k) == v
+        if not ok:
+            bad.append(f"{k} reads {after.get(k)!r}, asked {v!r}")
+    return bad
 
 
 # ================================================================ capture

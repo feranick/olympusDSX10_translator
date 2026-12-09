@@ -22,7 +22,8 @@ One row per test, run with the maintainer at the DSX PC; results go in [planning
 ## Phase 2: images and autofocus (2026.12.08.17, .18)
 
 C1 with .17 (2026-12-08): `set_autosave` correct but 316 s (full reads ~20 s each): .18 waits on one control.
-First with .18: `dsxt bridge timing` (full read, light read, one refresh).
+First with .18: `dsxt bridge timing` (full read, light read, one refresh): 24.8 s, 7.6 s, 0.009 s.
+C1 with .18: 91 s, but the folder stayed the previous one (it needs focus out like the name): .19.
 
 Before: `git pull`; restart the bridge (Ctrl+C, `dsxt bridge`) and the chat app. Something flat and with contrast
 under the objective (a coin, a printed page), DSX-BSW in BF, live on, not minimized. Requests write to

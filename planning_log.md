@@ -29,4 +29,7 @@
   (transfer off, Save As off, Auto save on, folder, name with focus in / out) but took 316 s: a full read of DSX-BSW
   is ~20 s now (1,425 controls; `state` 19 s all afternoon) and each wait re-read the tree. The runner had given up
   at 135 s and restored nothing. .18: waits refresh one control; light reads; late answers awaited.
+- 2026-12-08: `dsxt bridge timing` with .18: full read 24.8 s, light read 7.6 s, one control 0.009 s. C1 with .18:
+  91 s in all, but Auto save kept the previous folder: the folder field, like the name, keeps typed text only when
+  it loses the focus (.19).
 

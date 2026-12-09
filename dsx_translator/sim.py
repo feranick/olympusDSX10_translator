@@ -55,7 +55,7 @@ class Model:
     dialog: str | None = None
     tutorial: bool = False
     focused: int | None = None
-    pending_name: str | None = None
+    pending: dict = field(default_factory=dict)     # typed, not kept until the field loses the focus
 
 
 def _ms_label(ms: float) -> str:
@@ -189,7 +189,7 @@ class SimBackend:
         box["toggle"] = "on" if self.m.autosave else "off"
         for aid, v in (("txtAutoSaveFolder", self.m.folder), ("txtAutoSaveFileName", self.m.name),
                        ("txtAutoSaveFileCounter", str(self.m.counter))):
-            self._set(aid, value=v, enabled=self.m.autosave)
+            self._set(aid, value=self.m.pending.get(aid, v), enabled=self.m.autosave)
         for aid, v in self.m.no_transfer.items():
             self._set(aid, toggle="on" if v else "off")
         self._set("lblSaveAsDialogCheckBox", toggle="on" if self.m.saveas else "off", enabled=not self.m.autosave)
@@ -311,17 +311,18 @@ class SimBackend:
         if m:
             self.m.method = m
 
+    TEXT_FIELDS = {"txtAutoSaveFolder": "folder", "txtAutoSaveFileName": "name"}
+
     def _op_set_value(self, r, v):
+        """Rounds 6-7 and C1: typed text is kept only when the field had the focus and loses it."""
         a = r.get("automation_id")
-        if a == "txtAutoSaveFolder":
-            self.m.folder = str(v)
-        elif a == "txtAutoSaveFileName":     # rounds 6-7: holds only when the field had the focus and loses it
-            self.m.pending_name = str(v) if self.m.focused == r["i"] else None
+        if a in self.TEXT_FIELDS and self.m.focused == r["i"]:
+            self.m.pending[a] = str(v)
 
     def _op_focus(self, r, v):
-        name_field = self.aids["txtAutoSaveFileName"][0]
-        if self.m.focused == name_field and r["i"] != name_field and self.m.pending_name is not None:
-            self.m.name, self.m.pending_name = self.m.pending_name, None
+        for a in list(self.m.pending):
+            if self.aids[a][0] != r["i"]:
+                setattr(self.m, self.TEXT_FIELDS[a], self.m.pending.pop(a))
         self.m.focused = r["i"]
 
     def _op_expand(self, r, v):

@@ -70,16 +70,28 @@ def test_autosave_lazy_panels_and_file_name_focus(b, tmp_path):
     assert r["file"].endswith("s1_0001.dsx") and not r["new_windows"]
 
 
-def test_name_without_focus_does_not_hold(b, tmp_path):
-    """Round 7: SetValue alone on the file name reads '' afterwards."""
+@pytest.mark.parametrize("field,other", [("txtAutoSaveFileName", "txtAutoSaveFolder"),
+                                         ("txtAutoSaveFolder", "txtAutoSaveFileName")])
+def test_text_holds_only_with_focus_in_and_out(b, field, other):
+    """Round 7 (the name) and C1 with .18 (the folder): SetValue alone does not keep the text."""
     from dsx_translator import verbs
     ctx = verbs.Ctx(b, {}, time.time() + 30)
     ctx.read()
     verbs.open_panels(ctx, ["autosave"])
     verbs.set_box(ctx, True, name=C.AUTOSAVE_BOX)
     ctx.read()
-    assert not verbs.set_text(ctx, "txtAutoSaveFileName", "x", timeout=0.2)["reached"]
-    assert verbs.set_text(ctx, "txtAutoSaveFileName", "x", focus_out="txtAutoSaveFolder")["reached"]
+    assert not verbs.set_text(ctx, field, "x", timeout=0.2)["reached"]
+    assert verbs.set_text(ctx, field, "x", focus_out=other)["reached"]
+    assert verbs.autosave_now(ctx.read())["name" if "Name" in field else "folder"] == "x"
+
+
+def test_autosave_moves_to_a_new_folder_with_the_same_name(b, tmp_path):
+    """C1 with .18: Auto save already on with the name asked; only the folder changes."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    assert call(b, "set_autosave", on=True, folder=str(tmp_path / "a"), name="c1", no_transfer=True)["ok"]
+    r = call(b, "set_autosave", on=True, folder=str(tmp_path / "b"), name="c1", no_transfer=True)
+    assert r["ok"] and r["after"]["folder"] == str(tmp_path / "b") and not r["mismatches"]
 
 
 def test_autofocus_found_and_not_found(b):
