@@ -30,7 +30,7 @@ SUFFIX = {"BF": "UprightHighMagBFCoaxial", "OBQ": "UprightHighMagPBFCoaxial", "D
           "MIX": "UprightHighMagMIXCoaxial", "DIC": "UprightHighMagDICCoaxial", "PO": "UprightHighMagPOCoaxial"}
 RADIO = {"rbtnMicroscopyBf": "BF", "rbtnMicroscopyPbf": "OBQ", "rbtnMicroscopyDf": "DF", "rbtnMicroscopyMix": "MIX",
          "rbtnMicroscopyPo": "PO", "rbtnMicroscopyDic": "DIC"}
-XML_METHOD = {"BF": "BF", "DF": "DF", "MIX": "MIX", "OBQ": "BF", "DIC": "DIC", "PO": "PO"}
+XML_METHOD = {"BF": "BF", "DF": "DF", "MIX": "BFDF", "OBQ": "BF", "DIC": "DIC", "PO": "PO"}   # C2: MIX -> BFDF
 PANELS = {"expPhotographySettingPage": "page", "expAutoSavePage": "autosave", "expImageTransfer": "transfer",
           "expSaveAsDialog": "saveas"}
 

@@ -42,7 +42,7 @@ def _value(v: str):
     if v.lower() in ("true", "false"):
         return v.lower() == "true"
     try:
-        return float(v) if re.fullmatch(r"-?[\d.]+(e-?\d+)?", v) else v
+        return float(v) if re.fullmatch(r"[-+]?[\d.]+([eE][-+]?\d+)?", v) else v
     except ValueError:
         return v
 

@@ -166,7 +166,7 @@ def test_request_runs_checks_and_restores(sim_bridge):
     for name in STUDIES:
         assert s["results"][name]["reliable"], s["results"][name]
     img = s["results"]["1_img"]
-    assert len(img["files"]) == 2 and img["files"][0]["conditions"]["ObservationMethod"] == "MIX"
+    assert len(img["files"]) == 2 and img["files"][0]["conditions"]["ObservationMethod"] == "BFDF"
     assert img["setup"]["exposure_ms"]["read"]["ms"] == 6.65 and img["focus"]["found"]
     assert all(x["ok"] for x in s["restored"])
     m = sim_bridge.b.m
@@ -247,3 +247,14 @@ def test_cli_jobs_and_confirm(sim_bridge, capsys):
     assert cli.main(["confirm", r["request"], "yes"]) == 0
     assert cli.main(["jobs"]) == 0
     assert r["request"] in capsys.readouterr().out
+
+
+def test_each_verb_reads_the_tree_once(b, tmp_path):
+    """C2: every tree read costs ~7.5 s on the instrument; waits and labels use refreshes of one control."""
+    reads = lambda verb, **a: call(b, verb, **a)["reads"]["reads"]
+    for verb, args in (("set_method", {"method": "MIX"}), ("set_zoom", {"position": 5}),
+                       ("set_brightness", {"value": 6000}), ("set_exposure", {"position": 100}),
+                       ("auto_exposure", {"on": True})):
+        assert reads(verb, **args) == 1, verb
+    call(b, "set_autosave", on=True, folder=str(tmp_path), name="c1", no_transfer=True, saveas=False)
+    assert reads("set_autosave", on=True, folder=str(tmp_path / "x"), name="c1", no_transfer=True) == 1

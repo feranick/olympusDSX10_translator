@@ -37,4 +37,7 @@
   scrolled or not, leaves a greyed Save As, logs every bridge answer (calls.jsonl).
 - 2026-12-08: C1 with .20: "autosave: 2 matching": a second Auto save section in DSX-BSW's tree (its settings view).
   .21 works in the main screen's settings page only.
+- 2026-12-08: C1 with .21 passed (reliable, 10 checks; restored; 117 s). C2 with .21: every setting reached and
+  restored; one failed check, a name (the file writes MIX as "BFDF"); 258 s. calls.jsonl: each verb = 2 light reads
+  (~7.5 s each), the state reads full (~24 s). .22: one read per verb, labels refreshed alone, light state reads.
 

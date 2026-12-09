@@ -33,15 +33,19 @@ def _zoom_row(run, s) -> dict | None:
     return optics.zoom_row(run.prof["zoom"]["table"], int(pos)) if pos is not None else None
 
 
+# the method as DSX-BSW writes it in the file (C2: MIX is "BFDF"); OBQ, DIC: not seen yet, not checked
+FILE_METHOD = {"BF": "BF", "DF": "DF", "MIX": "BFDF"}
+
+
 def file_conditions(run, s) -> list[dict]:
     out, row, tol = [], _zoom_row(run, s), run.prof["checks"]
     method = (s.result.get("after") or {}).get("method")
     for k, f in enumerate(s.result.get("files", [])):
         c = f["conditions"]
-        if method in ("BF", "DF", "MIX"):
-            out.append(_c(f"file{k}.method", c.get("ObservationMethod") == method,
-                          f"the file says {c.get('ObservationMethod')}, DSX-BSW showed {method}",
-                          file=c.get("ObservationMethod"), ui=method))
+        if method in FILE_METHOD:
+            out.append(_c(f"file{k}.method", c.get("ObservationMethod") == FILE_METHOD[method],
+                          f"the file says {c.get('ObservationMethod')}, DSX-BSW showed {method} (its file name "
+                          f"{FILE_METHOD[method]})", file=c.get("ObservationMethod"), ui=method))
         if row and c.get("zoom") is not None:
             out.append(_c(f"file{k}.zoom", abs(c["zoom"] - row["zoom"]) <= tol["zoom_tol"],
                           f"the file's zoom x{c['zoom']} is not the table's x{row['zoom']} for position "

@@ -89,10 +89,19 @@ class Ctx:
                 return False
             time.sleep(self.every)
 
-    def settle(self, seconds: float) -> None:
+    def pause(self, seconds: float) -> None:
         if seconds * self.settle_scale > 0:
             time.sleep(min(seconds * self.settle_scale, max(0.0, self.left())))
+
+    def settle(self, seconds: float) -> None:
+        """Pause, then read the whole tree again (only where many controls change: C2 showed each read ~7.5 s)."""
+        self.pause(seconds)
         self.read()
+
+    def refresh_aid(self, aid: str) -> dict | None:
+        """The first control with this id, refreshed alone (labels after a change)."""
+        hits = C.find(self.recs, aid=aid, on_screen=False)
+        return self.refresh(hits[0]) if hits else None
 
 
 def _result(ctx: Ctx, **out) -> dict:
@@ -130,8 +139,9 @@ def v_ping(ctx, a):
 
 
 def v_state(ctx, a):
+    """The state; light: true reads only what dsxt uses (C2: 7.5 s instead of 24 s; no ISO list)."""
     t = time.time()
-    recs, _, partial, reads = ctx.br.read_tree()
+    recs, _, partial, reads = ctx.br.read_tree(light=bool(a.get("light")))
     st = uia.extract_state(recs)
     return {"state": st, "line": uia.state_line(st), "controls": len(recs), "partial": partial,
             "minimized": uia.minimized(recs), "reads": reads, "read_s": round(time.time() - t, 2),
@@ -206,8 +216,8 @@ def set_slider(ctx: Ctx, aid: str, value: float, tol: float, settle_s: float, ti
                 "changed": False}
     ctx.act(i, "set_range", value)
     ok = ctx.wait_one(i, lambda r: _close(C.slider_value(r), value, tol), timeout)
-    ctx.settle(settle_s)
-    after = C.slider_value(C.by_aid(ctx.recs, aid, True))
+    ctx.pause(settle_s)
+    after = C.slider_value(ctx.refresh(i))
     return {"control": aid, "before": before, "asked": value, "after": after,
             "reached": ok and _close(after, value, tol), "changed": True}
 
@@ -217,13 +227,14 @@ def _suffix(ctx: Ctx) -> str:
 
 
 def _label(ctx: Ctx, aid: str) -> str | None:
-    return (C.by_aid(ctx.recs, aid, True) or {}).get("name")
+    """A label as it is now (refreshed alone, not by reading the tree)."""
+    return (ctx.refresh_aid(aid) or {}).get("name")
 
 
 def v_set_zoom(ctx, a):
     out = set_slider(ctx, "sldOverall", float(a["position"]), 0.5, settle_s=1.0, timeout=60)
-    st = ctx.state()
-    return _result(ctx, **out, zoom=st.get("zoom"), view=st.get("view"), label=_label(ctx, "lblOverallValue"))
+    bar = uia.status_bar([ctx.refresh(i).get("name") or "" for i in C.status_texts(ctx.recs)])
+    return _result(ctx, **out, zoom=bar.get("zoom"), view=bar.get("view"), label=_label(ctx, "lblOverallValue"))
 
 
 def v_set_brightness(ctx, a):
@@ -256,7 +267,7 @@ def auto_exposure(ctx: Ctx, want: bool) -> dict:
 
 def v_auto_exposure(ctx, a):
     out = auto_exposure(ctx, bool(a.get("on", True)))
-    ctx.settle(2.0)
+    ctx.pause(2.0)
     lab = _label(ctx, "lblExposureValue" + _suffix(ctx))
     return _result(ctx, **out, label=lab, ms=C.exposure_ms(lab))
 
@@ -265,9 +276,9 @@ def v_set_exposure(ctx, a):
     auto = auto_exposure(ctx, False)
     if not auto["reached"]:
         raise C.ControlError("AUTO exposure did not turn off")
-    if auto["changed"]:
-        ctx.read()                          # the slider is enabled only now: find it in a new read
     sfx = _suffix(ctx)
+    if auto["changed"]:                     # the slider is enabled only now: refresh it alone
+        ctx.refresh(C.one(ctx.recs, "the exposure slider", aid="sldExposure" + sfx, enabled=None))
     out = set_slider(ctx, "sldExposure" + sfx, float(a["position"]), 0.5, settle_s=3.0)
     lab = _label(ctx, "lblExposureValue" + sfx)
     return _result(ctx, **out, auto=auto, label=lab, ms=C.exposure_ms(lab))
@@ -292,8 +303,18 @@ def v_set_method(ctx, a):
         return _result(ctx, method=m, before=before, changed=False, reached=True, suffix=_suffix(ctx))
     ctx.act(i, "select")
     ok = ctx.wait_one(i, lambda r: bool(r.get("selected")), 20)
-    ctx.settle(1.0)
-    return _result(ctx, method=m, before=before, changed=True, reached=ok, suffix=_suffix(ctx))
+    return _result(ctx, method=m, before=before, changed=True, reached=ok, suffix=_method_suffix(ctx, m))
+
+
+def _method_suffix(ctx: Ctx, m: str) -> str | None:
+    """The new method's light controls: its exposure label refreshed alone; a read only if it is not shown."""
+    ctx.pause(1.0)
+    sfx = C.METHOD_SUFFIX.get(m)
+    lab = ctx.refresh_aid("lblExposureValue" + sfx) if sfx else None
+    if lab and not lab.get("offscreen"):
+        return sfx
+    ctx.read()
+    return _suffix(ctx)
 
 
 # ================================================================ Auto save (lazy panels)
@@ -305,7 +326,7 @@ def _expand(ctx: Ctx, panel: str) -> bool:
               on_screen=False)
     ctx.act(i, "expand")
     ctx.wait_one(i, lambda r: r.get("expand") == "expanded", 8)
-    if panel == "page":                     # its sections are in the tree only once the page is built
+    if panel == "page" and not C.built(ctx.recs, "page", within=ctx.page()):   # built when first opened
         ctx.wait(lambda recs: C.built(recs, "page", within=ctx.page()), 8)
     return True
 
@@ -313,8 +334,13 @@ def _expand(ctx: Ctx, panel: str) -> bool:
 def open_panels(ctx: Ctx, panels: list[str]) -> list[str]:
     """Opens the acquisition settings page, then each section (DSX-BSW builds them when first opened)."""
     opened = [p for p in ["page"] + panels if _expand(ctx, p)]
-    ctx.wait(lambda recs: all(C.built(recs, p, within=ctx.page()) for p in panels), 8)   # one read when built
+    if not all(C.built(ctx.recs, p, within=ctx.page()) for p in panels):              # a read only to build
+        ctx.wait(lambda recs: all(C.built(recs, p, within=ctx.page()) for p in panels), 8)
     return opened
+
+
+def unbuilt(ctx: Ctx) -> list[str]:
+    return [p for p in ("autosave", "transfer", "saveas") if not C.built(ctx.recs, p, within=ctx.page())]
 
 
 def close_panels(ctx: Ctx, opened: list[str]) -> None:
@@ -343,7 +369,9 @@ def set_box(ctx: Ctx, want: bool | None, aid: str | None = None, name: str | Non
 def set_text(ctx: Ctx, aid: str, text: str, focus_out: str | None = None, timeout: float = 10) -> dict:
     """SetValue; with focus_out, focus in first and move the focus to that control after (round 7: the file name
     holds only so; the folder holds with SetValue alone)."""
-    i = C.one(ctx.recs, aid, within=ctx.page(), aid=aid, pattern="Value", on_screen=False)
+    i = C.one(ctx.recs, aid, within=ctx.page(), aid=aid, pattern="Value", on_screen=False, enabled=None)
+    if not ctx.refresh(i).get("enabled"):
+        raise C.ControlError(f"{aid} is greyed (Auto save off?)")
     before = ctx.recs[i].get("value")
     if before == text:
         return {"before": before, "after": before, "changed": False, "reached": True}
@@ -351,7 +379,8 @@ def set_text(ctx: Ctx, aid: str, text: str, focus_out: str | None = None, timeou
         ctx.act(i, "focus")
     ctx.act(i, "set_value", text)
     if focus_out:
-        ctx.act(C.one(ctx.recs, focus_out, within=ctx.page(), aid=focus_out, on_screen=False), "focus")
+        ctx.act(C.one(ctx.recs, focus_out, within=ctx.page(), aid=focus_out, on_screen=False, enabled=None),
+                "focus")
     ok = ctx.wait_one(i, lambda r: r.get("value") == text, timeout)
     return {"before": before, "after": ctx.recs[i].get("value"), "changed": True, "reached": ok}
 
@@ -383,31 +412,60 @@ def autosave_now(recs: list[dict], within: set[int] | None = None) -> dict:
     return out
 
 
+def autosave_sections(a: dict, before: dict) -> list[str]:
+    """The sections holding something to change (opened for it: a text field takes the focus only when shown)."""
+    out = []
+    if a.get("no_transfer") is not None and before.get("no_transfer") != a["no_transfer"]:
+        out.append("transfer")
+    if a.get("saveas") is not None and before.get("saveas") != a["saveas"]:
+        out.append("saveas")
+    texts = a.get("on") and ((a.get("folder") and not _same_path(before.get("folder"), a["folder"]))
+                             or (a.get("name") is not None and before.get("name") != a["name"]))
+    if (a.get("on") is not None and before.get("on") != a["on"]) or texts:
+        out.append("autosave")
+    return out
+
+
+def refresh_autosave(ctx: Ctx) -> dict:
+    """Auto save now, from its controls refreshed alone (no read of the tree)."""
+    pg = ctx.page()
+    for i in C.find(ctx.recs, pg, on_screen=False, type_="CheckBox", name=C.AUTOSAVE_BOX):
+        ctx.refresh(i)
+    for aid in ("txtAutoSaveFolder", "txtAutoSaveFileName", "txtAutoSaveFileCounter", C.SAVEAS, *C.NO_TRANSFER):
+        for i in C.find(ctx.recs, pg, aid=aid, on_screen=False):
+            ctx.refresh(i)
+    return autosave_now(ctx.recs, pg)
+
+
+def apply_autosave(ctx: Ctx, a: dict) -> dict:
+    done = {"no_transfer": [set_box(ctx, a.get("no_transfer"), aid=x) for x in C.NO_TRANSFER]}
+    # Save As is greyed while Auto save is on (round 7): changed before Auto save turns on, after it turns off
+    if a.get("on") is False:
+        done["on"] = set_box(ctx, False, name=C.AUTOSAVE_BOX)
+    done["saveas"] = set_saveas(ctx, a.get("saveas"))
+    if a.get("on"):
+        done["on"] = set_box(ctx, True, name=C.AUTOSAVE_BOX)
+        # both fields keep typed text only when they lose the focus (C1 with .18): focus in, type, focus the other
+        if a.get("folder"):
+            done["folder"] = set_text(ctx, "txtAutoSaveFolder", str(a["folder"]), focus_out="txtAutoSaveFileName")
+        if a.get("name") is not None:
+            done["name"] = set_text(ctx, "txtAutoSaveFileName", str(a["name"]), focus_out="txtAutoSaveFolder")
+    return done
+
+
 def v_set_autosave(ctx, a):
     """on, folder, name; no_transfer (true: no analysis software after each capture), saveas (false: the Save As
-    dialog off while it can be, i.e. before Auto save is on). A key left out or null is left as it is."""
-    opened = open_panels(ctx, ["autosave", "transfer", "saveas"])
+    dialog off while it can be, i.e. before Auto save is on). A key left out or null is left as it is. A section
+    is opened only to build it (once per DSX-BSW start) or to change something in it; the result is read back by
+    refreshing the controls alone (C2: each tree read ~7.5 s)."""
+    opened = open_panels(ctx, unbuilt(ctx)) if unbuilt(ctx) else []
     try:
-        before = autosave_now(ctx.recs)
-        done = {"no_transfer": [set_box(ctx, a.get("no_transfer"), aid=x) for x in C.NO_TRANSFER]}
-        # Save As is greyed while Auto save is on (round 7): changed before Auto save turns on, after it turns off
-        if a.get("on") is False:
-            done["on"] = set_box(ctx, False, name=C.AUTOSAVE_BOX)
-        done["saveas"] = set_saveas(ctx, a.get("saveas"))
-        if a.get("on"):
-            done["on"] = set_box(ctx, True, name=C.AUTOSAVE_BOX)
-        if a.get("on"):
-            f = C.one(ctx.recs, "the Auto save folder", within=ctx.page(), aid="txtAutoSaveFolder", enabled=None,
-                      on_screen=False)
-            if ctx.wait_one(f, lambda r: bool(r.get("enabled")), 10):
-                ctx.read()                  # the file fields are enabled only now
-            # both fields keep typed text only when they lose the focus (C1 with .18: the folder, set alone, went
-            # back): focus in, type, focus the other field
-            if a.get("folder"):
-                done["folder"] = set_text(ctx, "txtAutoSaveFolder", str(a["folder"]), focus_out="txtAutoSaveFileName")
-            if a.get("name") is not None:
-                done["name"] = set_text(ctx, "txtAutoSaveFileName", str(a["name"]), focus_out="txtAutoSaveFolder")
-        after = autosave_now(ctx.read())
+        before = autosave_now(ctx.recs, ctx.page())
+        for p in ["page"] + autosave_sections(a, before):
+            if _expand(ctx, p):
+                opened.append(p)
+        done = apply_autosave(ctx, a)
+        after = refresh_autosave(ctx)
     finally:
         close_panels(ctx, opened)
     bad = autosave_mismatches(a, after)

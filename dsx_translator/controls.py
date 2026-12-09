@@ -12,6 +12,9 @@ import re
 
 METHOD_RADIOS = {"BF": "rbtnMicroscopyBf", "OBQ": "rbtnMicroscopyPbf", "DF": "rbtnMicroscopyDf",
                  "MIX": "rbtnMicroscopyMix", "PO": "rbtnMicroscopyPo", "DIC": "rbtnMicroscopyDic"}
+# each method's own light controls end with its suffix (round 7; DIC and PO from the recorded tree)
+METHOD_SUFFIX = {"BF": "UprightHighMagBFCoaxial", "OBQ": "UprightHighMagPBFCoaxial", "DF": "UprightHighMagDF",
+                 "MIX": "UprightHighMagMIXCoaxial", "DIC": "UprightHighMagDICCoaxial", "PO": "UprightHighMagPOCoaxial"}
 DIALOG = "UiMessageDialog"
 AUTOSAVE_BOX = "Enable auto save"
 LIVE_TEXT = "btnMenuLive"
@@ -152,6 +155,12 @@ def light_suffix(recs: list[dict]) -> str:
     if len(hits) != 1:
         raise ControlError(f"the exposure label on screen: {len(hits)} found; exactly one is needed")
     return hits[0][len("lblExposureValue"):]
+
+
+def status_texts(recs: list[dict], prefixes=("Zoom:", "View:")) -> list[int]:
+    """The status bar's texts that start so (to refresh them alone after a change)."""
+    return [i for i, r in enumerate(recs) if r.get("type") == "Text" and "frmStatusBar" in (r.get("path") or "")
+            and (r.get("name") or "").startswith(prefixes)]
 
 
 def windows(recs: list[dict]) -> list[str]:

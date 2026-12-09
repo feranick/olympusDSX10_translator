@@ -166,7 +166,7 @@ def _exposure_position(run: Run, s: Study, key: str, asked, position: int) -> No
 def set_exposure(run: Run, s: Study, value) -> None:
     if value != "auto":
         return _exposure_position(run, s, "exposure", value, int(value))
-    before = (run.call("state").get("imaging") or {}).get("exposure_position")
+    before = (run.call("state", {"light": True}).get("imaging") or {}).get("exposure_position")
     res = run.call("auto_exposure", {"on": True})
     _push(run, res, "set_exposure", {"position": before}, "exposure (AUTO was off)")
     _record(s, "exposure", "auto", res)
@@ -250,7 +250,7 @@ def read_files(run: Run, s: Study) -> None:
 
 
 def state_after(run: Run, s: Study) -> None:
-    res = run.call("state")
+    res = run.call("state", {"light": True})
     s.result["after"] = res.get("imaging") or {}
     s.result["dsx_after"] = {k: (res.get("dsx") or {}).get(k) for k in ("pid", "start_time", "version")}
     s.result["line_after"] = res.get("line")

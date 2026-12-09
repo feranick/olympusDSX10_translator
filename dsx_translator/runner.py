@@ -29,7 +29,7 @@ def take_lock(run: Run) -> None:
 def preflight(run: Run) -> None:
     if not config.simulated() and not run.prof["reviewed"]:
         raise Refused("the profile was not reviewed by a person: dsxt profile import <reviewed file>")
-    res = run.call("state")
+    res = run.call("state", {"light": True})
     dsx, st = res.get("dsx") or {}, res.get("state") or {}
     problems = [msg for bad, msg in (
         (not dsx.get("reachable"), f"DSX-BSW is not reachable: {dsx.get('why')}"),
