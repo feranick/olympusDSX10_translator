@@ -97,6 +97,7 @@ class Bridge:
         self.dsx: dict = {}
         self._dsx_at = 0.0
         self._stop = threading.Event()
+        self.stopped = threading.Event()     # set once the heartbeat says stopped
         self._lock = threading.Lock()
         self.handled = 0
 
@@ -249,6 +250,13 @@ class Bridge:
                 self.state = "stopped"
             store.write_json(self.dir / "heartbeat.json", {**store.read_json(self.dir / "heartbeat.json"),
                                                            "state": "stopped", "time": round(time.time(), 3)})
+            self.stopped.set()
+
+    def stop_and_wait(self, timeout: float = 5.0) -> bool:
+        """Stop serving and wait until the heartbeat says stopped (the setup's request to end: lifecycle ends the
+        process right after this returns; 2026.12.09.2's run on GitHub found the heartbeat still 'idle')."""
+        self._stop.set()
+        return self.stopped.wait(timeout)
 
 
 def make_backend(sim: bool | None = None):
@@ -271,7 +279,7 @@ def main_serve(sim: bool | None = None, folder: Path | None = None) -> int:
     print(f"DSX-BSW: {hb['dsx'].get('why')}")
     print("Ctrl+C stops it.")
     from . import lifecycle
-    lifecycle.watch_exit(on_exit=b._stop.set)            # the setup's request to end: the heartbeat says stopped
+    lifecycle.watch_exit(on_exit=b.stop_and_wait)        # the setup's request to end: the heartbeat says stopped
     try:
         b.serve()
     except KeyboardInterrupt:

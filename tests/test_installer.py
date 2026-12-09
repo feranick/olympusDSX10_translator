@@ -89,3 +89,11 @@ def test_examples_validate():
 def test_installer_files_name_dsxt_only(name):
     text = (ROOT / "installer" / name).read_text(encoding="utf-8")
     assert "-m phenom_translator" not in text and "phnt.cmd" not in text and "PyPhenom" not in text
+
+
+def test_the_bridge_says_stopped_before_the_setup_ends_it(sim_bridge):
+    """2026.12.09.2 on GitHub: the installer ended the bridge, but its heartbeat still said 'idle' (lifecycle ended
+    the process before serve() wrote 'stopped'). The exit request now waits for it."""
+    from dsx_translator import store
+    assert sim_bridge.stop_and_wait(5)
+    assert store.read_json(sim_bridge.dir / "heartbeat.json")["state"] == "stopped"
