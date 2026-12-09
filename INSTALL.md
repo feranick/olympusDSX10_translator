@@ -47,7 +47,9 @@ entry and the log-in shortcut go; every account's profile and results stay.
 
 **From a pip install to the installer** (`pip install -e ".[mcp]"` in a clone, on the system Python):
 1. End what runs from it: the bridge's PowerShell window (Ctrl+C), and quit the Claude app on the Mac this last time
-   (pip's files are held open by its dsxt-mcp).
+   (pip's files are held open by its dsxt-mcp). Before .7 a dsxt-mcp could outlive its connection: end any left
+   (an administrator PowerShell): `Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'dsxt*' -or
+   $_.CommandLine -match 'dsx_translator' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`.
 2. `python -m pip uninstall dsx-translator` (the dependencies can stay; the installer has its own).
 3. Run `dsxt-setup-<version>.exe` from the release; then Start > dsxt > dsxt session.
 4. The Claude app's entry: `dsxt-mcp` over SSH, as in `connect.txt` (the installed one, on the machine's PATH). An

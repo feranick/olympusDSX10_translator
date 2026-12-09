@@ -164,6 +164,7 @@ def main(argv=None) -> None:
         server.settings.host, server.settings.port = a.host, a.http
         server.run(transport="streamable-http")
     else:
+        lifecycle.watch_parents()               # over SSH: end with the connection that started it
         server.run()
 
 

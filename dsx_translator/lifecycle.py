@@ -51,3 +51,62 @@ def watch_exit(every_s: float = 1.0, on_exit=None) -> threading.Thread:
     t = threading.Thread(target=loop, name="dsxt-exit-watch", daemon=True)
     t.start()
     return t
+
+
+# ---------------------------------------------------------------- the MCP server outliving its connection
+# The Claude app on the Mac starts dsxt-mcp over SSH. When the app quits or the connection drops, Windows' SSH server
+# ends its own session process but not what it started, and the server's stdin does not always reach end of file:
+# four dsxt-mcp.exe were found running on 2026-12-09 with the Claude app closed, holding the files pip had to replace.
+# So the MCP server notes the processes above it when it starts (sshd's session, the shell, a launcher) and ends when
+# any of them is gone.
+def ancestors() -> list[tuple[int, float]]:
+    """(pid, start time) of each process above this one, nearest first."""
+    import psutil
+    out, p = [], psutil.Process()
+    try:
+        for a in p.parents():
+            out.append((a.pid, a.create_time()))
+    except psutil.Error:
+        pass
+    return out
+
+
+def gone(chain: list[tuple[int, float]]) -> tuple[int, float] | None:
+    """The first process of chain that ended (its pid gone, or reused by a process started later)."""
+    import psutil
+    for pid, t0 in chain:
+        try:
+            if abs(psutil.Process(pid).create_time() - t0) > 1.0:
+                return pid, t0
+        except psutil.NoSuchProcess:
+            return pid, t0
+        except psutil.Error:
+            continue                          # another user's or elevated: cannot tell, assume alive
+    return None
+
+
+def watch_parents(every_s: float = 5.0, on_gone=None, chain=None) -> threading.Thread | None:
+    """A daemon thread: when a process above this one ends, run on_gone (best effort) and end this process."""
+    try:
+        chain = ancestors() if chain is None else chain
+    except ImportError:
+        return None
+    if not chain:
+        return None
+
+    def loop():
+        while True:
+            time.sleep(every_s)
+            g = gone(chain)
+            if g:
+                try:
+                    if on_gone:
+                        on_gone(g)
+                finally:
+                    if sys.stderr:
+                        sys.stderr.write(f"dsxt: ending, the process that started this one (pid {g[0]}) ended\n")
+                        sys.stderr.flush()
+                    os._exit(0)
+    t = threading.Thread(target=loop, name="dsxt-parent-watch", daemon=True)
+    t.start()
+    return t

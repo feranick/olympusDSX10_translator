@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-MODULES = ("numpy", "scipy", "skimage", "tifffile", "PIL", "mcp", "dsx_translator")
+MODULES = ("numpy", "scipy", "skimage", "tifffile", "PIL", "psutil", "mcp", "dsx_translator")
 WINDOWS_MODULES = ("comtypes",)
 MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 

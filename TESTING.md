@@ -87,6 +87,7 @@ Before: the installer workflow for 2026.12.09.7 passed and `dsxt-setup-2026.12.0
 | H5 | Minimize DSX-BSW | the DSX-BSW row says MINIMIZED within ~2 s; restore it |
 | H6 | The setup again (same version) with the Claude app open and the session running | the update finishes without quitting the Claude app; the session window closes (its heartbeat stopped); start the session again, reconnect the dsxt connector in the app, H4's status works |
 | H7 | End session with a request running | asks first; Yes stops the request (put back) and the bridge (`dsxt bridge status`: stopped) |
+| H8 | Quit the Claude app on the Mac; ~10 s later at the PC: `Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='dsxt-mcp.exe'" \| Select ProcessId, CommandLine` | no dsxt-mcp left (before .7 each connection left one) |
 
 ## The installer (2026.12.08.34)
 
