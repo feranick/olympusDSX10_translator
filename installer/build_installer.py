@@ -140,6 +140,23 @@ def install_packages(whl: Path, site: Path, tag: str, wheels: str | None) -> Non
         shutil.rmtree(junk, ignore_errors=True)
 
 
+def tk_dlls(dlls: Path) -> list[str]:
+    """The DLLs _tkinter.pyd loads: Tcl/Tk 8.6 (tcl86t, tk86t: Python 3.12) or 9.0 (tcl90, tcl9tk90, libtommath:
+    3.14's Windows build), and zlib."""
+    pats = ("tcl*.dll", "tk*.dll", "libtommath*.dll", "zlib*.dll")
+    return sorted({p.name for pat in pats for p in dlls.glob(pat)})
+
+
+def tk_works(pydir: Path) -> str | None:
+    """The staged Python's Tcl patch level, or None when tkinter does not load there (only checked on Windows)."""
+    code = "import tkinter; print(tkinter.Tcl().eval('info patchlevel'))"
+    p = subprocess.run([str(pydir / "python.exe"), "-c", code], capture_output=True, text=True)
+    if p.returncode:
+        log(f"tkinter does not load in the staged Python: {(p.stderr or p.stdout).strip()[-400:]}")
+        return None
+    return p.stdout.strip()
+
+
 def copy_tk(pydir: Path, tag: str, src: str | None) -> bool:
     """tkinter into the embeddable Python: the package into site-packages, _tkinter.pyd and the Tcl/Tk DLLs next to
     python.exe, and tcl/ (the Tcl and Tk libraries, found by _tkinter at sys.prefix/tcl)."""
@@ -156,10 +173,15 @@ def copy_tk(pydir: Path, tag: str, src: str | None) -> bool:
         return False
     shutil.copytree(lib, pydir / "Lib" / "site-packages" / "tkinter",
                     ignore=shutil.ignore_patterns("__pycache__", "test", "tests"))
-    for dll in ["_tkinter.pyd"] + [p.name for p in dlls.glob("t*86t.dll")] + [p.name for p in dlls.glob("zlib*.dll")]:
+    for dll in ["_tkinter.pyd"] + tk_dlls(dlls):
         shutil.copy2(dlls / dll, pydir / dll)
     shutil.copytree(tcl, pydir / "tcl", ignore=shutil.ignore_patterns("*demos*", "*.lib", "*.a"))
-    log(f"tkinter: from {base}")
+    log(f"tkinter: from {base} ({', '.join(tk_dlls(dlls))})")
+    if os.name == "nt":
+        level = tk_works(pydir)
+        if level is None:
+            return False
+        log(f"tkinter: Tcl {level} loads in the staged Python")
     return True
 
 
@@ -210,6 +232,8 @@ def stage(a, ver: str) -> tuple[Path, bool]:
     log(f"embeddable Python {pyver}")
     install_packages(build_wheel(), st / "python" / "Lib" / "site-packages", tag, a.wheels)
     has_tk = copy_tk(st / "python", tag, a.tk_from)
+    if a.require_tk and not has_tk:
+        raise SystemExit("--require-tk: the staged Python has no working tkinter (see above)")
     shutil.copytree(HERE / "bin", st / "bin")
     render_docs(st / "docs")
     shutil.copytree(ROOT / "examples", st / "examples")
@@ -247,6 +271,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=str(ROOT / "dist"), help="where the setup goes (default dist/)")
     ap.add_argument("--sign", help='a command to sign the result, with {file} for its path')
     ap.add_argument("--tk-from", help="a full Windows Python folder of the same X.Y to take tkinter from")
+    ap.add_argument("--require-tk", action="store_true", help="fail when tkinter cannot be added (the workflow)")
     a = ap.parse_args(argv)
     ver = version()
     st, has_tk = stage(a, ver)

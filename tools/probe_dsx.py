@@ -60,6 +60,9 @@ puts back what it changes; send back the zips):
 Round 8 (phase 3), DSX-BSW in its normal mode, live on, something flat under the objective:
   R8.1  python probe_dsx.py jog 100                   (XY: 100 um right and back, up and back)
   R8.2  python probe_dsx.py jog 1000 --dirs right     (one larger move: timing)
+  R8.5  python probe_dsx.py jog 100 --dirs right --method legacy   (2026-12-09: Invoke did not move the stage;
+                                                                    a click by hand did)
+  R8.6  python probe_dsx.py jog 100 --dirs right --method mouse    (a real click; the pointer moves by itself)
   R8.3  python probe_dsx.py watch --round 8           (3D acquisition and stitching, by hand, guided)
   R8.4  python probe_dsx.py dsxfile <the 3D file R8.3 saved>
 Earlier rounds: session (also over SSH), read, discover --reveal, watch (guided), action live|snap|af|zfar_coarse,
@@ -85,7 +88,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "2026.12.08.34"
+VERSION = "2026.12.09.2"
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
 
@@ -2059,6 +2062,42 @@ def _set_distance(c, recs, elems, um):
     return "set (it read %r before)" % before
 
 
+def _press_invoke(c, el, main_hwnd):
+    c.uia.pattern(el, "Invoke").Invoke()
+
+
+def _press_legacy(c, el, main_hwnd):
+    c.uia.pattern(el, "LegacyIAccessible").DoDefaultAction()
+
+
+def _press_mouse(c, el, main_hwnd):
+    """A real left click at the button's centre (SendInput: down, 150 ms, up), DSX-BSW brought to the front and
+    the cursor first rested on the button so the hidden arrows show; the cursor is put back afterwards. Needs a
+    drawn desktop (not a disconnected Remote Desktop)."""
+    class PT(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+    r = el.CurrentBoundingRectangle
+    if r.right <= r.left or r.bottom <= r.top:
+        raise RuntimeError("the button has no rectangle on screen")
+    x, y = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+    old = PT()
+    u32.GetCursorPos(ctypes.byref(old))
+    if main_hwnd:
+        u32.SetForegroundWindow(main_hwnd)
+    try:
+        u32.SetCursorPos(x, y)
+        time.sleep(0.6)                       # the arrows show while the cursor is over the image
+        u32.mouse_event(0x0002, 0, 0, 0, 0)   # left down
+        time.sleep(0.15)
+        u32.mouse_event(0x0004, 0, 0, 0, 0)   # left up
+        time.sleep(0.2)
+    finally:
+        u32.SetCursorPos(old.x, old.y)
+
+
+PRESS = {"invoke": _press_invoke, "legacy": _press_legacy, "mouse": _press_mouse}
+
+
 def cmd_jog(args):
     """Jogs the stage once each way with DSX-BSW's arrows (moves XY), measuring each move from the status bar;
     then the opposite way, back to the start (P1.4)."""
@@ -2077,12 +2116,16 @@ def cmd_jog(args):
             return c.finish()
         btn[d] = hit[0]
         c.say("%s: enabled %s, offscreen %s" % (JOGS[d], hit[0][1].get("enabled"), hit[0][1].get("offscreen")))
-    if not confirm("About to set the jog distance to %g um and press %s, each followed by the opposite arrow. "
-                   "THE STAGE MOVES IN XY by %g um each time and back. Clear the objective's path." % (
-                       args.distance, ", ".join(dirs), args.distance), "move", args.yes):
+    if not confirm("About to set the jog distance to %g um and press %s (%s), each followed by the opposite "
+                   "arrow. THE STAGE MOVES IN XY by %g um each time and back. Clear the objective's path.%s" % (
+                       args.distance, ", ".join(dirs), args.method, args.distance,
+                       " The mouse pointer will move by itself: do not touch the mouse." if args.method == "mouse"
+                       else ""), "move", args.yes):
         c.say("not confirmed: nothing changed")
         return c.finish()
     c.say("distance box: " + _set_distance(c, recs, elems, args.distance))
+    main_hwnd = c.wins[0]["hwnd"] if getattr(c, "wins", None) else None
+    c.say("press method: %s" % args.method)
     rows = []
     with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
         w = Watcher(c, logf, time.time())
@@ -2095,7 +2138,7 @@ def cmd_jog(args):
                     xy0 = extract_state(list(w.prev.values())).get("stage_xy")
                     t0 = time.time()
                     try:
-                        c.uia.pattern(btn[step][0], "Invoke").Invoke()
+                        PRESS[args.method](c, btn[step][0], main_hwnd)
                         err = None
                     except Exception as ex:
                         err = str(ex)[:150]
@@ -2233,6 +2276,9 @@ def main(argv=None):
     p.add_argument("distance", type=float, help="um per jog (the distance box)")
     p.add_argument("--dirs", default="right,up", help="right, left, up, down (each followed by its opposite)")
     p.add_argument("--seconds", type=float, default=30, help="longest wait for a move to settle")
+    p.add_argument("--method", choices=sorted(PRESS), default="invoke",
+                   help="how to press: invoke (UI Automation), legacy (LegacyIAccessible DoDefaultAction), mouse (a "
+                        "real click; the pointer moves; needs a drawn desktop)")
     p = common(sub.add_parser("action", help="press one whitelisted control, log what changes"))
     p.add_argument("name", choices=sorted(ACTIONS))
     p.add_argument("--save-dir", help="the Auto Save folder, to see the file appear")
