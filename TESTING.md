@@ -81,13 +81,13 @@ Before: the installer workflow for 2026.12.09.7 passed and `dsxt-setup-2026.12.0
 | Test | Steps | Expected |
 |---|---|---|
 | H1 | From pip to the installer (INSTALL.md): Ctrl+C the PowerShell bridge, quit the Claude app this once, `python -m pip uninstall dsx-translator`, the setup (all but the log-in choice) | finishes; Start > dsxt has dsxt session (no dsxt bridge); `where.exe dsxt` gives C:\Program Files\dsxt\bin |
-| H2 | Start > dsxt > dsxt session | a window, no console: Bridge idle, "answered since"; DSX-BSW 1.2.5.46 reachable; Request none; `dsxt bridge status` (dsxt PowerShell) alive, `kind` session |
+| H2 | Start > dsxt > dsxt session | a window, no console (none flashing either: .8): Bridge idle, "answered since"; DSX-BSW 1.2.5.46 reachable; Request none; `dsxt bridge status` (dsxt PowerShell) alive, `kind` session |
 | H3 | Start > dsxt > dsxt session again | no second window: the first comes to the front, a note says so |
 | H4 | The Mac's Claude app with `dsxt-mcp` over SSH: "what is the microscope set to?", then a series of 5 images (interval 20 s) | the status; in the window the Request row (id, running, its stage) and the last steps; STOP stops it between steps, DSX-BSW put back |
 | H5 | Minimize DSX-BSW | the DSX-BSW row says MINIMIZED within ~2 s; restore it |
 | H6 | The setup again (same version) with the Claude app open and the session running | the update finishes without quitting the Claude app; the session window closes (its heartbeat stopped); start the session again, reconnect the dsxt connector in the app, H4's status works |
 | H7 | End session with a request running | asks first; Yes stops the request (put back) and the bridge (`dsxt bridge status`: stopped) |
-| H8 | Quit the Claude app on the Mac; ~10 s later at the PC: `Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='dsxt-mcp.exe'" \| Select ProcessId, CommandLine` | no dsxt-mcp left (before .7 each connection left one) |
+| H8 | Quit the Claude app on the Mac; ~10 s later at the PC: `Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='dsxt-mcp.exe'" \| Select ProcessId, CommandLine` | no dsxt-mcp left (before .8 each connection left one) |
 
 ## The installer (2026.12.08.34)
 

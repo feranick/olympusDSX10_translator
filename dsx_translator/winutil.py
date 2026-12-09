@@ -165,8 +165,11 @@ def start_time(pid):
 
 
 def dsx_processes(name=PROC_NAME):
+    # CREATE_NO_WINDOW: under pythonw (dsxt session) each run would otherwise flash a console (the heartbeat runs
+    # this every few seconds: 2026-12-09)
     out = subprocess.run(["tasklist", "/FO", "CSV", "/NH", "/FI", "IMAGENAME eq %s" % name],
-                         capture_output=True, text=True, errors="replace").stdout
+                         capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
     procs = []
     for r in csv.reader(out.splitlines()):
         if len(r) >= 4 and r[0].lower() == name.lower():
