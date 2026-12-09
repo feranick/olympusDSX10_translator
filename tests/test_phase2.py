@@ -266,3 +266,22 @@ def test_no_bridge_no_request(env):
     """C4's first try: the bridge was stopped; now refused before any request folder is made."""
     r = api.run_studies({"a": {"kind": "image"}}, wait_s=1, inline=True)
     assert not r["ok"] and "bridge" in r["errors"][0] and not requests.recent()
+
+
+def test_af_message_ends_the_wait_at_once(b):
+    """C5: the AF button stays greyed while "Focus point was not found." is open; the new window ends the wait."""
+    b.b.fault("af_fail")
+    t = time.time()
+    r = call(b, "autofocus", timeout_s=30)
+    assert r["how"] == "message" and r["message"] == "Focus point was not found." and time.time() - t < 5
+
+
+def test_z_moved_by_others_is_a_warning():
+    """C8: Z 3.3 mm higher at the end of a request, moved by hand: said, not failed."""
+    from types import SimpleNamespace
+    from dsx_translator import checks
+    run = SimpleNamespace(found={"z": 39989.0})
+    s = SimpleNamespace(result={"after": {"z": 43314.0}})
+    c = checks.z_by_others(run, s)[0]
+    assert c["pass"] is None and "+3325 um" in c["warning"]
+    assert checks.verdict([c])["reliable"]

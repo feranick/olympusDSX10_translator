@@ -560,16 +560,38 @@ def v_dismiss(ctx, a):
 def v_autofocus(ctx, a):
     z0 = ctx.state().get("z")
     i = C.one(ctx.recs, "AF", aid="btnFocusMenuAF", pattern="Invoke")
+    base = _window_count(ctx)
     ctx.act(i, "invoke")
-    seen = {"t": time.time(), "min_s": 3.0 * ctx.settle_scale}
-    ended = ctx.wait_one(i, _af_done(seen), float(a.get("timeout_s", 60)))
+    how = _af_wait(ctx, i, base, float(a.get("timeout_s", 60)))
     dlg = C.dialogs(ctx.read())
     msg = dlg[0]["text"] if dlg else None
     closed = dismiss(ctx) if dlg and a.get("dismiss", True) else None
     ctx.settle(1.0)
     z1 = ctx.state().get("z")
-    return _result(ctx, ended=ended, z_before=z0, z_after=z1, message=msg, found=ended and not msg,
-                   dismissed=closed)
+    return _result(ctx, ended=how != "timeout", how=how, z_before=z0, z_after=z1, message=msg,
+                   found=how != "timeout" and not msg, dismissed=closed)
+
+
+def _window_count(ctx: Ctx) -> int:
+    """DSX-BSW's windows (a message is a window of its own): cheap, no read of the tree."""
+    return int(ctx.b.info().get("windows") or 0)
+
+
+def _af_wait(ctx: Ctx, i: int, base: int, timeout: float) -> str:
+    """Until AF ends ("ended"), DSX-BSW opens a window ("message": C5, the AF button stays greyed while
+    "Focus point was not found." is open, so watching the button alone waited the full minute) or timeout."""
+    done = _af_done({"t": time.time(), "min_s": 3.0 * ctx.settle_scale})
+    end, last = min(time.time() + timeout, ctx.deadline), 0.0
+    while True:
+        if done(ctx.refresh(i)):
+            return "ended"
+        if time.time() - last >= 1.0 * ctx.settle_scale:
+            last = time.time()
+            if _window_count(ctx) > base:
+                return "message"
+        if time.time() >= end:
+            return "timeout"
+        time.sleep(0.2 if ctx.every else 0.0)
 
 
 # ================================================================ the table: the only verbs there are

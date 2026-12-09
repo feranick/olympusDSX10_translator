@@ -43,4 +43,6 @@
 - 2026-12-08: C2 with .22: passed, 108 s (258 s with .21). C1-C3 passed. Next: C4 (autofocus, the first Z move).
 - 2026-12-08: C4 passed (autofocus, go-ahead answered in the window at the PC; Z -158 um), C6 passed ("no" from
   dsxt confirm), C7 ran through without STOP (3 captures). .24: no request without a live bridge; window logs.
+- 2026-12-08: C7 (STOP from the window), C8 (busy), C9 (minimized), C5 (AF not found, dismissed by dsxt) passed
+  with .24. .25: the AF wait ends when DSX-BSW opens a window; Z moved by others is a warning. Left: C10, C11.
 

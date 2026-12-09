@@ -229,6 +229,7 @@ class SimBackend:
     def _render_dialog(self) -> None:
         kids = [r for r in self.tree if self.dialog_root in self.anc[r["i"]]]
         kids[0]["name"] = self.m.dialog or ""
+        self._set("btnFocusMenuAF", enabled=not self.m.dialog)     # C5: greyed while the message is open
 
     def _hidden(self) -> set[int]:
         """Records not in a read: the message window when closed; the sections DSX-BSW has not built yet."""
@@ -247,7 +248,7 @@ class SimBackend:
         if self.faults.get("missing"):
             return {"running": False, "reachable": False, "why": "DSX-BSW (DSX-BSW-APP.exe) is not running."}
         return {"running": True, "reachable": True, "pid": self.pid, "start_time": round(self.started, 3),
-                "version": VERSION, "session": 1, "session_name": "Console", "windows": 1,
+                "version": VERSION, "session": 1, "session_name": "Console", "windows": 1 + bool(self.m.dialog),
                 "minimized": bool(self.faults.get("minimized")), "title": "DSX-BSW",
                 "why": "reachable: 1 window(s), main 'DSX-BSW' (simulator)"}
 

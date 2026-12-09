@@ -31,7 +31,11 @@ during any capture. File stage position: nm (2890938 = 2890.9 um, the status bar
 **C4 passed** (.22/.23): go-ahead in the window at the PC, autofocus found focus, Z 40189 -> 40031 um, 44 s.
 **C6 passed**: "no" with `dsxt confirm`, study skipped, nothing moved. C7 ran through (3 captures, 20 checks):
 STOP not pressed yet. The Yes / No window comes only before a Z move (autofocus); every request has the small
-STOP window. Before each test: `dsxt bridge status` shows the version
+STOP window.
+**C7 passed** (.24): STOP in the window at the PC, stopped before the first capture, Auto save restored, 18 s.
+**C8 passed**: the second request refused, naming the first. **C9 passed**: minimized, refused in 0.5 s.
+**C5 passed**: dsxt pressed OK on "Focus point was not found.", unreliable with that sentence, Z unchanged;
+but 154 s (the AF wait ran its full minute): .25 ends it when the message window appears. Before each test: `dsxt bridge status` shows the version
 expected (an old bridge still running answers instead of the new one). A failed request has `calls.jsonl`.
 
 Before: `git pull`; restart the bridge (Ctrl+C, `dsxt bridge`) and the chat app. Something flat and with contrast

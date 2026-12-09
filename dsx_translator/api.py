@@ -174,8 +174,8 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
 
 
 def _summary(res: dict) -> dict:
-    keep = ("complete", "reliable", "unreliable_because", "skipped", "error", "seconds", "setup", "focus", "files",
-            "after")
+    keep = ("complete", "reliable", "unreliable_because", "warnings", "skipped", "error", "seconds", "setup",
+            "focus", "files", "after")
     out = {k: res.get(k) for k in keep if res.get(k) is not None}
     if "files" in out:
         out["files"] = [{"file": f["file"], "png": (f.get("png") or {}).get("path"),

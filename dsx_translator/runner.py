@@ -122,7 +122,8 @@ def finish_study(run: Run, s: Study, skip: str | None, error: str | None) -> Non
         found = checks.run_checks(run, s)
         extra = [f"the study did not finish: {error}"] if error else \
             ([] if s.result.get("complete") else ["the study was stopped before it finished"])
-        s.result.update(checks=found, **checks.verdict(found, extra))
+        s.result.update(checks=found, **checks.verdict(found, extra),
+                        warnings=[c["warning"] for c in found if c.get("warning")])
     ga = {k: run.go_ahead.get(k) for k in ("answer", "answered_in", "waited_s")} if run.go_ahead else None
     s.result.update(error=error, seconds=round(time.time() - s.t0, 1), go_ahead=ga, found=run.found,
                     execution={"calls": run.calls[-40:]})

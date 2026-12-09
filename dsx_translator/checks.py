@@ -131,10 +131,21 @@ def z_within(run, s) -> list[dict]:
                f"limits.z_travel_um ({lim})", moved_um=round(b - a, 1), limit_um=lim)]
 
 
+def z_by_others(run, s) -> list[dict]:
+    """Z where dsxt left it (C8: Z moved 3.3 mm during a request, by hand): a warning, the images may be good."""
+    f = s.result.get("focus") or {}
+    want = f.get("z_after") if f.get("z_after") is not None else run.found.get("z")
+    now = (s.result.get("after") or {}).get("z")
+    if want is None or now is None or abs(now - want) <= 5:
+        return [_c("z.unchanged", True if want is not None and now is not None else None)]
+    return [{"name": "z.unchanged", "pass": None, "warning": f"Z moved {now - want:+.0f} um during the request, "
+             "not by dsxt (by hand?)", "expected": want, "now": now}]
+
+
 CHECKS = {
     "image": [readback, files_written, file_conditions, exposure_ok, no_dialog, focus_found, z_within, same_process,
-              tutorial_off, no_other_change],
-    "focus": [readback, focus_found, z_within, same_process, tutorial_off, no_other_change],
+              tutorial_off, no_other_change, z_by_others],
+    "focus": [readback, focus_found, z_within, same_process, tutorial_off, no_other_change, z_by_others],
 }
 
 
