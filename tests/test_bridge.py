@@ -11,12 +11,12 @@ def test_ping_state_discover(sim_bridge):
     r = bc.call("ping")
     assert r["pong"] and r["mode"] == "sim" and r["protocol"] == PROTOCOL
     s = bc.call("state")
-    assert s["controls"] == 155 and not s["partial"]
+    assert s["controls"] == 162 and not s["partial"]
     assert s["state"]["objective"] == "DSX10-SXLOB3X" and s["state"]["z"] == 50500.0
     path = config.discovery_dir() / "d.json"
     d = bc.call("discover", {"save": str(path)})
     assert d["saved"] == str(path) and "tree" not in d
-    assert len(store.read_json(path)["tree"]) == 155
+    assert len(store.read_json(path)["tree"]) == 162
 
 
 def test_heartbeat_says_dsx_and_state(sim_bridge):
@@ -29,7 +29,7 @@ def test_partial_read_is_read_again(sim_bridge):
     bc.call("state")                      # a full read first: the reference size
     sim_bridge.b.fault("busy", 2)         # the next two reads come back with 5 controls
     s = bc.call("state")
-    assert not s["partial"] and s["reads"] == 3 and s["controls"] == 155
+    assert not s["partial"] and s["reads"] == 3 and s["controls"] == 162
 
 
 def test_still_busy_is_reported_partial(sim_bridge):
@@ -64,7 +64,7 @@ def test_missing_dsx_is_an_answer_not_a_crash(sim_bridge):
     with pytest.raises(bc.BridgeError, match="not running"):
         bc.call("state")
     sim_bridge.b.fault("missing", False)
-    assert bc.call("state")["controls"] == 155
+    assert bc.call("state")["controls"] == 162
 
 
 def test_no_bridge():

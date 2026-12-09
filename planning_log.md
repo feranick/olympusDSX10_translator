@@ -35,4 +35,6 @@
 - 2026-12-08: .19 first answered by an old .18 bridge still running (its heartbeat showed .18); stopped by its pid.
   C1 with .19: the Save As checkbox below the settings panel's fold ("0 on screen"): .20 finds settings controls
   scrolled or not, leaves a greyed Save As, logs every bridge answer (calls.jsonl).
+- 2026-12-08: C1 with .20: "autosave: 2 matching": a second Auto save section in DSX-BSW's tree (its settings view).
+  .21 works in the main screen's settings page only.
 

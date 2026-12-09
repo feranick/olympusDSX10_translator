@@ -44,30 +44,50 @@ def matches(r: dict, aid=None, prefix=None, type_=None, name=None, where=None, p
             and (not on_screen or visible(r)) and (enabled is None or bool(r.get("enabled")) == enabled))
 
 
-def find(recs: list[dict], **crit) -> list[int]:
-    return [i for i, r in enumerate(recs) if matches(r, **crit)]
+def find(recs: list[dict], within: set[int] | None = None, **crit) -> list[int]:
+    """Matching controls; within: only these indices (a scope, e.g. the acquisition settings page)."""
+    return [i for i, r in enumerate(recs) if (within is None or i in within) and matches(r, **crit)]
 
 
-def one(recs: list[dict], what: str, **crit) -> int:
-    """The index of the one control on screen and enabled that matches; ControlError otherwise."""
+def where(recs: list[dict], i: int) -> str:
+    """A control's place, for a message: its ancestors' ids (or names), innermost first."""
+    return "/".join((r.get("automation_id") or r.get("name") or r.get("type") or "?")[:40]
+                    for r in (recs[k] for k in ancestors(recs, i)[:6]))
+
+
+def one(recs: list[dict], what: str, within: set[int] | None = None, **crit) -> int:
+    """The index of the one matching control (on screen and enabled unless said); ControlError otherwise, naming
+    where the matches are (C1 with .20: two Auto save sections in the tree)."""
     crit.setdefault("enabled", True)
-    hits = find(recs, **crit)
+    hits = find(recs, within, **crit)
     if len(hits) != 1:
-        raise ControlError(f"{what}: {len(hits)} matching enabled controls on screen; exactly one is needed")
+        place = "; ".join(where(recs, i) for i in hits[:3])
+        cond = ("enabled " if crit.get("enabled") else "") + ("on screen" if crit.get("on_screen", True) else
+                                                               "in the tree")
+        raise ControlError(f"{what}: {len(hits)} matching controls {cond}; exactly one is needed"
+                           + (f" (in {place})" if place else ""))
     return hits[0]
 
 
-def first(recs: list[dict], **crit) -> dict | None:
-    hits = find(recs, **crit)
+def first(recs: list[dict], within: set[int] | None = None, **crit) -> dict | None:
+    hits = find(recs, within, **crit)
     return recs[hits[0]] if hits else None
 
 
-def by_aid(recs: list[dict], aid: str, on_screen=False) -> dict | None:
-    return first(recs, aid=aid, on_screen=on_screen)
+def by_aid(recs: list[dict], aid: str, on_screen=False, within: set[int] | None = None) -> dict | None:
+    return first(recs, within, aid=aid, on_screen=on_screen)
 
 
 def parent_of(recs: list[dict], i: int) -> int:
     return recs[i].get("parent", -1)
+
+
+def ancestors(recs: list[dict], i: int) -> list[int]:
+    out, p = [], parent_of(recs, i)
+    while p is not None and 0 <= p < len(recs) and p not in out:
+        out.append(p)
+        p = parent_of(recs, p)
+    return out
 
 
 def children(recs: list[dict], i: int) -> list[int]:
@@ -75,12 +95,31 @@ def children(recs: list[dict], i: int) -> list[int]:
 
 
 def descendants(recs: list[dict], i: int) -> list[int]:
+    kids: dict[int, list[int]] = {}
+    for k, r in enumerate(recs):
+        kids.setdefault(r.get("parent", -1), []).append(k)
     out, todo = [], [i]
     while todo:
-        kids = children(recs, todo.pop())
-        out += kids
-        todo += kids
+        ks = kids.get(todo.pop(), [])
+        out += ks
+        todo += ks
     return out
+
+
+MAIN_PANEL = "frmPhotographySetting"      # the acquisition settings panel of DSX-BSW's main screen
+
+
+def settings_page(recs: list[dict]) -> set[int]:
+    """The acquisition settings page dsxt works in: the expPhotographySettingPage of the main screen's panel and
+    everything in it. DSX-BSW can hold another copy of these sections (C1 with .20: two Auto save sections, e.g.
+    from its settings window): controls are looked for in this one only."""
+    pages = find(recs, aid=EXPANDERS["page"], on_screen=False)
+    main = [i for i in pages if any((recs[a].get("automation_id") or "") == MAIN_PANEL for a in ancestors(recs, i))]
+    pick = main if main else pages
+    if len(pick) != 1:
+        raise ControlError(f"the acquisition settings page: {len(pick)} found"
+                           + (f" (in {'; '.join(where(recs, i) for i in pick[:3])})" if pick else ""))
+    return {pick[0], *descendants(recs, pick[0])}
 
 
 # ---------------------------------------------------------------- particular controls
@@ -135,22 +174,23 @@ def dialogs(recs: list[dict]) -> list[dict]:
     return out
 
 
-def built(recs: list[dict], panel: str) -> bool:
+def built(recs: list[dict], panel: str, within: set[int] | None = None) -> bool:
     """Whether a lazy settings panel has been built (DSX-BSW builds each when first opened; rounds 4-7)."""
     if panel == "autosave":
-        return bool(by_aid(recs, "txtAutoSaveFolder") and by_aid(recs, "txtAutoSaveFileName")
-                    and first(recs, type_="CheckBox", name=AUTOSAVE_BOX, on_screen=False))
+        return bool(by_aid(recs, "txtAutoSaveFolder", within=within) and by_aid(recs, "txtAutoSaveFileName",
+                                                                                within=within)
+                    and first(recs, within, type_="CheckBox", name=AUTOSAVE_BOX, on_screen=False))
     if panel == "transfer":
-        return all(by_aid(recs, a) for a in NO_TRANSFER)
+        return all(by_aid(recs, a, within=within) for a in NO_TRANSFER)
     if panel == "saveas":
-        return bool(by_aid(recs, SAVEAS))
+        return bool(by_aid(recs, SAVEAS, within=within))
     if panel == "page":
-        return bool(by_aid(recs, DETAIL))
+        return bool(by_aid(recs, DETAIL, within=within))
     raise ValueError(panel)
 
 
-def expander(recs: list[dict], panel: str) -> dict | None:
-    return by_aid(recs, EXPANDERS[panel])
+def expander(recs: list[dict], panel: str, within: set[int] | None = None) -> dict | None:
+    return by_aid(recs, EXPANDERS[panel], within=within)
 
 
 # ---------------------------------------------------------------- values

@@ -65,7 +65,9 @@ def _answer(res_path: Path, verb: str) -> dict | None:
     except OSError:
         pass
     if not res.get("ok"):
-        raise BridgeError(f"the bridge refused or failed {verb}: {res.get('error')}")
+        err = BridgeError(f"the bridge refused or failed {verb}: {res.get('error')}")
+        err.answer = {k: res.get(k) for k in ("error", "did", "trace", "seconds")}   # what it did before failing
+        raise err
     out = res.get("result") or {}
     out.setdefault("_bridge", {"seconds": res.get("seconds"), "late": res.get("late")})
     return out

@@ -102,6 +102,7 @@ class SimBackend:
             g = self._add(e, "Group", grp, "")
             for aid, name in boxes:
                 self._add(g, "CheckBox", aid, name, toggle="off", patterns=["Toggle"])
+        self._add_other_copy()
         frame = self._find("Window")[0]
         d = self._add(0, "Window", "Window", "UiMessageDialog", patterns=["Window"],
                       window={"modal": False, "state": "normal"})
@@ -112,6 +113,19 @@ class SimBackend:
         self._add(d, "Text", "", "DSX")
         self.dialog_root = d
         assert frame >= 0
+
+    def _add_other_copy(self) -> None:
+        """C1 with .20: another Auto save section elsewhere in DSX-BSW's tree (its own settings view), with its
+        own values; dsxt must work in the main screen's one."""
+        w = self._add(0, "Window", "Window", "UiSettingWindow", patterns=["Window"],
+                      window={"modal": False, "state": "normal"})
+        self.other = w
+        e = self._add(w, "Group", "expAutoSavePage", "Auto save", expand="expanded", patterns=["ExpandCollapse"])
+        g = self._add(e, "Group", "grbAutoSave", "Auto save")
+        self._add(g, "CheckBox", "", "Enable auto save", toggle="on", patterns=["Toggle"], offscreen=False)
+        f = self._add(g, "Group", "grbFileSetting", "File Settings")
+        self._add(f, "Edit", "txtAutoSaveFolder", "", value="C:\\elsewhere", patterns=["Value"], offscreen=False)
+        self._add(f, "Edit", "txtAutoSaveFileName", "", value="other", patterns=["Value"], offscreen=False)
 
     def _index(self) -> None:
         self.aids: dict[str, list[int]] = {}
@@ -129,8 +143,10 @@ class SimBackend:
         return [r["i"] for r in self.tree if r.get("automation_id") == aid]
 
     def _set(self, aid: str, **kv) -> None:
+        """Into the main window's control(s) of that id (not the other copy's)."""
         for i in self.aids.get(aid, []):
-            self.tree[i].update(kv)
+            if self.other not in self.anc[i] and i != self.other:
+                self.tree[i].update(kv)
 
     # ---------------------------------------------------------------- the model into the tree
     def render(self) -> None:
@@ -185,7 +201,8 @@ class SimBackend:
         self._set("tbiMainPanelEasy", selected=self.m.tutorial)
 
     def _render_autosave(self) -> None:
-        box = next(r for r in self.tree if r.get("name") == "Enable auto save" and r.get("type") == "CheckBox")
+        box = next(r for r in self.tree if r.get("name") == "Enable auto save" and r.get("type") == "CheckBox"
+                   and self.other not in self.anc[r["i"]])
         box["toggle"] = "on" if self.m.autosave else "off"
         for aid, v in (("txtAutoSaveFolder", self.m.folder), ("txtAutoSaveFileName", self.m.name),
                        ("txtAutoSaveFileCounter", str(self.m.counter))):

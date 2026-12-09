@@ -24,7 +24,7 @@ One row per test, run with the maintainer at the DSX PC; results go in [planning
 C1 with .17 (2026-12-08): `set_autosave` correct but 316 s (full reads ~20 s each): .18 waits on one control.
 First with .18: `dsxt bridge timing` (full read, light read, one refresh): 24.8 s, 7.6 s, 0.009 s.
 C1 with .18: 91 s, but the folder stayed the previous one (it needs focus out like the name): .19.
-C1 with .19: Save As below the panel's fold: .20. Before each test: `dsxt bridge status` shows the version
+C1 with .19: Save As below the panel's fold: .20. C1 with .20: a second Auto save section in the tree: .21. Before each test: `dsxt bridge status` shows the version
 expected (an old bridge still running answers instead of the new one). A failed request has `calls.jsonl`.
 
 Before: `git pull`; restart the bridge (Ctrl+C, `dsxt bridge`) and the chat app. Something flat and with contrast

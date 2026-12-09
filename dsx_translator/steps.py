@@ -79,6 +79,7 @@ class Run:
             return out
         except Exception as ex:
             rec["error"] = str(ex)[:1000]
+            out = getattr(ex, "answer", None) or {}
             raise
         finally:
             rec["seconds"] = round(time.time() - t, 2)

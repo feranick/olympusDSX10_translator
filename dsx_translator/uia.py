@@ -297,16 +297,29 @@ def controls_state(on):
 AUTOSAVE_FIELDS = {"txtAutoSaveFolder": "folder", "txtAutoSaveFileName": "name", "txtAutoSaveFileCounter": "counter"}
 
 
+def _main_page(recs):
+    """The main screen's acquisition settings page (Auto save is read there only: DSX-BSW can hold another copy,
+    C1 with .20); empty when it is not built or not found."""
+    from . import controls
+    try:
+        return controls.settings_page(recs)
+    except controls.ControlError:
+        return set()
+
+
 def offscreen_state(recs):
     """Auto save (its panel is usually collapsed), LIVE (the Button holding btnMenuLive) and Tutorial mode, read on
     screen or not."""
     st, au = {}, {}
-    for r in recs:
+    page = _main_page(recs)
+    for k, r in enumerate(recs):
         a = r.get("automation_id") or ""
         if r.get("type") == "CheckBox" and r.get("name") == "Enable auto save":
-            au["on"] = r.get("toggle") == "on"
+            if k in page:
+                au["on"] = r.get("toggle") == "on"
         elif a in AUTOSAVE_FIELDS:
-            au[AUTOSAVE_FIELDS[a]] = r.get("value")
+            if k in page:
+                au[AUTOSAVE_FIELDS[a]] = r.get("value")
         elif a == "btnMenuLive" and r["parent"] >= 0 and "toggle" in recs[r["parent"]]:
             st["live"] = recs[r["parent"]]["toggle"] == "on"
         elif a == "tbiMainPanelEasy" and "selected" in r:

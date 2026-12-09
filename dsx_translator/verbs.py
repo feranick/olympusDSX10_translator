@@ -41,6 +41,12 @@ class Ctx:
         self.count["read_s"] += time.time() - t
         return self.recs
 
+    def page(self) -> set[int]:
+        """The acquisition settings page in the current read (controls.settings_page), worked out once per read."""
+        if getattr(self, "_page_for", None) is not self.recs:
+            self._page, self._page_for = C.settings_page(self.recs), self.recs
+        return self._page
+
     def refresh(self, i: int) -> dict:
         """Control i as it is now, without reading the tree again."""
         t = time.time()
@@ -292,27 +298,28 @@ def v_set_method(ctx, a):
 
 # ================================================================ Auto save (lazy panels)
 def _expand(ctx: Ctx, panel: str) -> bool:
-    r = C.expander(ctx.recs, panel)
+    r = C.expander(ctx.recs, panel, within=ctx.page())
     if r is None or r.get("expand") != "collapsed":
         return False
-    i = C.one(ctx.recs, panel, aid=C.EXPANDERS[panel], pattern="ExpandCollapse", on_screen=False)
+    i = C.one(ctx.recs, panel, within=ctx.page(), aid=C.EXPANDERS[panel], pattern="ExpandCollapse",
+              on_screen=False)
     ctx.act(i, "expand")
     ctx.wait_one(i, lambda r: r.get("expand") == "expanded", 8)
     if panel == "page":                     # its sections are in the tree only once the page is built
-        ctx.wait(lambda recs: C.built(recs, "page"), 8)
+        ctx.wait(lambda recs: C.built(recs, "page", within=ctx.page()), 8)
     return True
 
 
 def open_panels(ctx: Ctx, panels: list[str]) -> list[str]:
     """Opens the acquisition settings page, then each section (DSX-BSW builds them when first opened)."""
     opened = [p for p in ["page"] + panels if _expand(ctx, p)]
-    ctx.wait(lambda recs: all(C.built(recs, p) for p in panels), 8)     # one read when all are built
+    ctx.wait(lambda recs: all(C.built(recs, p, within=ctx.page()) for p in panels), 8)   # one read when built
     return opened
 
 
 def close_panels(ctx: Ctx, opened: list[str]) -> None:
     for p in reversed(opened):              # from the last read: no read per panel
-        hits = C.find(ctx.recs, aid=C.EXPANDERS[p], pattern="ExpandCollapse", on_screen=False)
+        hits = C.find(ctx.recs, ctx.page(), aid=C.EXPANDERS[p], pattern="ExpandCollapse", on_screen=False)
         if len(hits) == 1:
             try:
                 ctx.act(hits[0], "collapse")
@@ -323,7 +330,8 @@ def close_panels(ctx: Ctx, opened: list[str]) -> None:
 def _box(ctx: Ctx, aid: str | None = None, name: str | None = None) -> int:
     crit = {"aid": aid} if aid else {"name": name, "type_": "CheckBox"}
     # in the settings page, scrolled into view or not (C1 with .19: Save As was below the panel's fold)
-    return C.one(ctx.recs, aid or name, pattern="Toggle", enabled=None, on_screen=False, **crit)
+    return C.one(ctx.recs, aid or name, within=ctx.page(), pattern="Toggle", enabled=None, on_screen=False,
+                 **crit)
 
 
 def set_box(ctx: Ctx, want: bool | None, aid: str | None = None, name: str | None = None) -> dict | None:
@@ -335,7 +343,7 @@ def set_box(ctx: Ctx, want: bool | None, aid: str | None = None, name: str | Non
 def set_text(ctx: Ctx, aid: str, text: str, focus_out: str | None = None, timeout: float = 10) -> dict:
     """SetValue; with focus_out, focus in first and move the focus to that control after (round 7: the file name
     holds only so; the folder holds with SetValue alone)."""
-    i = C.one(ctx.recs, aid, aid=aid, pattern="Value", on_screen=False)
+    i = C.one(ctx.recs, aid, within=ctx.page(), aid=aid, pattern="Value", on_screen=False)
     before = ctx.recs[i].get("value")
     if before == text:
         return {"before": before, "after": before, "changed": False, "reached": True}
@@ -343,7 +351,7 @@ def set_text(ctx: Ctx, aid: str, text: str, focus_out: str | None = None, timeou
         ctx.act(i, "focus")
     ctx.act(i, "set_value", text)
     if focus_out:
-        ctx.act(C.one(ctx.recs, focus_out, aid=focus_out, on_screen=False), "focus")
+        ctx.act(C.one(ctx.recs, focus_out, within=ctx.page(), aid=focus_out, on_screen=False), "focus")
     ok = ctx.wait_one(i, lambda r: r.get("value") == text, timeout)
     return {"before": before, "after": ctx.recs[i].get("value"), "changed": True, "reached": ok}
 
@@ -351,7 +359,7 @@ def set_text(ctx: Ctx, aid: str, text: str, focus_out: str | None = None, timeou
 def set_saveas(ctx: Ctx, want: bool | None) -> dict | None:
     """The Save As dialog option, only while it can be changed: it is greyed while Auto save is on, and then no
     Save As dialog comes (round 7), so a greyed one is left as it is and said so."""
-    sa = C.by_aid(ctx.recs, C.SAVEAS)
+    sa = C.by_aid(ctx.recs, C.SAVEAS, within=ctx.page())
     if want is None or sa is None or C.toggle_on(sa) == want:
         return None
     if not sa.get("enabled"):
@@ -360,15 +368,16 @@ def set_saveas(ctx: Ctx, want: bool | None) -> dict | None:
     return set_box(ctx, want, aid=C.SAVEAS)
 
 
-def autosave_now(recs: list[dict]) -> dict:
-    """Auto save as the panels show it (they must be built)."""
-    box = C.first(recs, type_="CheckBox", name=C.AUTOSAVE_BOX, on_screen=False)
-    out = {"on": C.toggle_on(box), "folder": (C.by_aid(recs, "txtAutoSaveFolder") or {}).get("value"),
-           "name": (C.by_aid(recs, "txtAutoSaveFileName") or {}).get("value"),
-           "counter": (C.by_aid(recs, "txtAutoSaveFileCounter") or {}).get("value")}
-    nt = [C.toggle_on(C.by_aid(recs, a)) for a in C.NO_TRANSFER]
+def autosave_now(recs: list[dict], within: set[int] | None = None) -> dict:
+    """Auto save as the main screen's settings page shows it (its sections must be built)."""
+    w = C.settings_page(recs) if within is None else within
+    box = C.first(recs, w, type_="CheckBox", name=C.AUTOSAVE_BOX, on_screen=False)
+    out = {"on": C.toggle_on(box), "folder": (C.by_aid(recs, "txtAutoSaveFolder", within=w) or {}).get("value"),
+           "name": (C.by_aid(recs, "txtAutoSaveFileName", within=w) or {}).get("value"),
+           "counter": (C.by_aid(recs, "txtAutoSaveFileCounter", within=w) or {}).get("value")}
+    nt = [C.toggle_on(C.by_aid(recs, a, within=w)) for a in C.NO_TRANSFER]
     out["no_transfer"] = nt[0] if nt[0] == nt[1] else None
-    sa = C.by_aid(recs, C.SAVEAS)
+    sa = C.by_aid(recs, C.SAVEAS, within=w)
     out["saveas"] = C.toggle_on(sa)
     out["saveas_enabled"] = bool(sa and sa.get("enabled"))
     return out
@@ -388,7 +397,8 @@ def v_set_autosave(ctx, a):
         if a.get("on"):
             done["on"] = set_box(ctx, True, name=C.AUTOSAVE_BOX)
         if a.get("on"):
-            f = C.one(ctx.recs, "the Auto save folder", aid="txtAutoSaveFolder", enabled=None, on_screen=False)
+            f = C.one(ctx.recs, "the Auto save folder", within=ctx.page(), aid="txtAutoSaveFolder", enabled=None,
+                      on_screen=False)
             if ctx.wait_one(f, lambda r: bool(r.get("enabled")), 10):
                 ctx.read()                  # the file fields are enabled only now
             # both fields keep typed text only when they lose the focus (C1 with .18: the folder, set alone, went

@@ -11,7 +11,7 @@ def test_status_without_bridge():
 def test_instrument_status(sim_bridge):
     r = api.instrument("status")
     assert r["ok"] and r["summary"]["can_image"] and r["warnings"] == []
-    assert r["state"]["objective"] == "DSX10-SXLOB3X" and r["read"]["controls"] == 155
+    assert r["state"]["objective"] == "DSX10-SXLOB3X" and r["read"]["controls"] == 162
 
 
 def test_instrument_without_bridge():
