@@ -59,7 +59,7 @@ def conditions(path: Path) -> dict:
         out["pixel_um"] = out["ImageDataPerPixelX"] / 1e6           # pm -> um
     for k in ("StagePositionX", "StagePositionY"):
         if isinstance(out.get(k), float):
-            out[k.replace("StagePosition", "stage_") + "_um"] = out[k] / 1000.0   # nm -> um
+            out[k.replace("StagePosition", "stage_").lower() + "_um"] = out[k] / 1000.0   # nm -> um
     z = out.get("OpiticalZoomMagnification")
     if isinstance(z, float):
         out["zoom"] = z * (out.get("DigitalZoomMagnification") if isinstance(out.get("DigitalZoomMagnification"),

@@ -40,4 +40,5 @@
 - 2026-12-08: C1 with .21 passed (reliable, 10 checks; restored; 117 s). C2 with .21: every setting reached and
   restored; one failed check, a name (the file writes MIX as "BFDF"); 258 s. calls.jsonl: each verb = 2 light reads
   (~7.5 s each), the state reads full (~24 s). .22: one read per verb, labels refreshed alone, light state reads.
+- 2026-12-08: C2 with .22: passed, 108 s (258 s with .21). C1-C3 passed. Next: C4 (autofocus, the first Z move).
 

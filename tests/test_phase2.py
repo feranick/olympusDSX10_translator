@@ -25,9 +25,11 @@ def test_tables_round_7():
 
 def test_dsx_test_file_round_trip(tmp_path):
     p = dsximage.write_test(tmp_path / "a.dsx", {"ObservationMethod": "BF", "OpiticalZoomMagnification": 2.5,
-                                                 "ImageDataPerPixelX": 2154310.3, "Zposition": 50500})
+                                                 "ImageDataPerPixelX": 2154310.3, "Zposition": 50500,
+                                                 "StagePositionX": 2890938, "StagePositionY": 884688})
     c = dsximage.conditions(p)
     assert c["ObservationMethod"] == "BF" and c["zoom"] == 2.5 and c["pixel_um"] == pytest.approx(2.1543, 1e-3)
+    assert (c["stage_x_um"], c["stage_y_um"]) == (2890.938, 884.688)        # C2's file: nm
     w, h, rgb = dsximage.pixels(p)
     assert (w, h, len(rgb)) == (240, 240, 240 * 240 * 3) and dsximage.stats(rgb)["saturated"] == 0
     assert dsximage.preview(p, tmp_path / "a.png", max_px=100)["width"] == 80
