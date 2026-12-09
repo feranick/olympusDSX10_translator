@@ -87,10 +87,12 @@ changes until an admin makes the facility folder.
    farthest Z move. Usage per account, CSV.
 3. **A user**, logged in at the PC: *Start > dsxt > dsxt session*. The window shows the line to pair a chat (address,
    code, fingerprint; also as a QR code), the DSX and the request with its go-ahead (Yes / No) and STOP. Their chat
-   needs **labt-client** once (Claude desktop: `labt-client-dsxt.mcpb`; other apps: `labt-client-setup.exe` with
-   the DSX ticked, or `install-labt-client.sh --name dsxt`), from labt's
-   [releases](https://github.com/feranick/lab_translator/releases/latest). They type the line in the chat; the chat
-   pairs and runs studies within their limits, the refusals saying so and whom to ask.
+   needs **labt-client** once, from labt's [releases](https://github.com/feranick/lab_translator/releases/latest):
+   for most people the entry for any instrument (Claude desktop: `labt-client.mcpb`; other apps:
+   `labt-client-setup.exe` or `install-labt-client.sh`), restarting the chat app once after the first pairing; for
+   several instruments at once, the DSX's own entry (`labt-client-dsxt.mcpb`, `--name dsxt`). labt's
+   [user's guide](https://github.com/feranick/lab_translator/blob/main/USER_GUIDE.md) has the details. They type the
+   line in the chat; the chat pairs and runs studies within their limits, the refusals saying so and whom to ask.
 4. **End session**: the chat loses access at once; a request that is running runs on, and dsxt keeps serving it (a
    small window with the request and STOP) until it has put DSX-BSW back. Leaving the PC: lock the screen, do not log
    off.

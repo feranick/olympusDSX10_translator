@@ -39,8 +39,12 @@ def _zoom_row(run, s, k: int = 0) -> dict | None:
 
 
 def objective_table(run, conditions: dict | None = None) -> list[dict]:
-    """The zoom table for the objective a file was taken with (its recorded magnification), else the one DSX-BSW
-    showed at the start (2026-12-09: SXLOB3X and SXLOB10X; DSX-BSW names the one mounted)."""
+    """The zoom table for the objective in use: the one DSX-BSW shows during the request (its lens panel: the live
+    truth), else the magnification the file records (2026-12-09: SXLOB3X and SXLOB10X; after a swap a file's first
+    record of the magnification was the previous objective's)."""
+    live = getattr(run, "objective", None)
+    if live and optics.magnification(run.prof, live):
+        return optics.table_for(run.prof, live)
     mag = (conditions or {}).get("ObjectiveLensMagnification")
     try:
         mag = float(mag) if mag not in (None, "") else None
@@ -68,10 +72,15 @@ def file_conditions(run, s) -> list[dict]:
                           f"{row['position']}", file=c["zoom"], table=row["zoom"]))
         if row and c.get("pixel_um"):
             rel = abs(c["pixel_um"] - row["pixel_um"]) / row["pixel_um"]
+            obj = getattr(run, "objective", None) or (f"x{c['ObjectiveLensMagnification']:g}" if isinstance(
+                c.get("ObjectiveLensMagnification"), (int, float)) else "the objective")
+            how = (f"{obj}'s table, scaled from {row['scaled_from']} until measured" if row.get("scaled_from")
+                   else f"{obj}'s table")
             out.append(_c(f"file{k}.pixel_um", rel <= tol["pixel_tol"],
-                          f"the file's pixel {c['pixel_um']:.4f} um differs {rel:.1%} from the table's "
-                          f"{row['pixel_um']} um: correct profile zoom.table", file=round(c["pixel_um"], 4),
-                          table=row["pixel_um"]))
+                          f"the file's pixel {c['pixel_um']:.4f} um differs {rel:.1%} from {how} "
+                          f"({row['pixel_um']} um at zoom position {row['position']}): if that is the objective "
+                          "mounted, the table needs correcting (a calibration measures it)",
+                          file=round(c["pixel_um"], 4), table=row["pixel_um"], objective=obj))
         if "brightness" in s.setup and method == "BF" and c.get("BFLightBrightnessLevel") is not None:
             out.append(_c(f"file{k}.brightness", abs(c["BFLightBrightnessLevel"] - s.setup["brightness"]) <= 50,
                           f"the file's BF light {c['BFLightBrightnessLevel']} is not the {s.setup['brightness']} asked",

@@ -238,3 +238,28 @@ def test_calibration_with_the_10x(sim_bridge):
     assert row["pixel_um"] == pytest.approx(want, rel=0.02) and row["table_pixel_um"] == pytest.approx(want, rel=1e-3)
     assert row["objective_x"] == 10
     assert not [w for w in res.get("warnings", []) if "pixel" in str(w)]
+
+
+def test_after_a_swap_the_objective_is_the_live_one(tmp_path):
+    """2026-12-09 (L4, the 3X after the 10X): a 3X image's first ObjectiveLensMagnification said 10, and its pixel
+    (5.385 um at x1.0) was checked against the 10X's 1.6156. The file's last record and DSX-BSW's lens panel win."""
+    import tifffile
+    xml = ("<?xml version=\"1.0\"?><ImageProperty><ObjectiveLensMagnification>10</ObjectiveLensMagnification>"
+           "<ImageDataPerPixelX>5385300</ImageDataPerPixelX><OpiticalZoomMagnification>1</OpiticalZoomMagnification>"
+           "<Other><ObjectiveLensMagnification>3</ObjectiveLensMagnification></Other></ImageProperty>")
+    f = tmp_path / "a.dsx"
+    with tifffile.TiffWriter(f) as tw:
+        tw.write(np.zeros((8, 8, 3), np.uint8), photometric="rgb", extratags=[(65000, "s", 0, xml, True)])
+    c = dsximage.conditions(f)
+    assert c["ObjectiveLensMagnification"] == 3 and c["ObjectiveLensMagnification_first"] == 10
+
+    from dsx_translator import checks
+
+    class R:
+        prof = profile.default()
+        objective = "DSX10-SXLOB3X"
+    row = optics.zoom_row(checks.objective_table(R, {"ObjectiveLensMagnification": 10}), 0)
+    assert row["pixel_um"] == pytest.approx(5.3853, abs=1e-3)           # DSX-BSW shows the 3X: the 3X's table
+    R.objective = None
+    row = optics.zoom_row(checks.objective_table(R, {"ObjectiveLensMagnification": 10}), 0)
+    assert row["pixel_um"] == pytest.approx(1.6156, abs=1e-3)           # not known live: the file's

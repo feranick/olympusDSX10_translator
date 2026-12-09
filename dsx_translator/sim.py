@@ -244,6 +244,13 @@ class SimBackend:
         self._render_panels()
         self._render_dialog()
         self._render_3d()
+        self._render_objective()
+
+    def _render_objective(self) -> None:
+        """The lens panel names the objective mounted (DSX-BSW recognises it: 2026-12-09, SXLOB3X and SXLOB10X)."""
+        for r in self.tree:
+            if "frmLensSetting" in (r.get("path") or "") and str(r.get("name") or "").startswith("DSX10-SXLOB"):
+                r["name"] = f"DSX10-SXLOB{self.m.objective_x}X"
 
     def _render_3d(self) -> None:
         self._set("rbtnSnap", selected=not self.m.acq3d)

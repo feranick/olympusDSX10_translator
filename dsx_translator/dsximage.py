@@ -74,6 +74,14 @@ def conditions(path: Path) -> dict:
             out[key] = vals[-1] / 1000.0                       # nm -> um
             if len(vals) > 1 and vals[0] != vals[-1]:
                 out[key.replace("_um", "_um_first")] = vals[0] / 1000.0
+    # The objective too, after a swap (2026-12-09: 3X -> 10X -> 3X, a 3X image whose first ObjectiveLensMagnification
+    # said 10, so its pixel was checked against the 10X's table): the last, and the first when it differs.
+    for k in ("ObjectiveLensMagnification", "ObjectiveLensType"):
+        vals = [_value(v) for v in re.findall(rf"<{k}>([^<]*)</{k}>", text)]
+        if vals:
+            out[k] = vals[-1]
+            if len(vals) > 1 and vals[0] != vals[-1]:
+                out[k + "_first"] = vals[0]
     if isinstance(out.get("HeightDataPerPixelZ"), float):
         out["height_um_per_count"] = out["HeightDataPerPixelZ"] / 1e6     # pm -> um
     z = out.get("OpiticalZoomMagnification")
