@@ -358,6 +358,8 @@ class SimBackend:
                 hide.add(i)
             elif self.tab_range in self.anc[i] and "range" not in self.m.built3d:
                 hide.add(i)
+            elif self.combo3d in self.anc[i] and "combo" not in self.m.built3d:
+                hide.add(i)              # G6 with .12: a list's items exist once it was opened (after a restart)
         return hide
 
     # ---------------------------------------------------------------- what the heartbeat says about DSX-BSW
@@ -513,6 +515,7 @@ class SimBackend:
     def _op_expand(self, r, v):
         if r["i"] == self.combo3d:
             self.m.combo3d_open = True
+            self.m.built3d.add("combo")
             return
         a = r["automation_id"]
         self.m.expanded.add(a)

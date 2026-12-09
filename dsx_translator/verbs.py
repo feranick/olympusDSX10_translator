@@ -689,6 +689,28 @@ def _range_value(ctx: Ctx, um: float, timeout: float = 10) -> bool:
     return True
 
 
+def _base_list(ctx: Ctx, timeout: float = 10) -> bool:
+    """The base list's items in the tree: a list never opened since DSX-BSW started has none (G6 with .12,
+    2026-12-09: "lblCombItemCenterBase: 0 in the tree", after a DSX-BSW restart). Opened once and closed, so that
+    what it holds is read before anything changes (the put-back needs it). True when it had to be opened."""
+    if C.find(ctx.recs, aid=C.BASE_3D["center"], on_screen=False):
+        return False
+    combo = C.range_combo(ctx.recs)
+    if combo is None:
+        raise C.ControlError("the 3D base list (Set at current / center pos.) was not found on the Range tab")
+    ctx.act(combo, "expand")
+    ok = ctx.wait(lambda recs: all(C.find(recs, aid=a, on_screen=False) for a in C.BASE_3D.values()), timeout)
+    combo = C.range_combo(ctx.recs)
+    try:
+        if combo is not None:
+            ctx.act(combo, "collapse")
+    except Exception:  # noqa: BLE001
+        pass
+    if not ok:
+        raise C.ControlError("the 3D base list showed no items when opened")
+    return True
+
+
 def _select_in_list(ctx: Ctx, aid: str, timeout: float = 5) -> bool:
     """An item of the Range tab's base list (current / center) selected. With the list closed, DSX-BSW greys the
     item not selected (G3/G6, 2026-12-09: "lblCombItemCenterBase: 0 matching controls enabled" with "current"
@@ -698,9 +720,10 @@ def _select_in_list(ctx: Ctx, aid: str, timeout: float = 5) -> bool:
     if len(hits) != 1:
         raise C.ControlError(f"{aid}: {len(hits)} in the tree; exactly one is needed")
     i = hits[0]
-    if ctx.recs[i].get("selected"):
+    r = ctx.refresh(i)                  # as it is now: the last read may have been taken with the list open
+    if r.get("selected"):
         return False
-    if not ctx.recs[i].get("enabled"):
+    if not r.get("enabled"):
         combo = C.range_combo(ctx.recs)
         if combo is None:
             raise C.ControlError(f"{aid} is greyed and the 3D base list was not found to open it")
@@ -740,6 +763,7 @@ def apply_3d(ctx: Ctx, a: dict) -> tuple[list[str], dict]:
     tab_found = C.threed_now(ctx.recs).get("tab")
     if _range_tab(ctx):
         changed.append("Range tab")
+    _base_list(ctx)                                   # its items exist only once the list was opened
     found = {**C.threed_now(ctx.recs), "tab": tab_found}
     steps = [("mode", lambda: a.get("mode") and _select(ctx, _aid(ctx, C.MODE_3D[a["mode"]]))),
              # the box is DSX-BSW's Manual range: typed under Manual, kept when another preset is chosen after
