@@ -260,3 +260,9 @@ def test_each_verb_reads_the_tree_once(b, tmp_path):
         assert reads(verb, **args) == 1, verb
     call(b, "set_autosave", on=True, folder=str(tmp_path), name="c1", no_transfer=True, saveas=False)
     assert reads("set_autosave", on=True, folder=str(tmp_path / "x"), name="c1", no_transfer=True) == 1
+
+
+def test_no_bridge_no_request(env):
+    """C4's first try: the bridge was stopped; now refused before any request folder is made."""
+    r = api.run_studies({"a": {"kind": "image"}}, wait_s=1, inline=True)
+    assert not r["ok"] and "bridge" in r["errors"][0] and not requests.recent()

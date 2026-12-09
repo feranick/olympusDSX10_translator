@@ -14,6 +14,7 @@ import traceback
 from pathlib import Path
 
 from . import checks, config, goahead, kinds, lock, plan, requests, steps as S
+from .bridge_client import BridgeError
 from .steps import Refused, Run, StepFailed, Stopped, Study
 
 
@@ -29,8 +30,12 @@ def take_lock(run: Run) -> None:
 def preflight(run: Run) -> None:
     if not config.simulated() and not run.prof["reviewed"]:
         raise Refused("the profile was not reviewed by a person: dsxt profile import <reviewed file>")
-    res = run.call("state", {"light": True})
+    try:
+        res = run.call("state", {"light": True})
+    except BridgeError as ex:               # nothing done yet: refused, not failed
+        raise Refused(str(ex)) from ex
     dsx, st = res.get("dsx") or {}, res.get("state") or {}
+    run.objective = st.get("objective")
     problems = [msg for bad, msg in (
         (not dsx.get("reachable"), f"DSX-BSW is not reachable: {dsx.get('why')}"),
         (dsx.get("version") not in run.prof["dsx"]["versions"], f"DSX-BSW {dsx.get('version')} is not a tested "
@@ -61,7 +66,7 @@ def go_ahead(run: Run) -> None:
     if not names:
         return
     op = run.prof["operator"]
-    text = goahead.question_text(names, run.found, None)
+    text = goahead.question_text(names, run.found, getattr(run, "objective", None))
     show = (lambda f: run.call("show_window", {"kind": "ask", "folder": str(f)})) if op.get("window") else None
     run.progress(state="awaiting_confirmation")
     run.go_ahead = goahead.ask(run.f, text, wait_s=float(op.get("answer_wait_min", 10)) * 60, show_window=show)

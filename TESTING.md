@@ -27,7 +27,11 @@ C1 with .18: 91 s, but the folder stayed the previous one (it needs focus out li
 C1 with .19: Save As below the panel's fold: .20. C1 with .20: a second Auto save section in the tree: .21. C1 with .21: **passed** (117 s). C2 with .21: all
 settings reached and restored; the file names MIX "BFDF" (.22 checks so); 258 s. .22: one tree read per verb.
 **C1-C3 passed with .22** (2026-12-08): C2 in 108 s, reliable, 14 checks, five settings restored; no new window
-during any capture. File stage position: nm (2890938 = 2890.9 um, the status bar's +2891). Before each test: `dsxt bridge status` shows the version
+during any capture. File stage position: nm (2890938 = 2890.9 um, the status bar's +2891).
+**C4 passed** (.22/.23): go-ahead in the window at the PC, autofocus found focus, Z 40189 -> 40031 um, 44 s.
+**C6 passed**: "no" with `dsxt confirm`, study skipped, nothing moved. C7 ran through (3 captures, 20 checks):
+STOP not pressed yet. The Yes / No window comes only before a Z move (autofocus); every request has the small
+STOP window. Before each test: `dsxt bridge status` shows the version
 expected (an old bridge still running answers instead of the new one). A failed request has `calls.jsonl`.
 
 Before: `git pull`; restart the bridge (Ctrl+C, `dsxt bridge`) and the chat app. Something flat and with contrast

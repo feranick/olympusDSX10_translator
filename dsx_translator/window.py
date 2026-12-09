@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
+import traceback
 from pathlib import Path
 
 from . import goahead, requests
@@ -28,9 +30,13 @@ def spawn(kind: str, folder: str, simulated: bool = False) -> dict:
         exe = exe.parent / "pythonw.exe"          # no console window behind the dialog
     cmd = [str(exe), "-m", "dsx_translator.window", kind, str(folder)]
     flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0       # detached, own process group
-    p = subprocess.Popen(cmd, creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, close_fds=True)
-    return {"shown": True, "pid": p.pid}
+    log = open(Path(folder) / f"window_{kind}.log", "ab")           # C7: a window started but never showed
+    try:
+        p = subprocess.Popen(cmd, creationflags=flags, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                             close_fds=True)
+    finally:
+        log.close()
+    return {"shown": True, "pid": p.pid, "log": str(Path(folder) / f"window_{kind}.log")}
 
 
 def _finished(f: Path) -> bool:
@@ -47,11 +53,17 @@ def _answer(f: Path, qid: str, said: str, root) -> None:
     root.destroy()
 
 
-def _watch(root, f: Path, still_open) -> None:
-    if _finished(f) or not still_open():
+def _watch(root, f: Path, still_open, kind: str = "") -> None:
+    try:
+        done = _finished(f) or not still_open()
+    except Exception as ex:  # noqa: BLE001  (a file being replaced: look again next time)
+        _note(f, kind, f"watch: {type(ex).__name__}: {ex}")
+        done = False
+    if done:
+        _note(f, kind, "closing: the request ended or the question was answered elsewhere")
         root.destroy()
         return
-    root.after(POLL_MS, _watch, root, f, still_open)
+    root.after(POLL_MS, _watch, root, f, still_open, kind)
 
 
 def ask_window(f: Path) -> None:
@@ -69,7 +81,8 @@ def ask_window(f: Path) -> None:
     tk.Button(row, text="No", width=10, command=lambda: _answer(f, q["id"], "no", root)).pack(side="left", padx=8)
     tk.Button(row, text="STOP", width=10, bg="#c62828", fg="white",
               command=lambda: _stop(f, root)).pack(side="left")
-    _watch(root, f, lambda: goahead.pending(f) is not None)
+    _note(f, "ask", "shown")
+    _watch(root, f, lambda: goahead.pending(f) is not None, "ask")
     root.mainloop()
 
 
@@ -81,15 +94,31 @@ def stop_window(f: Path) -> None:
     tk.Label(root, text=f"dsxt request {f.name}", padx=14, pady=8).pack()
     tk.Button(root, text="STOP", width=20, height=2, bg="#c62828", fg="white",
               command=lambda: _stop(f, root)).pack(padx=14, pady=10)
-    _watch(root, f, lambda: True)
+    _note(f, "stop", "shown")
+    _watch(root, f, lambda: True, "stop")
     root.mainloop()
 
 
+def _note(folder: Path, kind: str, text: str) -> None:
+    try:
+        with open(folder / f"window_{kind}.log", "a", encoding="utf-8") as fh:
+            fh.write(time.strftime("%H:%M:%S ") + text + "\n")
+    except OSError:
+        pass
+
+
 def main(argv=None) -> int:
+    """Each step written to window_<kind>.log in the request folder: started, shown, closed, or the error."""
     argv = sys.argv[1:] if argv is None else argv
     kind, folder = argv[0], Path(argv[1])
-    (ask_window if kind == "ask" else stop_window)(folder)
-    return 0
+    _note(folder, kind, f"started, pid {os.getpid()}, {sys.executable}")
+    try:
+        (ask_window if kind == "ask" else stop_window)(folder)
+        _note(folder, kind, "closed")
+        return 0
+    except Exception:  # noqa: BLE001
+        _note(folder, kind, "failed:\n" + traceback.format_exc())
+        return 1
 
 
 if __name__ == "__main__":

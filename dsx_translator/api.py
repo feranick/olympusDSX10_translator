@@ -156,6 +156,9 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
               + v.get("errors", []) + (_runnable(v) if v.get("studies") else []))
     if errors:
         return {"ok": False, "started": False, "errors": errors, "validation": v}
+    alive, why = bridge_client.alive(bridge_client.heartbeat())
+    if not alive:                           # no request folder for a request that cannot start
+        return {"ok": False, "started": False, "errors": [why]}
     held = lock.holder()
     if held and lock.pid_alive(held.get("pid")):
         return {"ok": False, "started": False, "errors": [f"the instrument is busy with request "

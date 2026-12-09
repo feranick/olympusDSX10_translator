@@ -41,4 +41,6 @@
   restored; one failed check, a name (the file writes MIX as "BFDF"); 258 s. calls.jsonl: each verb = 2 light reads
   (~7.5 s each), the state reads full (~24 s). .22: one read per verb, labels refreshed alone, light state reads.
 - 2026-12-08: C2 with .22: passed, 108 s (258 s with .21). C1-C3 passed. Next: C4 (autofocus, the first Z move).
+- 2026-12-08: C4 passed (autofocus, go-ahead answered in the window at the PC; Z -158 um), C6 passed ("no" from
+  dsxt confirm), C7 ran through without STOP (3 captures). .24: no request without a live bridge; window logs.
 

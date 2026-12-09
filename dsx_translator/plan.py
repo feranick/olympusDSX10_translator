@@ -6,17 +6,17 @@ from __future__ import annotations
 
 # seconds, with where each number comes from
 TIMES = {
-    "read": (3.0, "measured: one cached read of DSX-BSW's tree, 2-4 s"),
-    "setting": (2.0, "measured: a slider or toggle set and read back, 1-4 s"),
-    "zoom": (15.0, "measured: ~5 s a step (round 7); three steps assumed"),
-    "method": (4.0, "measured: ~1 s to select, plus a read (round 7)"),
-    "exposure": (6.0, "measured: AUTO off, then ~3 s to settle (round 7)"),
-    "autosave": (12.0, "assumed: the settings panels opened, set, closed (round 7: each step 1-2 s)"),
-    "autofocus": (10.0, "measured: 7 s, with its message when it fails (round 7)"),
-    "snap": (6.0, "measured: 3.5 s to the file with Auto save on (round 7)"),
+    "read": (8.0, "measured: one light read of DSX-BSW's tree, ~7.5 s (C2, 2026-12-08)"),
+    "setting": (10.0, "measured: one read, a slider or toggle set and read back (C2)"),
+    "zoom": (18.0, "measured: one read and the slider (C2: 18 s for 3 steps)"),
+    "method": (10.0, "measured: one read, select, ~1 s (C2)"),
+    "exposure": (12.0, "measured: one read, AUTO off, ~3 s to settle (C2)"),
+    "autosave": (10.0, "measured: one read, the fields with focus in and out (C1, C2)"),
+    "autofocus": (15.0, "measured: one read and ~7 s (C4)"),
+    "snap": (17.0, "measured: two reads and 2.5-5 s to the file (C1, C2)"),
     "png": (1.0, "assumed: the PNG preview from the .dsx"),
     "go_ahead": (0.0, "the operator's time is not part of the estimate"),
-    "restore": (6.0, "assumed: putting the set-up back"),
+    "restore": (10.0, "measured: one read per setting put back (C2)"),
 }
 
 
