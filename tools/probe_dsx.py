@@ -43,6 +43,10 @@ writes the results. Results go to ~/dsx_probe/<time>_<command>/, zipped beside i
   stop snap|af               snap: a capture, then its Stop 2 s in, timed. af: autofocus, listing
                              the controls that could stop it (pressing nothing else).
   dsxfile PATH               Structure and metadata of a saved .dsx file (TIFF tags, XML).
+  jog UM [--dirs right,up]   Sets the jog distance box to UM and presses each arrow, then its opposite (THE
+                             STAGE MOVES in XY and back), measuring each move from the status bar.
+  watch --round 8            The guided watch with the phase 3 checklist: 3D acquisition and stitching,
+                             done by hand.
 
 Round 7 at the DSX PC (DSX-BSW in its normal mode, not minimized, live on; each asks for a typed word,
 puts back what it changes; send back the zips):
@@ -53,6 +57,11 @@ puts back what it changes; send back the zips):
         python probe_dsx.py action snap               (the file name; no analysis software, no Save As)
   R7.5  python probe_dsx.py stop snap
         python probe_dsx.py stop af                   (Z moves: autofocus)
+Round 8 (phase 3), DSX-BSW in its normal mode, live on, something flat under the objective:
+  R8.1  python probe_dsx.py jog 100                   (XY: 100 um right and back, up and back)
+  R8.2  python probe_dsx.py jog 1000 --dirs right     (one larger move: timing)
+  R8.3  python probe_dsx.py watch --round 8           (3D acquisition and stitching, by hand, guided)
+  R8.4  python probe_dsx.py dsxfile <the 3D file R8.3 saved>
 Earlier rounds: session (also over SSH), read, discover --reveal, watch (guided), action live|snap|af|zfar_coarse,
 set brightness|zoom|exposure, autosave.
 """
@@ -76,7 +85,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "2026.12.08.16"
+VERSION = "2026.12.08.31"
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
 
@@ -123,6 +132,17 @@ CHECKLIST = [
     "Live: off, then on again",
     "One 2D capture (wait until the image is saved)",
     "Condition menu: open it, then close it",
+]
+# Round 8 (phase 3): 3D acquisition and stitching, done by hand while the probe records every change.
+CHECKLIST_R8 = [
+    "3D: select 3D in the Acquisition panel (do not start anything)",
+    "3D: open its 3D Settings; choose the Start/End tab; set Start and End a little above and below focus "
+    "(about 50 um apart); leave the pitch as it is",
+    "3D: press 3D Acquisition and wait until it is saved (note any window that opens)",
+    "3D: select 2D again",
+    "Stitching: open the Stitching menu (left) and look at its choices; close it WITHOUT starting",
+    "Motorized stitching: if a settings panel can be opened (area, overlap), open it, look, close it WITHOUT "
+    "starting",
 ]
 
 try:
@@ -1298,7 +1318,10 @@ def run_watch(c, w, seconds, every, stop=None, beat=10.0):
 
 
 def cmd_watch(args):
-    c = Ctx(args, "watch")
+    global CHECKLIST
+    if getattr(args, "round", None) == 8:
+        CHECKLIST = CHECKLIST_R8
+    c = Ctx(args, "watch" if getattr(args, "round", None) != 8 else "watch_r8")
     if not c.uia:
         return c.finish()
     with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
@@ -1992,6 +2015,103 @@ def cmd_curve(args):
     c.finish()
 
 
+JOGS = {"right": "cmdRight", "left": "cmdLeft", "up": "cmdUp", "down": "cmdDown"}
+BACK = {"right": "left", "left": "right", "up": "down", "down": "up"}
+
+
+def _xy(recs):
+    return extract_state(recs).get("stage_xy")
+
+
+def _settled_xy(c, w, xy0, seconds, every, still_s=5.0):
+    """Read until the stage has moved from xy0 and reads the same twice (stopped); or until still_s with no move
+    at all (the press did nothing); or until `seconds`."""
+    last, t0, moved = None, time.time(), False
+    while time.time() - t0 < seconds:
+        run_watch(c, w, 0.1, every, beat=99)
+        xy = extract_state(list(w.prev.values())).get("stage_xy")
+        moved = moved or (xy is not None and xy != xy0)
+        if moved and xy == last:
+            return xy, round(time.time() - t0, 1)
+        if not moved and time.time() - t0 > still_s:
+            return xy, round(time.time() - t0, 1)
+        last = xy
+    return last, round(time.time() - t0, 1)
+
+
+def _set_distance(c, recs, elems, um):
+    """The jog distance box: focus in, SetValue, focus out (the Auto save fields needed that)."""
+    hit = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == "txbSpecificationDistance"]
+    if len(hit) != 1:
+        return "the distance box found %d times" % len(hit)
+    e, r = hit[0]
+    before = r.get("value")
+    try:
+        safe(lambda: e.SetFocus())
+        c.uia.pattern(e, "Value").SetValue(str(um))
+        other = [x for x, rr in zip(elems, recs) if rr.get("automation_id") == "sldOverall"]
+        if other:
+            safe(lambda: other[0].SetFocus())
+    except Exception as ex:
+        return "could not set it: %s" % str(ex)[:150]
+    return "set (it read %r before)" % before
+
+
+def cmd_jog(args):
+    """Jogs the stage once each way with DSX-BSW's arrows (moves XY), measuring each move from the status bar;
+    then the opposite way, back to the start (P1.4)."""
+    c = Ctx(args, "jog")
+    if not c.uia:
+        return c.finish()
+    recs, elems = c.snap()
+    write_tree(c.out, "before", recs)
+    c.say("before: " + state_line(extract_state(recs)))
+    dirs = [d for d in args.dirs.split(",") if d in JOGS]
+    btn = {}
+    for d in set(dirs) | {BACK[d] for d in dirs}:
+        hit = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == JOGS[d]]
+        if len(hit) != 1:
+            c.say("REFUSED: %s found %d times" % (JOGS[d], len(hit)))
+            return c.finish()
+        btn[d] = hit[0]
+        c.say("%s: enabled %s, offscreen %s" % (JOGS[d], hit[0][1].get("enabled"), hit[0][1].get("offscreen")))
+    if not confirm("About to set the jog distance to %g um and press %s, each followed by the opposite arrow. "
+                   "THE STAGE MOVES IN XY by %g um each time and back. Clear the objective's path." % (
+                       args.distance, ", ".join(dirs), args.distance), "move", args.yes):
+        c.say("not confirmed: nothing changed")
+        return c.finish()
+    c.say("distance box: " + _set_distance(c, recs, elems, args.distance))
+    rows = []
+    with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
+        w = Watcher(c, logf, time.time())
+        w.baseline()
+        start = extract_state(list(w.prev.values())).get("stage_xy")
+        c.say("start XY: %s" % start)
+        try:
+            for d in dirs:
+                for step in (d, BACK[d]):
+                    xy0 = extract_state(list(w.prev.values())).get("stage_xy")
+                    t0 = time.time()
+                    try:
+                        c.uia.pattern(btn[step][0], "Invoke").Invoke()
+                        err = None
+                    except Exception as ex:
+                        err = str(ex)[:150]
+                    xy1, secs = _settled_xy(c, w, xy0, args.seconds, args.every)
+                    moved = [round(b - a, 1) for a, b in zip(xy0, xy1)] if xy0 and xy1 else None
+                    row = {"press": step, "button": JOGS[step], "from": xy0, "to": xy1, "moved_um": moved,
+                           "seconds": round(time.time() - t0, 1), "settle_s": secs, "error": err}
+                    rows.append(row)
+                    c.say("%-5s %s -> %s: moved %s um in %.1f s%s" % (step, xy0, xy1, moved, row["seconds"],
+                                                                       (" ERROR " + err) if err else ""))
+        except KeyboardInterrupt:
+            c.say("stopped with Ctrl+C")
+        end = extract_state(list(w.prev.values())).get("stage_xy")
+        c.say("end XY: %s (start %s)" % (end, start))
+    write_json(c.out / "jog.json", {"distance_um": args.distance, "start": start, "end": end, "moves": rows})
+    c.finish()
+
+
 def cmd_stop(args):
     """snap: a 2D capture, then its Stop after --after s, timed. af: autofocus, then only lists the controls
     that look like a way to stop it (presses nothing but AF) (P1.5)."""
@@ -2106,6 +2226,11 @@ def main(argv=None):
                                          "(read only)"))
     p.add_argument("--seconds", type=float, default=1800, help="longest watch (default 30 min)")
     p.add_argument("--free", action="store_true", help="no steps: just watch for --seconds")
+    p.add_argument("--round", type=int, default=7, help="8: the phase 3 checklist (3D, stitching)")
+    p = common(sub.add_parser("jog", help="jog the stage once each way and back, measuring each move (moves XY)"))
+    p.add_argument("distance", type=float, help="um per jog (the distance box)")
+    p.add_argument("--dirs", default="right,up", help="right, left, up, down (each followed by its opposite)")
+    p.add_argument("--seconds", type=float, default=30, help="longest wait for a move to settle")
     p = common(sub.add_parser("action", help="press one whitelisted control, log what changes"))
     p.add_argument("name", choices=sorted(ACTIONS))
     p.add_argument("--save-dir", help="the Auto Save folder, to see the file appear")
