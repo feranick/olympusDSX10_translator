@@ -135,7 +135,7 @@ def test_estimates():
     e = plan.estimate({"kind": "image", "setup": {"zoom_position": 3}, "acquire": {"autofocus": True, "count": 2},
                        "images": True})
     assert e["seconds"] > 20 and "zoom" in e["parts"] and "snap x2" in e["parts"] and "png" in e["assumed"]
-    assert plan.estimate({"kind": "efi"})["minutes"] is None
+    assert plan.estimate({"kind": "panorama"})["minutes"] is None
 
 
 def test_autosave_unknown_is_not_off():

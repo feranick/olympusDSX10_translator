@@ -236,7 +236,7 @@ def test_stale_lock_is_taken_over():
 
 
 def test_later_kinds_are_refused_to_run(sim_bridge):
-    r = api.run_studies({"e": {"kind": "efi"}}, wait_s=1, inline=True)
+    r = api.run_studies({"m": {"kind": "move", "move": {"x_um": 100, "y_um": 0}}}, wait_s=1, inline=True)
     assert not r["ok"] and "cannot run yet" in " ".join(r["errors"])
 
 

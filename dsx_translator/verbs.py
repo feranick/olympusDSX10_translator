@@ -606,6 +606,149 @@ def _af_wait(ctx: Ctx, i: int, base: int, timeout: float) -> str:
         time.sleep(0.2 if ctx.every else 0.0)
 
 
+# ================================================================ 3D (round 8): set-up, then the scan
+def _select(ctx: Ctx, i: int, timeout: float = 15) -> bool:
+    """A radio, tab or list item selected, watched until it reads so; False when it was already."""
+    if ctx.recs[i].get("selected"):
+        return False
+    ctx.act(i, "select")
+    if not ctx.wait_one(i, lambda r: bool(r.get("selected")), timeout):
+        raise C.ControlError(f"{ctx.recs[i].get('automation_id') or ctx.recs[i].get('name')} did not select")
+    return True
+
+
+def _aid(ctx: Ctx, aid: str) -> int:
+    return C.one(ctx.recs, aid, aid=aid, on_screen=False)
+
+
+def _built(ctx: Ctx, aid: str, timeout: float = 15) -> None:
+    """Until a control DSX-BSW builds on demand is in the tree (the 3D pane, the Range tab's contents)."""
+    if not ctx.wait(lambda recs: bool(C.find(recs, aid=aid, on_screen=False)), timeout):
+        raise C.ControlError(f"{aid} did not appear within {timeout:g} s")
+
+
+def _show_3d(ctx: Ctx) -> bool:
+    """3D selected in the acquisition panel and its settings pane shown."""
+    changed = _select(ctx, _aid(ctx, C.THREED["radio"]))
+    _built(ctx, C.MODE_3D["fine"])
+    return changed
+
+
+def _range_tab(ctx: Ctx) -> bool:
+    changed = _select(ctx, _aid(ctx, C.THREED["tab"]))
+    _built(ctx, C.PRESET_3D["manual"])
+    return changed
+
+
+def _range_value(ctx: Ctx, um: float, timeout: float = 10) -> bool:
+    """The range box: focus in, the value, focus out to the base list (round 8: a typed value was not taken until
+    the box lost the focus, as the Auto save fields)."""
+    i = C.range_box(ctx.recs)
+    want = f"{um:g}"
+    if C._number(ctx.recs[i].get("value")) == float(want):
+        return False
+    ctx.act(i, "focus")
+    ctx.act(i, "set_value", want)
+    combo = C.range_combo(ctx.recs)
+    ctx.act(combo if combo is not None else _aid(ctx, C.PRESET_3D["manual"]), "focus")
+    if not ctx.wait_one(i, lambda r: C._number(r.get("value")) == float(want), timeout):
+        raise C.ControlError(f"the 3D range box reads {ctx.recs[i].get('value')!r}, not {want}")
+    return True
+
+
+def _manual_range(ctx: Ctx, um: float) -> bool:
+    """Manual selected (the box is its value), then the range typed."""
+    i = C.range_box(ctx.recs)
+    if C._number(ctx.recs[i].get("value")) == float(f"{um:g}"):
+        return False
+    _select(ctx, _aid(ctx, C.PRESET_3D["manual"]))
+    return _range_value(ctx, um)
+
+
+def apply_3d(ctx: Ctx, a: dict) -> tuple[list[str], dict]:
+    """The 3D pane shown and the Range tab's contents built first, so what they held is read before anything in
+    them changes (the undo needs it: unbuilt, DSX-BSW's tree does not have them); then each setting asked: mode,
+    preset, base, range, and the tab asked last (a put-back may ask for another tab than Range). What changed, and
+    the values found."""
+    changed = ["3D"] if _show_3d(ctx) else []
+    tab_found = C.threed_now(ctx.recs).get("tab")
+    if _range_tab(ctx):
+        changed.append("Range tab")
+    found = {**C.threed_now(ctx.recs), "tab": tab_found}
+    steps = [("mode", lambda: a.get("mode") and _select(ctx, _aid(ctx, C.MODE_3D[a["mode"]]))),
+             # the box is DSX-BSW's Manual range: typed under Manual, kept when another preset is chosen after
+             ("range", lambda: a.get("range_um") is not None and _manual_range(ctx, float(a["range_um"]))),
+             ("preset", lambda: a.get("preset") and _select(ctx, _aid(ctx, C.PRESET_3D[a["preset"]]))),
+             ("base", lambda: a.get("base") and _select(ctx, _aid(ctx, C.BASE_3D[a["base"]]))),
+             ("tab", lambda: a.get("tab") not in (None, "range") and _select(ctx, _aid(ctx, C.TAB_3D[a["tab"]])))]
+    for what, fn in steps:
+        if fn():
+            changed.append(what)
+    return changed, found
+
+
+def v_set_3d(ctx, a):
+    """3D acquisition set up as asked (mode fine|fast, preset manual|tall|medium|short, base current|center,
+    range_um, tab), or 2D again (on: false; with values: they are put back first). Reads back Pitch, Steps, Start
+    and End. Moves nothing. `before`: the set-up as found, every value (for the put-back)."""
+    before = C.threed_now(ctx.recs)
+    changed: list[str] = []
+    if a.get("on", True) or any(a.get(k) is not None for k in ("mode", "range_um", "base", "preset", "tab")):
+        changed, found = apply_3d(ctx, a)
+        before = {**found, "on": before["on"]}
+    if not a.get("on", True):
+        if _select(ctx, _aid(ctx, C.THREED["radio_2d"])):
+            changed.append("2D")
+    ctx.settle(1.0)                                   # Pitch, Steps, Start and End follow the range
+    after = C.threed_now(ctx.recs)
+    reached = after["on"] == bool(a.get("on", True)) and all(
+        after.get(k) == a[k] for k in ("mode", "base", "preset") if a.get(k) is not None) and (
+        a.get("range_um") is None or after.get("range_um") == float(f"{float(a['range_um']):g}"))
+    return _result(ctx, before=before, after=after, changed=bool(changed), what_changed=changed, reached=reached)
+
+
+def _wait_3d(ctx: Ctx, folder: Path, before: dict, base: int, timeout: float, stable_s: float) -> tuple[str, str]:
+    """Until the scan's file is written ("file"), DSX-BSW opens a window ("message"), or timeout."""
+    end, last = min(time.time() + timeout, ctx.deadline), 0.0
+    seen: dict[str, tuple[int, float]] = {}
+    while time.time() < end:
+        for n, size in dsx_files(folder).items():
+            if n in before and before[n] == size:
+                continue
+            if seen.get(n, (None,))[0] != size:
+                seen[n] = (size, time.time())
+            elif size > 0 and time.time() - seen[n][1] >= stable_s:
+                return "file", n
+        if time.time() - last >= 1.0 * ctx.settle_scale:
+            last = time.time()
+            if _window_count(ctx) > base:
+                return "message", ""
+        time.sleep(0.2 if ctx.every else 0.0)
+    return "timeout", ""
+
+
+def v_acquire_3d(ctx, a):
+    """DSX-BSW's 3D acquisition (moves Z through the range): refused below 2 steps (DSX-BSW's own message, round 8:
+    "Please set the step count range between 2 and 1000."); done when the new .dsx in the Auto save folder stops
+    growing; a message window is read and answered."""
+    rd = C.range_readout(ctx.recs)
+    if (rd.get("steps") or 0) < 2:
+        raise C.ControlError(f"the 3D scan has {rd.get('steps')} step(s) at a pitch of {rd.get('pitch_um')} um: "
+                             "DSX-BSW needs 2 or more; a larger range, or the Fine mode")
+    folder, z0 = Path(a["folder"]), ctx.state().get("z")
+    before, base = dsx_files(folder), _window_count(ctx)
+    ctx.act(C.main_panel_only(ctx.recs, C.THREED["start"]), "invoke")
+    t = time.time()
+    how, name = _wait_3d(ctx, folder, before, base, float(a.get("timeout_s", 600)), float(a.get("stable_s", 2.0)))
+    secs = round(time.time() - t, 2)
+    dlg = C.dialogs(ctx.read())
+    msg = dlg[0]["text"] if dlg else None
+    closed = dismiss(ctx) if dlg else None
+    ctx.settle(1.0)
+    return _result(ctx, how=how, file=str(folder / name) if name else None, to_file_s=secs, message=msg,
+                   dismissed=closed, z_before=z0, z_after=ctx.state().get("z"), readout=rd)
+
+
 # ================================================================ the table: the only verbs there are
 @dataclass(frozen=True)
 class Verb:
@@ -633,6 +776,8 @@ TABLE: dict[str, Verb] = {
     "snap": Verb(1, 150, v_snap),
     "dismiss": Verb(1, 30, v_dismiss),
     "autofocus": Verb(2, 120, v_autofocus),
+    "set_3d": Verb(1, 120, v_set_3d),
+    "acquire_3d": Verb(2, 900, v_acquire_3d),
 }
 
 

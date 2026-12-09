@@ -69,6 +69,13 @@ class Model:
     tutorial: bool = False
     focused: int | None = None
     pending: dict = field(default_factory=dict)     # typed, not kept until the field loses the focus
+    acq3d: bool = False        # round 8: 3D selected in the acquisition panel
+    mode3d: str = "fast"
+    tab3d: str = "startend"
+    preset3d: str = "medium"
+    range3d: float = 1000.0
+    base3d: str = "current"
+    built3d: set = field(default_factory=set)     # the 3D pane and the Range tab: built when first shown
 
 
 def _ms_label(ms: float) -> str:
@@ -116,6 +123,7 @@ class SimBackend:
             for aid, name in boxes:
                 self._add(g, "CheckBox", aid, name, toggle="off", patterns=["Toggle"])
         self._add_other_copy()
+        self._add_3d()
         frame = self._find("Window")[0]
         d = self._add(0, "Window", "Window", "UiMessageDialog", patterns=["Window"],
                       window={"modal": False, "state": "normal"})
@@ -126,6 +134,62 @@ class SimBackend:
         self._add(d, "Text", "", "DSX")
         self.dialog_root = d
         assert frame >= 0
+
+    MODE3D = {"rbtnPhotographyModeHighlyPrecise": "fine", "rbtnPhotographyModeSuperFast": "fast"}
+    TABS3D = {"tbiOneClick": "oneclick", "tbiRange": "range", "tbiUpperLowerLimit": "startend"}
+    PRESET3D = {"rbtnRangeWide": "tall", "rbtnRangeStandard": "medium", "rbtnRangeSmall": "short",
+                "rbtnManualInput": "manual"}
+    BASE3D = {"lblCombItemCurrentPos": "current", "lblCombItemCenterBase": "center"}
+
+    def _add_3d(self) -> None:
+        """Round 8's 3D controls (the recorded tree has only the 2D / 3D radios): the start and stop buttons in the
+        acquisition panel; the 3D Settings pane with its mode, tabs and the Range tab's contents, in their order."""
+        panel = self.tree[self._find("rbtnSnap")[0]]["parent"]
+        self.snap_main = next(i for i in self._find("btnAcquisitionSnapStart") if self.tree[i]["parent"] == panel)
+        for aid in ("btnAcquisitionThreeDimensionalStart", "btnAcquisitionThreeDimensionalCancel"):
+            self._add(panel, "Button", aid, "", patterns=["Invoke"])
+        pane = self._add(0, "Pane", "frmThreeDimensionalSetting", "")
+        self.pane3d = pane
+        for aid, name in (("rbtnPhotographyModeHighlyPrecise", "Fine"), ("rbtnPhotographyModeSuperFast", "Fast")):
+            self._add(pane, "RadioButton", aid, name, patterns=["SelectionItem"])
+        tab = self._add(pane, "Tab", "tabPhotographyRange", "")
+        for aid, name in (("tbiOneClick", "Quick scan"), ("tbiRange", "Range"), ("tbiUpperLowerLimit", "Start/End")):
+            self._add(tab, "TabItem", aid, name, patterns=["SelectionItem"])
+        rt = self._find("tbiRange")[0]
+        self.tab_range = rt
+        for aid, name in (("rbtnRangeWide", "Tall"), ("rbtnRangeStandard", "Medium"), ("rbtnRangeSmall", "Short"),
+                          ("rbtnManualInput", "Manual")):
+            self._add(rt, "RadioButton", aid, name, patterns=["SelectionItem"])
+        self._add(rt, "Text", "lblRange", "Range")
+        self._add(rt, "Text", "lblAcqUnitRange", "μm")
+        self.range_edit = self._add(rt, "Edit", "", "", value="1000", patterns=["Value"])
+        self._add(rt, "Button", "", "", patterns=["Invoke"])
+        self._add(rt, "Button", "", "", patterns=["Invoke"])
+        self._add(rt, "Text", "lblAdjustPitch", "Pitch : ")
+        self.t3d = {"pitch": self._add(rt, "Text", "", "0")}
+        self._add(rt, "Text", "lblAcqUnitPitch", "μm")
+        self._add(rt, "Text", "lblStepCount", "Steps :")
+        self.t3d["steps"] = self._add(rt, "Text", "", "0")
+        self.t3d["end"] = self._add(rt, "Text", "", "0")
+        self._add(rt, "Text", "lblAcqUnitUpper", "μm")
+        self.t3d["start"] = self._add(rt, "Text", "", "0")
+        self._add(rt, "Text", "lblAcqUnitLower", "μm")
+        self._add(rt, "Text", "lblAreaEnd", "End")
+        self._add(rt, "Text", "lblAreaTop", "Start")
+        combo = self._add(rt, "ComboBox", "", "", patterns=["ExpandCollapse"])
+        self._add(combo, "ListItem", "lblCombItemCurrentPos", "Set at current pos.", patterns=["SelectionItem"])
+        self._add(combo, "ListItem", "lblCombItemCenterBase", "Set at center pos.", patterns=["SelectionItem"])
+
+    def pitch3d(self) -> float:
+        """The 3D pitch DSX-BSW picks (round 8: Fast 483.426 um at x1.0 and 142.024 at x2.5, Fine 137.878 at x1.4);
+        a power law through those, for the simulator only."""
+        zoom = optics.ZOOM[self.m.zoom][1]
+        return round(483.426 * zoom ** -1.336 * (0.455 if self.m.mode3d == "fine" else 1.0), 3)
+
+    def span3d(self) -> tuple[float, float]:
+        """Start and End (um) the Range tab shows for the range and base."""
+        lo = self.m.z - self.m.range3d / 2 if self.m.base3d == "center" else self.m.z
+        return lo, lo + self.m.range3d
 
     def _add_other_copy(self) -> None:
         """C1 with .20: another Auto save section elsewhere in DSX-BSW's tree (its own settings view), with its
@@ -170,6 +234,27 @@ class SimBackend:
         self._render_autosave()
         self._render_panels()
         self._render_dialog()
+        self._render_3d()
+
+    def _render_3d(self) -> None:
+        self._set("rbtnSnap", selected=not self.m.acq3d)
+        self._set("rbtnThreeDimensional", selected=self.m.acq3d)
+        self.tree[self.snap_main]["offscreen"] = self.m.acq3d             # watch R8 S1: the 2D button hides
+        for aid in ("btnAcquisitionThreeDimensionalStart", "btnAcquisitionThreeDimensionalCancel"):
+            self._set(aid, offscreen=not self.m.acq3d)
+        for i in [self.pane3d] + [r["i"] for r in self.tree if self.pane3d in self.anc[r["i"]]]:
+            in_range = self.tab_range in self.anc[i]
+            self.tree[i]["offscreen"] = not self.m.acq3d or (in_range and self.m.tab3d != "range")
+        for table, cur in ((self.MODE3D, self.m.mode3d), (self.TABS3D, self.m.tab3d), (self.PRESET3D, self.m.preset3d),
+                           (self.BASE3D, self.m.base3d)):
+            for aid, v in table.items():
+                self._set(aid, selected=v == cur)
+        self.tree[self.range_edit]["value"] = self.m.pending.get("__range3d", f"{self.m.range3d:g}")
+        start, end = self.span3d()
+        pitch = self.pitch3d()
+        for k, v in (("pitch", f"{pitch:g}"), ("steps", str(int((end - start) // pitch) + 1)),
+                     ("start", f"{start:.0f}"), ("end", f"{end:.0f}")):
+            self.tree[self.t3d[k]]["name"] = v
 
     def _render_zoom(self) -> None:
         pos, zoom, view, label = optics.ZOOM[self.m.zoom]
@@ -261,6 +346,10 @@ class SimBackend:
             if (i == self.dialog_root or self.dialog_root in self.anc[i]) and not self.m.dialog:
                 hide.add(i)
             elif any(exp_ids[p] not in self.m.built for p in self.anc[i] if p in exp_ids):
+                hide.add(i)
+            elif (i == self.pane3d or self.pane3d in self.anc[i]) and "pane" not in self.m.built3d:
+                hide.add(i)
+            elif self.tab_range in self.anc[i] and "range" not in self.m.built3d:
                 hide.add(i)
         return hide
 
@@ -354,9 +443,24 @@ class SimBackend:
                 self.m.just_captured = self.m.review = False
 
     def _op_select(self, r, v):
-        m = RADIO.get(r.get("automation_id"))
+        a = r.get("automation_id")
+        m = RADIO.get(a)
         if m:
             self.m.method, self.m.lag = m, 5
+        elif a in ("rbtnThreeDimensional", "rbtnSnap"):
+            self.m.acq3d = a == "rbtnThreeDimensional"
+            if self.m.acq3d:
+                self.m.built3d.add("pane")
+        elif a in self.MODE3D:
+            self.m.mode3d = self.MODE3D[a]
+        elif a in self.TABS3D:
+            self.m.tab3d = self.TABS3D[a]
+            if self.m.tab3d == "range":
+                self.m.built3d.add("range")
+        elif a in self.PRESET3D:
+            self.m.preset3d = self.PRESET3D[a]
+        elif a in self.BASE3D:
+            self.m.base3d = self.BASE3D[a]
 
     def _tick(self) -> None:
         """One look at DSX-BSW: the method's own light controls show after a few."""
@@ -372,10 +476,15 @@ class SimBackend:
         a = r.get("automation_id")
         if a in self.TEXT_FIELDS and self.m.focused == r["i"]:
             self.m.pending[a] = str(v)
+        elif r["i"] == self.range_edit and self.m.focused == r["i"]:     # round 8: taken on focus out too
+            self.m.pending["__range3d"] = str(v)
 
     def _op_focus(self, r, v):
         for a in list(self.m.pending):
-            if self.aids[a][0] != r["i"]:
+            if a == "__range3d":
+                if r["i"] != self.range_edit:
+                    self.m.range3d = float(self.m.pending.pop(a))
+            elif self.aids[a][0] != r["i"]:
                 setattr(self.m, self.TEXT_FIELDS[a], self.m.pending.pop(a))
         self.m.focused = r["i"]
 
@@ -391,6 +500,8 @@ class SimBackend:
         a = r.get("automation_id")
         if a == "btnAcquisitionSnapStart":
             self._capture()
+        elif a == "btnAcquisitionThreeDimensionalStart":
+            self._scan3d()
         elif a == "btnFocusMenuAF":
             if self.faults.get("af_fail"):
                 self.m.dialog = "Focus point was not found."
@@ -414,6 +525,36 @@ class SimBackend:
         dsximage.write_test(path, fields, w=IMAGE_PX, h=IMAGE_PX, level=int(self.faults.get("level") or 128),
                             pattern=self._scene(view / optics.PIXELS_KEPT))
         self.m.counter += 1
+
+    def _scan3d(self) -> None:
+        """Round 8: fewer than 2 steps, DSX-BSW's message; otherwise a .dsx with a HEIGHT page in the Auto save
+        folder (fault "3d_no_file": none, as if Auto save did not cover 3D), Z back where it started."""
+        start, end = self.span3d()
+        pitch = self.pitch3d()
+        steps = int((end - start) // pitch) + 1
+        if steps < 2:
+            self.m.dialog = "Please set the step count range between 2 and 1000."
+            return
+        if self.faults.get("3d_no_file") or not (self.m.autosave and self.m.folder and Path(self.m.folder).is_dir()):
+            return
+        pos, zoom, view, _ = optics.ZOOM[self.m.zoom]
+        z_range = steps * pitch
+        per_count = z_range / 65535.0
+        y, x = np.mgrid[0:IMAGE_PX, 0:IMAGE_PX].astype(np.float64)
+        bump = 40.0 * np.exp(-((x - 600) ** 2 + (y - 600) ** 2) / (2 * 150.0 ** 2))   # a 40 um dome on a plane
+        counts = np.clip((pitch + bump) / per_count, 0, 65535)
+        fields = {"ObservationMethod": XML_METHOD[self.m.method], "OpiticalZoomMagnification": zoom,
+                  "DigitalZoomMagnification": 1, "ImageDataPerPixelX": view / optics.PIXELS_KEPT * 1e6,
+                  "Zposition": start, "ZStartPosition": start, "ZEndPosition": start + z_range,
+                  "ZRange": round(z_range), "ZPitchTravel": pitch, "ZSliceTotal": steps,
+                  "ExtendMode": self.m.mode3d.capitalize(), "ZRangeMode": "Manual",
+                  "ManualExtendMode": "RangeCenterBase" if self.m.base3d == "center" else "RangeBottomBase",
+                  "HeightDataPerPixelZ": per_count * 1e6, "ObjectiveLensType": "SXLOB",
+                  "BFLightBrightnessLevel": int(self.m.brightness[SUFFIX["BF"]])}
+        path = Path(self.m.folder) / f"{self.m.name}_{self.m.counter:04d}.dsx"
+        dsximage.write_test(path, fields, w=IMAGE_PX, h=IMAGE_PX, heights=counts.astype(np.uint16))
+        self.m.counter += 1
+        self.m.live = True
 
     def _scene(self, pixel_um: float):
         """What the camera sees (faults): "grating" = a micrometer's pitch in um, lines across x; "drift" = [dx, dy]

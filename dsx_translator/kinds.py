@@ -14,6 +14,8 @@ KINDS = {
     "calibration": [S.apply_setup, S.point_autosave, S.calibration_captures, S.state_after, S.read_files,
                     S.calibration_analysis],
     "measure": [S.measure_compute],
+    "efi": [S.apply_setup, S.point_autosave, S.set_3d, S.scan_plan_ok, S.scan_3d, S.back_to_2d, S.state_after,
+            S.read_files, S.heights],
 }
 
 OFFLINE = {"measure"}          # kinds that need no instrument: no lock, no bridge

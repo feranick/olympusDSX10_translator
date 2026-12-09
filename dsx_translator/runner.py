@@ -91,7 +91,8 @@ def go_ahead(run: Run) -> None:
     if not names:
         return
     op = run.prof["operator"]
-    text = goahead.question_text(names, run.found, getattr(run, "objective", None))
+    text = goahead.question_text(names, run.found, getattr(run, "objective", None),
+                                 goahead.what_moves(run.studies, names))
     show = (lambda f: run.call("show_window", {"kind": "ask", "folder": str(f)})) if op.get("window") else None
     run.progress(state="awaiting_confirmation")
     run.go_ahead = goahead.ask(run.f, text, wait_s=float(op.get("answer_wait_min", 10)) * 60, show_window=show)

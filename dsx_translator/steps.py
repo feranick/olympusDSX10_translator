@@ -66,6 +66,7 @@ class Run:
         self.autosave_set = False
         self.live_off = False          # live off for the request until the first capture (Remote Desktop)
         self.stable_s = 0.05 if config.simulated() else 2.0
+        self.scan_s = 5.0 if config.simulated() else 600.0      # the longest wait for a 3D scan's file
         self.t0 = time.time()
 
     def call(self, verb: str, args: dict | None = None) -> dict:
@@ -262,6 +263,85 @@ def capture(run: Run, s: Study) -> None:
     s.result["expected_captures"] = n
     for _ in range(n):
         capture_one(run, s)
+
+
+# ================================================================ efi: DSX-BSW's 3D acquisition (phase 3)
+def _efi(s: Study) -> dict:
+    return s.spec["efi"]
+
+
+def set_3d(run: Run, s: Study) -> None:
+    """3D selected and set up (Manual range, the mode, around the focus or from it); what it read back is the
+    plan of the scan (pitch, steps, start, end). The first change pushes the undo that puts everything back."""
+    b = _efi(s)
+    asked = {"on": True, "mode": b.get("mode", "fine"), "preset": "manual", "base": b.get("around", "center"),
+             "range_um": float(b["range_um"])}
+    res = run.call("set_3d", asked)
+    before = res.get("before") or {}
+    _push(run, res, "set_3d", {"on": bool(before.get("on")), "mode": before.get("mode"),
+                               "preset": before.get("preset"), "base": before.get("base"),
+                               "range_um": before.get("range_um"), "tab": before.get("tab")}, "3D settings")
+    after = res.get("after") or {}
+    s.result.setdefault("setup", {})["3d"] = {"asked": asked, "reached": bool(res.get("reached")),
+                                              "changed": res.get("changed"), "read": after}
+    s.result["efi"] = {k: after.get(k) for k in ("mode", "base", "range_um", "pitch_um", "steps", "start_um",
+                                                  "end_um")}
+    if not res.get("reached"):
+        raise StepFailed(f"the 3D set-up did not come out as asked: it reads {after}")
+
+
+def scan_plan_ok(run: Run, s: Study) -> None:
+    """Before Z moves: 2 steps or more (DSX-BSW's own minimum), and the whole scan (whole steps: round 8, 1000 um
+    at 137.878 um scanned 1103 um) within limits.z_travel_um of where Z is."""
+    e = s.result.get("efi") or {}
+    if (e.get("steps") or 0) < 2:
+        raise StepFailed(f"the 3D scan would have {e.get('steps')} step(s) at a pitch of {e.get('pitch_um')} um: "
+                         "DSX-BSW needs 2 or more (a larger range_um, or mode fine)")
+    z = run.expect.get("z", run.found.get("z"))
+    lim = run.prof["limits"].get("z_travel_um") or 0
+    lo = e.get("start_um")
+    hi = lo + e["steps"] * e["pitch_um"] if lo is not None and e.get("pitch_um") else e.get("end_um")
+    far = max(abs((lo or z) - z), abs((hi or z) - z)) if z is not None else None
+    e["travel_um"] = round(far, 1) if far is not None else None
+    if far is not None and lim and far > lim:
+        raise StepFailed(f"the 3D scan would take Z {far:.0f} um from where it is ({lo:.0f} to {hi:.0f} um): more "
+                         f"than limits.z_travel_um ({lim})")
+
+
+def scan_3d(run: Run, s: Study) -> None:
+    if run.go_ahead is None or run.go_ahead.get("answer") != "yes":
+        raise StepFailed("the 3D scan moves Z and needs the operator's go-ahead, which was not given")
+    live_on_first(run)
+    res = run.call("acquire_3d", {"folder": str(s.dir), "timeout_s": run.scan_s, "stable_s": run.stable_s})
+    live_back_on(run)
+    s.result["efi"].update({k: res.get(k) for k in ("how", "to_file_s", "message", "z_before", "z_after")})
+    s.result["expected_captures"] = 1
+    s.result.setdefault("captures", []).append({"file": res.get("file"), "to_file_s": res.get("to_file_s"),
+                                                "dialogs": [{"text": res["message"]}] if res.get("message") else []})
+    if res.get("message"):
+        raise StepFailed(f"DSX-BSW answered the 3D scan with a message: {res['message']!r}")
+    if not res.get("file"):
+        raise StepFailed(f"no .dsx was written for the 3D scan within {run.scan_s / 60:g} min (does Auto save cover "
+                         "3D? TESTING G2)")
+
+
+def back_to_2d(run: Run, s: Study) -> None:
+    """2D selected again at once, so a later study captures in 2D (the 3D set-up itself is put back at the end)."""
+    run.call("set_3d", {"on": False})
+
+
+def heights(run: Run, s: Study) -> None:
+    """The height map of each file that has one: statistics in um, and a PNG of it when images are asked."""
+    for f in s.result.get("files", []):
+        per = f["conditions"].get("height_um_per_count")
+        h = dsximage.height(Path(f["file"]), per) if per else None
+        if h is None:
+            continue
+        f["height"] = dsximage.height_stats(h)
+        if s.spec.get("images"):
+            f["height_png"] = dsximage.height_preview(h, Path(f["file"]).with_name(Path(f["file"]).stem
+                                                                                    + "_height.png"))
+    s.result["efi"]["height"] = next((f["height"] for f in s.result.get("files", []) if f.get("height")), None)
 
 
 # ================================================================ series (phase 3)

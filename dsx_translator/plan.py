@@ -15,6 +15,8 @@ TIMES = {
     "autofocus": (15.0, "measured: one read and ~7 s (C4)"),
     "snap": (17.0, "measured: two reads and 2.5-5 s to the file (C1, C2)"),
     "png": (1.0, "assumed: the PNG preview from the .dsx"),
+    "setup_3d": (20.0, "assumed: 3D selected, mode, Range tab, Manual, base, range (one read each)"),
+    "scan_step": (3.0, "assumed: one Z step of DSX-BSW's 3D scan"),
     "analysis": (0.5, "assumed: dsxt's own computing per image (numpy: drift 0.03 s, period 0.02 s, the file read)"),
     "go_ahead": (0.0, "the operator's time is not part of the estimate"),
     "restore": (10.0, "measured: one read per setting put back (C2)"),
@@ -47,7 +49,17 @@ def _measure(st: dict, parts: list) -> list:
     return [("analysis", TIMES["analysis"][0])]
 
 
-KIND_PARTS = {"series": _series, "calibration": _calibration, "measure": _measure}
+def _efi(st: dict, parts: list) -> list:
+    """The scan's steps are DSX-BSW's to pick (round 8: ~140 um at x1.4 Fine, x2.5 Fast): estimated at 140 um."""
+    r = _block(st, "efi").get("range_um")
+    steps = int(r // 140) + 1 if isinstance(r, (int, float)) and r > 0 else 2
+    return parts + [("autosave", TIMES["autosave"][0]), ("setup_3d", TIMES["setup_3d"][0]),
+                    (f"scan_step x{steps}", TIMES["scan_step"][0] * steps + TIMES["snap"][0]),
+                    ("back to 2D", TIMES["setting"][0]), ("analysis", TIMES["analysis"][0]),
+                    ("restore", TIMES["restore"][0] + TIMES["setup_3d"][0])]
+
+
+KIND_PARTS = {"efi": _efi, "series": _series, "calibration": _calibration, "measure": _measure}
 
 
 def estimate(st: dict) -> dict:

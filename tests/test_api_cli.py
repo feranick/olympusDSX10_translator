@@ -11,7 +11,7 @@ def test_status_without_bridge():
 def test_instrument_status(sim_bridge):
     r = api.instrument("status")
     assert r["ok"] and r["summary"]["can_image"] and r["warnings"] == []
-    assert r["state"]["objective"] == "DSX10-SXLOB3X" and r["read"]["controls"] == 162
+    assert r["state"]["objective"] == "DSX10-SXLOB3X" and r["read"]["controls"] == 164
 
 
 def test_instrument_without_bridge():
@@ -54,7 +54,7 @@ def test_discover_writes_a_proposal(sim_bridge):
 
 def test_validate_api():
     r = api.validate({"1_img": {"kind": "image", "setup": {"zoom_position": 2}}, "2_bad": {"kind": "x"},
-                      "3_efi": {"kind": "efi"}})
+                      "3_efi": {"kind": "move", "move": {"x_um": 1, "y_um": 0}}})
     assert not r["ok"] and r["studies"]["1_img"]["ok"] and r["studies"]["1_img"]["estimate"]["minutes"]
     assert not r["studies"]["1_img"]["warnings"]
     assert any("cannot run yet" in w for w in r["studies"]["3_efi"]["warnings"])

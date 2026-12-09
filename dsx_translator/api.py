@@ -207,15 +207,28 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
     return {"ok": True, "started": True, "request": f.name[4:], "runner": how, **out}
 
 
+FILE_KEYS = ("ObservationMethod", "zoom", "pixel_um", "Zposition", "stage_x_um", "stage_y_um")
+FILE_KEYS_3D = ("ZStartPosition", "ZEndPosition", "ZPitchTravel", "ZSliceTotal", "ExtendMode")
+
+
+def _file_summary(f: dict) -> dict:
+    """A file as study_status shows it: its PNG, the main recorded conditions (a 3D scan's too), its image
+    statistics, and its height map's (efi)."""
+    c = f["conditions"]
+    keys = FILE_KEYS + (FILE_KEYS_3D if c.get("ZSliceTotal") is not None else ())
+    out = {"file": f["file"], "png": (f.get("png") or {}).get("path"), "conditions": {k: c.get(k) for k in keys},
+           "image": f.get("image")}
+    if f.get("height"):
+        out.update(height=f["height"], height_png=(f.get("height_png") or {}).get("path"))
+    return out
+
+
 def _summary(res: dict) -> dict:
     keep = ("complete", "reliable", "unreliable_because", "warnings", "skipped", "error", "seconds", "setup",
-            "focus", "files", "after", "series", "calibration", "measure", "source")
+            "focus", "files", "after", "series", "calibration", "measure", "source", "efi")
     out = {k: res.get(k) for k in keep if res.get(k) is not None}
     if "files" in out:
-        out["files"] = [{"file": f["file"], "png": (f.get("png") or {}).get("path"),
-                         "conditions": {k: f["conditions"].get(k) for k in ("ObservationMethod", "zoom", "pixel_um",
-                                                                            "Zposition", "stage_x_um", "stage_y_um")},
-                         "image": f.get("image")} for f in out["files"]]
+        out["files"] = [_file_summary(f) for f in out["files"]]
     out["checks_failed"] = [c for c in res.get("checks", []) if c.get("pass") is False]
     out["checks_passed"] = sum(1 for c in res.get("checks", []) if c.get("pass") is True)
     return out

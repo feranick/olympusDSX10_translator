@@ -267,3 +267,26 @@ the windows or the go-ahead (`runner.OFFLINE_STEPS`), and `run_studies` does not
 Faults draw what the camera sees: `grating` (a micrometer's pitch in um, lines across x) and `drift` ([dx, dy] um per
 capture over a textured sample). Its images are 1200 x 1200, as DSX-BSW's.
 
+### 8.4 efi: DSX-BSW's 3D acquisition (2026.12.09.4, round 8)
+
+| Piece | What |
+|---|---|
+| Controls (round 8) | 3D: `rbtnThreeDimensional` (2D: `rbtnSnap`); the pane `frmThreeDimensionalSetting`: `rbtnPhotographyModeHighlyPrecise` (Fine) / `...SuperFast` (Fast), the tabs `tbiOneClick`, `tbiRange`, `tbiUpperLowerLimit`; in the Range tab (built when first shown): `rbtnRangeWide` / `Standard` / `Small` / `rbtnManualInput`, the range box (an Edit without an id, kept on focus out), a ComboBox with `lblCombItemCurrentPos` / `lblCombItemCenterBase`, then Pitch, Steps, End, Start as Texts without ids after their labels; start `btnAcquisitionThreeDimensionalStart` (main panel's: a copy in the beginner menu) |
+| Rules (round 8) | Steps = floor((End - Start) / pitch) + 1; fewer than 2: "Please set the step count range between 2 and 1000."; DSX-BSW scans whole steps (1000 um at 137.878: 8 slices, 1103 um); the pitch follows zoom and mode (Fast 483.4 um at x1.0, 142.0 at x2.5; Fine 137.9 at x1.4) |
+| The file | IFD 0 the image, 1 thumbnail, 2 HEIGHT (uint16, `HeightDataPerPixelZ` pm per count), 3 map; `ZStartPosition`, `ZEndPosition`, `ZRange`, `ZPitchTravel`, `ZSliceTotal`, `ExtendMode`, `ManualExtendMode` (RangeBottomBase: from the current position) |
+| Verbs | `set_3d` (tier 1): the pane shown and the Range tab built first, what they hold read (the put-back's values), then mode, range (under Manual), preset, base, tab; reads Pitch, Steps, Start, End back. `acquire_3d` (tier 2): refused below 2 steps; the start pressed; done when the new .dsx stops growing, or a message window appears (read, answered) |
+| Steps (`kinds.KINDS["efi"]`) | apply_setup, point_autosave, set_3d, scan_plan_ok (2 steps, the whole scan within `limits.z_travel_um`), scan_3d (the go-ahead), back_to_2d, state_after, read_files, heights |
+| Checks | readback.3d, efi.steps, efi.within_travel, file.written, file.conditions, efi.height_map, efi.slices, efi.pitch, no_dialog, dsx.same_process, tutorial_off, no_other_change, z.unchanged |
+| Open | Does Auto save write 3D files (TESTING G2)? How long a step takes (estimate: 3 s, assumed) |
+
+### 8.5 XY moves (round 8, for move and panorama)
+
+DSX-BSW's arrows (`cmdUp`, `cmdRight` ... over the live image, shown on hover) answer only a real mouse click:
+UI Automation's Invoke and LegacyIAccessible's DoDefaultAction do nothing (three runs, before and after a DSX-BSW
+restart). `cmdSpeed` toggles "➡" (the stage moves while the button is held: a 150 ms click moved 377 and 406 um)
+and "➡➡" (each click moves the distance in `txbSpecificationDistance`: +100 and -100 um exactly in X and Y; up is
++Y); ~11 s a step with the readout settled; a click right after a move can be missed. So `move` will: set ➡➡ and
+the distance (focus in and out), bring DSX-BSW to the front, click the arrow (the pointer put back), wait for the
+(X,Y) readout to settle plus a margin, check the step, retry a missed click once; only with a drawn desktop
+(refused otherwise), and with the operator's go-ahead.
+

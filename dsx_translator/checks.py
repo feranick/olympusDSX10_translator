@@ -138,7 +138,7 @@ def z_within(run, s) -> list[dict]:
 
 def z_by_others(run, s) -> list[dict]:
     """Z where dsxt left it (C8: Z moved 3.3 mm during a request, by hand): a warning, the images may be good."""
-    f = s.result.get("focus") or {}
+    f = s.result.get("focus") or s.result.get("efi") or {}
     want = f.get("z_after") if f.get("z_after") is not None else run.found.get("z")
     now = (s.result.get("after") or {}).get("z")
     if want is None or now is None or abs(now - want) <= 5:
@@ -231,6 +231,36 @@ def measured(run, s) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- efi (DSX-BSW's 3D acquisition)
+def efi_plan(run, s) -> list[dict]:
+    e = s.result.get("efi") or {}
+    return [_c("efi.steps", (e.get("steps") or 0) >= 2, f"{e.get('steps')} step(s): DSX-BSW needs 2 or more",
+               steps=e.get("steps"), pitch_um=e.get("pitch_um")),
+            _c("efi.within_travel", e.get("travel_um") is not None and (
+                not run.prof["limits"].get("z_travel_um") or e["travel_um"] <= run.prof["limits"]["z_travel_um"]),
+               f"the scan reached {e.get('travel_um')} um from Z: more than limits.z_travel_um",
+               travel_um=e.get("travel_um"))]
+
+
+def efi_file(run, s) -> list[dict]:
+    """The file is a 3D one and records the scan dsxt set up: a HEIGHT page, as many slices as Steps read, the
+    pitch read."""
+    f = next(iter(s.result.get("files") or []), None)
+    if f is None:
+        return []
+    c, e = f["conditions"], s.result.get("efi") or {}
+    out = [_c("efi.height_map", bool(f.get("height")), "the file has no height map (a 2D file?)")]
+    if c.get("ZSliceTotal") is not None and e.get("steps"):
+        out.append(_c("efi.slices", int(c["ZSliceTotal"]) == int(e["steps"]), f"the file records "
+                      f"{c['ZSliceTotal']:g} slices, DSX-BSW showed {e['steps']} steps", file=c["ZSliceTotal"],
+                      shown=e["steps"]))
+    if c.get("ZPitchTravel") is not None and e.get("pitch_um"):
+        out.append(_c("efi.pitch", abs(c["ZPitchTravel"] - e["pitch_um"]) <= 0.01 * e["pitch_um"],
+                      f"the file's pitch {c['ZPitchTravel']:g} um, DSX-BSW showed {e['pitch_um']:g}",
+                      file=c["ZPitchTravel"], shown=e["pitch_um"]))
+    return out
+
+
 CAPTURE_CHECKS = [files_written, exposure_ok, no_dialog, same_process, tutorial_off, no_other_change, z_by_others]
 
 CHECKS = {
@@ -240,6 +270,8 @@ CHECKS = {
     "series": [readback, file_conditions, *CAPTURE_CHECKS, series_timing, series_drift, series_brightness],
     "calibration": [readback, *CAPTURE_CHECKS, calibration_lines, calibration_vs_file],
     "measure": [measured],
+    "efi": [readback, efi_plan, files_written, file_conditions, efi_file, no_dialog, same_process, tutorial_off,
+            no_other_change, z_by_others],
 }
 
 

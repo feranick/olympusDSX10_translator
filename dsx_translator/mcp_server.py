@@ -39,7 +39,9 @@ autofocus); `series` (images at the spot over time: each one's drift from the fi
 `calibration` (um per pixel at each zoom position from a stage micrometer's lines, against the file's own pixel
 size and the profile's table: a finding, nothing is changed); `measure` (distances or an area on a finished
 request's image from points you give as fractions of the image; no instrument). The stage is never moved in XY.
-`efi`, `move` and `panorama` validate but cannot run yet (study_format says what they wait for): say so if asked.
+`efi` (DSX-BSW's 3D acquisition at the spot: moves Z through range_um, centred on the focus by default; the operator's
+go-ahead first; the height map's statistics in um and a PNG of it). `move` and `panorama` validate but cannot run yet
+(study_format says what they wait for): say so if asked.
 For `measure`, look at the image (get_image) to place the points; say they are your placement.
 
 Only these tools reach the instrument. Never use scripts, shell commands, UI automation or DSX-BSW's files

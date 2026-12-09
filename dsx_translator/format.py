@@ -15,15 +15,16 @@ KINDS = {
                       "DSX-BSW's autofocus first. The .dsx (with its own record of the conditions) and a PNG"},
     "focus": {"phase": 2, "blocks": ["sample", "setup", "focus", "expect", "order"],
               "what": "DSX-BSW's autofocus (moves Z); Z before and after"},
-    "efi": {"phase": 3, "needs": "probe round 8 (DSX-BSW's 3D acquisition)",
-            "blocks": ["sample", "setup", "efi", "expect", "images", "order"],
-            "what": "extended focus / height map over a Z range (DSX-BSW's 3D acquisition)"},
+    "efi": {"phase": 3, "blocks": ["sample", "setup", "efi", "expect", "images", "order"],
+            "what": "DSX-BSW's 3D acquisition at the current spot (moves Z through a range; the operator's "
+                    "go-ahead): the all-in-focus image and its height map (heights in um, a PNG of the map)"},
     "series": {"phase": 3, "blocks": ["sample", "setup", "series", "expect", "images", "order"],
                "what": "images at one spot over time (nothing moves): how far each drifted from the first, "
                        "and its brightness"},
-    "move": {"phase": 3, "needs": "probe round 8 (the XY jogs)", "blocks": ["sample", "move", "order"],
+    "move": {"phase": 3, "needs": "the next version: DSX-BSW's XY arrows answer only a real mouse click "
+             "(round 8)", "blocks": ["sample", "move", "order"],
              "what": "the stage to an offset from where the operator left it"},
-    "panorama": {"phase": 3, "needs": "probe round 8 (stitching, XY)",
+    "panorama": {"phase": 3, "needs": "XY moves (move) first",
                  "blocks": ["sample", "setup", "panorama", "expect", "images", "order"],
                  "what": "tiles stitched into one image"},
     "calibration": {"phase": 3, "blocks": ["sample", "setup", "calibration", "images", "order"],
@@ -52,8 +53,11 @@ BLOCKS = {
     "acquire": {"autofocus": ("bool", "DSX-BSW's autofocus before the image (moves Z); default false"),
                 "count": ("int", "images in a row at the spot (1..10); default 1")},
     "focus": {"method": ("enum:auto", "auto: DSX-BSW's autofocus")},
-    "efi": {"from_um": ("num", "Z start, from the operator's focus"), "to_um": ("num", "Z end"),
-            "step_um": ("num", "Z step")},
+    "efi": {"range_um": ("num", "the Z range to scan, um (DSX-BSW picks the pitch from the zoom and mode: about "
+                                "140 um at x2.5 Fast or x1.4 Fine, 480 um at x1.0 Fast; 2 steps at least)"),
+            "mode": ("enum:fine,fast", "DSX-BSW's acquisition mode; default fine (a finer pitch, slower)"),
+            "around": ("enum:center,current", "center (default): the range centred on the focus; current: from "
+                                              "the focus up")},
     "series": {"count": ("int", "images at the spot, 2..100"),
                "interval_s": ("num", "seconds from one image's start to the next (a capture takes ~5-15 s); "
                                      "default 0: one after the other")},
@@ -307,7 +311,24 @@ def check_measure(st, prof) -> list[str]:
     return errs
 
 
-KIND_CHECKS = {"series": check_series, "calibration": check_calibration, "measure": check_measure}
+def check_efi(st, prof) -> list[str]:
+    b = _block(st, "efi")
+    r = b.get("range_um")
+    errs = [] if _num(r) and r > 0 else ["efi.range_um: the Z range in um, more than 0"]
+    lim = prof["limits"].get("z_travel_um") or 0
+    if not errs and lim:
+        far = r / 2 if b.get("around", "center") == "center" else r
+        if far > lim:
+            errs.append(f"efi: the scan reaches {far:g} um from the focus (range_um {r:g}, around "
+                        f"{b.get('around', 'center')}): more than limits.z_travel_um ({lim})")
+    if not lim and not config.simulated():
+        errs.append("efi moves Z: profile limits.z_travel_um is 0; a person sets it (dsxt profile set "
+                    "limits.z_travel_um 3000)")
+    return errs
+
+
+KIND_CHECKS = {"efi": check_efi, "series": check_series, "calibration": check_calibration,
+               "measure": check_measure}
 
 
 def order(studies: dict) -> list[str]:

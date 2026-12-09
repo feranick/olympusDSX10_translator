@@ -250,3 +250,100 @@ def imaging(recs: list[dict], st: dict) -> dict:
         lab = by_aid(recs, "lblExposureValue" + sfx, True)
         out["exposure_ms"] = exposure_ms((lab or {}).get("name"))
     return out
+
+
+# ---------------------------------------------------------------- 3D (round 8, 2026-12-09)
+THREED = {"radio": "rbtnThreeDimensional", "radio_2d": "rbtnSnap", "pane": "frmThreeDimensionalSetting",
+          "tab": "tbiRange", "start": "btnAcquisitionThreeDimensionalStart",
+          "cancel": "btnAcquisitionThreeDimensionalCancel"}
+MODE_3D = {"fine": "rbtnPhotographyModeHighlyPrecise", "fast": "rbtnPhotographyModeSuperFast"}
+PRESET_3D = {"tall": "rbtnRangeWide", "medium": "rbtnRangeStandard", "short": "rbtnRangeSmall",
+             "manual": "rbtnManualInput"}
+BASE_3D = {"current": "lblCombItemCurrentPos", "center": "lblCombItemCenterBase"}
+TAB_3D = {"oneclick": "tbiOneClick", "range": "tbiRange", "startend": "tbiUpperLowerLimit"}
+# the Range tab's read-outs: a label, then its value as a Text without an id (round 8's tree)
+READOUT_3D = {"pitch_um": "lblAdjustPitch", "steps": "lblStepCount", "end_um": "lblAcqUnitUpper",
+              "start_um": "lblAcqUnitLower"}
+VALUE_AFTER = {"pitch_um", "steps"}           # the value follows its label; end and start come before their unit
+
+
+def main_panel_only(recs: list[dict], aid: str) -> int:
+    """The control of that id in the main screen's acquisition panel (round 8: the 3D start button has a copy in
+    the beginner menu)."""
+    hits = [i for i in find(recs, aid=aid, on_screen=False)
+            if any((recs[a].get("automation_id") or "") == MAIN_PANEL for a in ancestors(recs, i))]
+    if len(hits) != 1:
+        raise ControlError(f"{aid} in {MAIN_PANEL}: {len(hits)} found; exactly one is needed")
+    return hits[0]
+
+
+def range_tab(recs: list[dict]) -> int | None:
+    hits = find(recs, aid=THREED["tab"], on_screen=False)
+    return hits[0] if len(hits) == 1 else None
+
+
+def _number(text) -> float | None:
+    try:
+        return float(str(text).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def range_readout(recs: list[dict]) -> dict:
+    """Pitch, Steps, Start and End (um) as the Range tab shows them; None for what is not built yet."""
+    tab = range_tab(recs)
+    if tab is None:
+        return {}
+    kids = children(recs, tab)
+    aids = [recs[k].get("automation_id") or "" for k in kids]
+    out = {}
+    for key, label in READOUT_3D.items():
+        if label not in aids:
+            continue
+        at = aids.index(label)
+        near = kids[at + 1:] if key in VALUE_AFTER else list(reversed(kids[:at]))
+        val = next((_number(recs[k].get("name")) for k in near
+                    if recs[k].get("type") == "Text" and not recs[k].get("automation_id")
+                    and _number(recs[k].get("name")) is not None), None)
+        out[key] = int(val) if key == "steps" and val is not None else val
+    return out
+
+
+def range_box(recs: list[dict]) -> int:
+    """The Range tab's own text box (no id: the only Edit directly in the tab)."""
+    tab = range_tab(recs)
+    hits = [k for k in children(recs, tab)] if tab is not None else []
+    hits = [k for k in hits if recs[k].get("type") == "Edit"]
+    if len(hits) != 1:
+        raise ControlError(f"the 3D range box: {len(hits)} found in the Range tab (is it built?)")
+    return hits[0]
+
+
+def range_combo(recs: list[dict]) -> int | None:
+    tab = range_tab(recs)
+    hits = [k for k in children(recs, tab) if recs[k].get("type") == "ComboBox"] if tab is not None else []
+    return hits[0] if len(hits) == 1 else None
+
+
+def selected_of(recs: list[dict], table: dict) -> str | None:
+    """Which of a table's radios (or list items) is selected."""
+    return next((k for k, aid in table.items() if (by_aid(recs, aid) or {}).get("selected")), None)
+
+
+def threed_now(recs: list[dict]) -> dict:
+    """The 3D set-up as DSX-BSW shows it (what a request records before changing it, and puts back)."""
+    out = {"on": bool((by_aid(recs, THREED["radio"]) or {}).get("selected")),
+           "mode": selected_of(recs, MODE_3D), "preset": selected_of(recs, PRESET_3D),
+           "base": selected_of(recs, BASE_3D), "tab": selected_of(recs, TAB_3D)}
+    try:
+        out["range_um"] = _number(recs[range_box(recs)].get("value"))
+    except ControlError:
+        out["range_um"] = None
+    return {**out, **range_readout(recs)}
+
+
+def steps_for(range_um: float, pitch_um: float) -> int:
+    """Round 8: DSX-BSW's Steps = floor(range / pitch) + 1, the range being End - Start (42146 - 40015 = 2131 at
+    142.024: 16; 400 at 483.426: 1; 1000 at 137.878: 8). An estimate only (the box showed 2130 for 2131): dsxt
+    reads Steps from DSX-BSW before a scan."""
+    return int(range_um // pitch_um) + 1

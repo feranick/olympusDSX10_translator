@@ -87,6 +87,21 @@ The GitHub workflow tests a silent install on a clean Windows; these are what it
 | F5 | The setup again, with the bridge running and a C7 request (3 captures) running | the request stops between steps and restores; the bridge's window closes (heartbeat stopped); the update finishes; start the bridge again |
 | F6 | Uninstall from Settings > Apps | the program, the Start menu and the PATH entry gone; ~\dsxt and ~\dsxt_runs kept |
 
+## Phase 3: efi, DSX-BSW's 3D acquisition (2026.12.09.4)
+
+Before: `git pull` (or the installer), the bridge restarted; `limits.z_travel_um` set (3000); something with relief
+in focus (a coin's edge, a printed letter), BF, zoom x2.5; DSX-BSW in 2D, its 3D settings as you left them (note
+them). Remote Desktop connected is fine.
+
+| Test | Steps | Expected |
+|---|---|---|
+| G1 | `{"g1": {"kind": "efi", "efi": {"range_um": 600, "mode": "fast"}, "images": true}}` | the go-ahead names a 3D scan of up to 600 um; at the PC 3D, the Range tab, Manual, "Set at center pos." and 600 appear; Steps >= 2; Z goes through the range and back; `efi`: pitch, steps, start and end, heights in um, the height PNG; reliable |
+| G2 | The file of G1 | a `.dsx` in the study's folder (Auto save covers 3D: if not, G1 says "no .dsx was written for the 3D scan" and we look again); `efi.slices` and `efi.pitch` pass |
+| G3 | After G1 | DSX-BSW back in 2D; its 3D settings (mode, preset, base, range, tab) as you noted them (`restored`: 3D settings ok) |
+| G4 | `{"g4": {"kind": "efi", "efi": {"range_um": 200, "mode": "fast"}}}` at x1.0 | refused before Z moves: "1 step(s) at a pitch of ~483 um: DSX-BSW needs 2 or more"; no DSX-BSW message |
+| G5 | `dsxt profile set limits.z_travel_um 400`; G1 with `"around": "current"`, range 600 | refused at validation (600 um from the focus); set it back to 3000 |
+| G6 | G1 followed by `{"i": {"kind": "image"}}` in one request | the image is taken in 2D (a 2D file, no HEIGHT page) |
+
 ## Phase 3, first group: series, calibration, measure (2026.12.08.33)
 
 Before: `git pull`, then `python -m pip install -e ".[mcp]"` (numpy is new: quit the chat app first), restart the bridge and the chat app; `dsxt bridge status` shows .33; Remote

@@ -24,18 +24,26 @@ WHERE = {"window": "the window at the PC", "cli": "dsxt confirm", "chat": "the c
 
 def moves_z(study: dict) -> bool:
     acq = study.get("acquire") if isinstance(study.get("acquire"), dict) else {}
-    return study.get("kind") == "focus" or bool(acq.get("autofocus"))
+    return study.get("kind") in ("focus", "efi") or bool(acq.get("autofocus"))
 
 
 def needed(studies: dict, order: list[str]) -> list[str]:
     return [n for n in order if moves_z(studies[n])]
 
 
-def question_text(names: list[str], found: dict, objective: str | None) -> str:
-    return (f"dsxt will run DSX-BSW's autofocus in {', '.join(names)}: it MOVES Z (focus) from "
+def question_text(names: list[str], found: dict, objective: str | None, what: str = "autofocus") -> str:
+    return (f"dsxt will run DSX-BSW's {what} in {', '.join(names)}: it MOVES Z (focus) from "
             f"{found.get('z')} um, at the current spot, with {objective or 'the objective DSX-BSW shows'} at zoom "
-            f"x{found.get('zoom')}. DSX-BSW's autofocus cannot be stopped from dsxt once started (STOP acts "
+            f"x{found.get('zoom')}. DSX-BSW's {what} cannot be stopped from dsxt once started (STOP acts "
             "between steps). Is the sample clear of the objective, and may Z move? Answer yes or no.")
+
+
+def what_moves(studies: dict, names: list[str]) -> str:
+    """The question's words for what moves Z: autofocus, the 3D scan (and its range), or both."""
+    scans = [studies[n]["efi"].get("range_um") for n in names if studies[n].get("kind") == "efi"]
+    focus = [n for n in names if studies[n].get("kind") != "efi"]
+    scan = f"3D scan (up to {max(scans):g} um of Z)" if scans else ""
+    return " and ".join(x for x in ("autofocus" if focus else "", scan) if x)
 
 
 def pending(f: Path) -> dict | None:

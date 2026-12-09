@@ -18,7 +18,8 @@ and [planning.md](planning.md).
 | 0 | Discovery: what can be read, set or pressed, and from where (`tools/probe_dsx.py`) | **done** (rounds 1-7, 2026-12-08) |
 | 1 | Read only: the bridge and its file protocol, the simulator, the profile (propose / import / set), the study format and validation with estimates, CLI, MCP server, tests | **passed at the instrument** (2026.12.08.15, TESTING B1-B10): over SSH from another computer, and from the Claude app through `dsxt-mcp`; reading works with Remote Desktop minimized, disconnected or locked |
 | 2 | `image` and `focus`: the runner, the go-ahead, STOP, restore, the checker on the `.dsx` | **passed** at the instrument (TESTING C1-C11, 2026-12-08) |
-| 3 | First group, no new controls: `series` (drift and brightness over time), `calibration` (um per pixel from a stage micrometer), `measure` (distances and areas on a finished image, no instrument); dsxt's own image analysis | **built** (.33), on the simulator; at the instrument: TESTING E1-E6. `efi`, `move`, `panorama` wait for probe round 8 (R8.1-R8.4) |
+| 3 | First group, no new controls: `series` (drift and brightness over time), `calibration` (um per pixel from a stage micrometer), `measure` (distances and areas on a finished image, no instrument); dsxt's own image analysis | **built** (.33), on the simulator; at the instrument: TESTING E1-E6 |
+| 3 | `efi`: DSX-BSW's 3D acquisition (round 8): the set-up through the Range tab, the scan with the go-ahead, the height map | **built** (2026.12.09.4), on the simulator; at the instrument: TESTING G1-G6. `move`, `panorama` next (round 8: XY needs real mouse clicks) |
 
 ## Install
 
@@ -74,6 +75,15 @@ Phase 3, the first group:
   `checks.pixel_tol`). `axis` x: the lines run up and down (they repeat across x). Nothing is changed: correcting the
   table stays a person's `dsxt profile set`. Pick a pitch the image resolves: five or more lines in view, four or
   more pixels apart.
+- `{"h": {"kind": "efi", "efi": {"range_um": 1000, "mode": "fine", "around": "center"}, "images": true}}`: DSX-BSW's
+  3D acquisition at the spot. dsxt selects 3D, the Range tab, Manual, the base (`center`: the range centred on the
+  focus; `current`: from the focus up) and types the range; DSX-BSW picks the pitch from the zoom and mode (round
+  8: ~140 um at x2.5 Fast or x1.4 Fine, ~480 um at x1.0 Fast). dsxt reads Pitch and Steps back and refuses a scan
+  of fewer than 2 steps or one that would take Z further than `limits.z_travel_um` (DSX-BSW scans whole steps: 1000
+  um at 137.878 um went 1103 um). The scan moves Z: the operator's go-ahead first. The result: the file (a HEIGHT
+  page besides the image), its slices and pitch checked against what DSX-BSW showed, the heights in um (min, 1st
+  and 99th percentile, median, max, span) and a PNG of the height map. 2D is selected again at once; the 3D set-up
+  is put back at the end.
 - `{"m": {"kind": "measure", "measure": {"request": "<id>", "study": "1_overview", "what": "distance", "points":
   [[0.2, 0.5], [0.7, 0.5]]}}}`: distances (each segment and the total) or, with `what` area, the area inside the
   points, in um, on that study's image (`index`, default 0), with the file's pixel size. Points are fractions of the

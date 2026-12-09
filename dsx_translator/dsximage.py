@@ -18,7 +18,10 @@ from PIL import Image
 FIELDS = ("ObservationMethod", "OpiticalZoomMagnification", "DigitalZoomMagnification", "ZoomMagnification",
           "ImageDataPerPixelX", "ImageDataPerPixelY", "Zposition", "StagePositionX", "StagePositionY",
           "BFLightBrightnessLevel", "BFLight", "ObjectiveLensType", "ObjectiveLensMagnification", "PBF", "AE",
-          "ImageWidth", "ImageHeight", "CameraName", "ImageType")
+          "ImageWidth", "ImageHeight", "CameraName", "ImageType",
+          # 3D (round 8): the scan as DSX-BSW recorded it, and the height map's scale (pm per count)
+          "ZStartPosition", "ZEndPosition", "ZRange", "ZPitchTravel", "ZSliceTotal", "ExtendMode", "ZRangeMode",
+          "ManualExtendMode", "HeightDataPerPixelZ")
 
 
 # ---------------------------------------------------------------- conditions
@@ -62,6 +65,8 @@ def conditions(path: Path) -> dict:
     for k in ("StagePositionX", "StagePositionY"):
         if isinstance(out.get(k), float):
             out[k.replace("StagePosition", "stage_").lower() + "_um"] = out[k] / 1000.0   # nm -> um
+    if isinstance(out.get("HeightDataPerPixelZ"), float):
+        out["height_um_per_count"] = out["HeightDataPerPixelZ"] / 1e6     # pm -> um
     z = out.get("OpiticalZoomMagnification")
     if isinstance(z, float):
         out["zoom"] = z * (out.get("DigitalZoomMagnification") if isinstance(out.get("DigitalZoomMagnification"),
@@ -105,17 +110,55 @@ def preview(path: Path, png: Path, max_px: int = 600) -> dict:
     return {"path": str(png), "width": im.width, "height": im.height, "scale": step}
 
 
+# ---------------------------------------------------------------- the height map (3D files)
+def height_page(tf: tifffile.TiffFile):
+    """The page DSX-BSW names HEIGHT (round 8: 1200 x 1200, 16-bit, IFD 2), or None in a 2D file."""
+    return next((pg for pg in tf.pages if (pg.description or "").strip() == "HEIGHT"), None)
+
+
+def height(path: Path, um_per_count: float) -> np.ndarray | None:
+    """The height map in um above the scan's start (counts x HeightDataPerPixelZ), or None in a 2D file."""
+    with tifffile.TiffFile(Path(path)) as tf:
+        pg = height_page(tf)
+        return None if pg is None else pg.asarray().astype(np.float64) * um_per_count
+
+
+def height_stats(h: np.ndarray) -> dict:
+    """Heights in um: the robust span (1st to 99th percentile) and the extremes."""
+    p1, p50, p99 = np.percentile(h, [1, 50, 99])
+    return {"min_um": round(float(h.min()), 2), "p1_um": round(float(p1), 2), "median_um": round(float(p50), 2),
+            "p99_um": round(float(p99), 2), "max_um": round(float(h.max()), 2), "span_um": round(float(p99 - p1), 2),
+            "mean_um": round(float(h.mean()), 2)}
+
+
+def height_preview(h: np.ndarray, png: Path, max_px: int = 600) -> dict:
+    """A PNG of the height map, grey from the 1st (black) to the 99th percentile (white)."""
+    lo, hi = np.percentile(h, [1, 99])
+    g = np.clip((h - lo) / ((hi - lo) or 1.0) * 255.0, 0, 255).astype(np.uint8)
+    im = Image.fromarray(g)
+    step = max(1, -(-max(im.size) // max_px))
+    if step > 1:
+        im = im.reduce(step)
+    im.save(png)
+    return {"path": str(png), "width": im.width, "height": im.height, "black_um": round(float(lo), 2),
+            "white_um": round(float(hi), 2)}
+
+
 # ---------------------------------------------------------------- a test file (simulator)
 def ramp(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     return ((x.astype(int) + y.astype(int)) % 64) - 32
 
 
-def write_test(path: Path, fields: dict, w: int = 240, h: int = 240, level: int = 128, pattern=ramp) -> Path:
+def write_test(path: Path, fields: dict, w: int = 240, h: int = 240, level: int = 128, pattern=ramp,
+               heights: np.ndarray | None = None) -> Path:
     """A .dsx-like TIFF: one RGB image (`pattern(x, y)` around `level`, x and y arrays; a ramp by default), and the
-    conditions as an XML text tag."""
+    conditions as an XML text tag; with heights (uint16 counts), a HEIGHT page after it, as a 3D file."""
     y, x = np.mgrid[0:h, 0:w].astype(np.float64)
     grey = np.clip(level + np.broadcast_to(pattern(x, y), (h, w)), 0, 255).astype(np.uint8)
     xml = ("<?xml version=\"1.0\" encoding=\"utf-8\"?><ImageProperty>"
            + "".join(f"<{k}>{v}</{k}>" for k, v in fields.items()) + "</ImageProperty>")
-    tifffile.imwrite(Path(path), np.dstack([grey] * 3), photometric="rgb", extratags=[(65000, "s", 0, xml, True)])
+    with tifffile.TiffWriter(Path(path)) as tw:
+        tw.write(np.dstack([grey] * 3), photometric="rgb", extratags=[(65000, "s", 0, xml, True)])
+        if heights is not None:
+            tw.write(np.asarray(heights, dtype=np.uint16), photometric="minisblack", description="HEIGHT")
     return Path(path)
