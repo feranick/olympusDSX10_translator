@@ -1,6 +1,6 @@
 """Phase 2 on the simulator: the finders, the tables, each verb, a whole request (go-ahead, checks, restore, STOP)."""
 import json
-import os
+import socket
 import time
 
 import pytest
@@ -230,7 +230,7 @@ def test_busy_instrument_refuses_a_second_request(sim_bridge):
 
 def test_stale_lock_is_taken_over():
     lock.path().parent.mkdir(parents=True, exist_ok=True)
-    lock.path().write_text(json.dumps({"request": "old", "pid": 999999, "host": os.uname().nodename}))
+    lock.path().write_text(json.dumps({"request": "old", "pid": 999999, "host": socket.gethostname()}))
     ok, h = lock.acquire("new")
     assert ok and h["took_over_from"]["request"] == "old"
 
