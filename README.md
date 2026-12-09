@@ -17,7 +17,7 @@ and [planning.md](planning.md).
 |---|---|---|
 | 0 | Discovery: what can be read, set or pressed, and from where (`tools/probe_dsx.py`) | **done** (rounds 1-7, 2026-12-08) |
 | 1 | Read only: the bridge and its file protocol, the simulator, the profile (propose / import / set), the study format and validation with estimates, CLI, MCP server, tests | **passed at the instrument** (2026.12.08.15, TESTING B1-B10): over SSH from another computer, and from the Claude app through `dsxt-mcp`; reading works with Remote Desktop minimized, disconnected or locked |
-| 2 | `image` and `focus`: the runner, the go-ahead, STOP, restore, the checker on the `.dsx` | **written** (2026.12.08.17, on the simulator); next: TESTING C1-C10 at the instrument |
+| 2 | `image` and `focus`: the runner, the go-ahead, STOP, restore, the checker on the `.dsx` | **passed** at the instrument (TESTING C1-C11, 2026-12-08) |
 
 ## Install (phase 1, by hand)
 
@@ -76,6 +76,12 @@ only when `operator.chat_answers` is on).
 | `DSXT_PROFILE` | the machine profile | `$DSXT_HOME/profile.json` |
 | `DSXT_BRIDGE_DIR` | the bridge's command, answer and heartbeat files | `$DSXT_HOME/bridge` |
 | `DSXT_MAX_MINUTES` | ceiling for one study's estimate | unset |
+
+**Remote Desktop: disconnect it while dsxt runs** (disconnect, do not sign out). With a Remote Desktop session
+connected to DSX-BSW's session, every read of DSX-BSW is about five times slower (2026-12-08, `dsxt bridge
+timing`: full read 24.8 s connected, 4.8 s disconnected; light read 7.6 s and 1.6 s), and a request with it (C1)
+went from about 40 s to two minutes. dsxt works either way, and says so in `dsxt instrument status` and in each
+result's warnings.
 
 ## How it works
 

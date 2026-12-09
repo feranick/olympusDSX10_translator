@@ -285,3 +285,9 @@ def test_z_moved_by_others_is_a_warning():
     c = checks.z_by_others(run, s)[0]
     assert c["pass"] is None and "+3325 um" in c["warning"]
     assert checks.verdict([c])["reliable"]
+
+
+def test_remote_desktop_is_said():
+    """2026-12-08: reads ~5x slower with a Remote Desktop session connected to DSX-BSW's session."""
+    assert "Remote Desktop" in C.remote_desktop({"session_name": "RDP-Tcp#2"})
+    assert C.remote_desktop({"session_name": ""}) is None and C.remote_desktop({"session_name": "Console"}) is None

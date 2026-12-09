@@ -45,4 +45,9 @@
   dsxt confirm), C7 ran through without STOP (3 captures). .24: no request without a live bridge; window logs.
 - 2026-12-08: C7 (STOP from the window), C8 (busy), C9 (minimized), C5 (AF not found, dismissed by dsxt) passed
   with .24. .25: the AF wait ends when DSX-BSW opens a window; Z moved by others is a warning. Left: C10, C11.
+- 2026-12-08: C10 passed with Remote Desktop disconnected (41.7 s). Timing disconnected: full 4.8 s, light 1.6 s
+  (connected: 24.8 s, 7.6 s): the connected Remote Desktop session is what made reads slow. .26 warns of it.
+  Left: C11 (the Claude app).
+- 2026-12-08: C11 passed (the Claude app: an image at x2.5 in BF, shown in the chat, the set-up restored).
+  Phase 2 passed at the instrument (C1-C11).
 

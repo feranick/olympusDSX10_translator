@@ -202,6 +202,16 @@ def expander(recs: list[dict], panel: str, within: set[int] | None = None) -> di
     return by_aid(recs, EXPANDERS[panel], within=within)
 
 
+def remote_desktop(dsx: dict) -> str | None:
+    """A warning when a Remote Desktop session is connected to DSX-BSW's session: every read is ~5x slower then
+    (2026-12-08: full read 24.8 s connected, 4.8 s disconnected; light 7.6 s and 1.6 s)."""
+    name = (dsx or {}).get("session_name") or ""
+    if name.upper().startswith("RDP-TCP"):
+        return (f"a Remote Desktop session is connected to DSX-BSW's session ({name}): dsxt reads DSX-BSW ~5x more "
+                "slowly; disconnect it (do not sign out) while dsxt runs")
+    return None
+
+
 # ---------------------------------------------------------------- values
 def exposure_ms(label: str | None) -> float | None:
     """DSX-BSW's exposure label in ms: "1.58ms" -> 1.58, "0.68s" -> 680 (round 7: the label switches to s)."""

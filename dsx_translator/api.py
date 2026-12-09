@@ -69,29 +69,59 @@ def validate(studies) -> dict:
             "minutes": round(total, 2)}
 
 
-def _warnings(res: dict, prof: dict) -> list[str]:
-    w = []
-    st, dsx = res.get("state") or {}, res.get("dsx") or {}
+def _w_partial(res, st, dsx, prof):
     if res.get("partial") and not (res.get("minimized") or dsx.get("minimized")):
-        w.append("DSX-BSW answered with only part of its controls (busy): the state is incomplete; ask again")
+        return "DSX-BSW answered with only part of its controls (busy): the state is incomplete; ask again"
+
+
+def _w_minimized(res, st, dsx, prof):
     if res.get("minimized") or dsx.get("minimized"):
-        w.append("DSX-BSW is minimized: restore its window (a minimized window shows almost none of its controls)")
+        return "DSX-BSW is minimized: restore its window (a minimized window shows almost none of its controls)"
+
+
+def _w_tutorial(res, st, dsx, prof):
     if st.get("tutorial_mode"):
-        w.append("DSX-BSW is in Tutorial mode: switch it back to the normal mode")
+        return "DSX-BSW is in Tutorial mode: switch it back to the normal mode"
+
+
+def _w_version(res, st, dsx, prof):
     if dsx.get("version") and dsx["version"] not in prof["dsx"]["versions"]:
-        w.append(f"DSX-BSW {dsx['version']} is not a version dsxt was tested on ({', '.join(prof['dsx']['versions'])}):"
-                 " reading only")
+        return (f"DSX-BSW {dsx['version']} is not a version dsxt was tested on ({', '.join(prof['dsx']['versions'])}):"
+                " reading only")
+
+
+def _w_busy(res, st, dsx, prof):
     if st.get("cancel_buttons_on_screen"):
-        w.append("DSX-BSW is busy: " + ", ".join(st["cancel_buttons_on_screen"]))
+        return "DSX-BSW is busy: " + ", ".join(st["cancel_buttons_on_screen"])
+
+
+def _w_restarted(res, st, dsx, prof):
     seen = store.read("dsx_seen.json")
     if dsx.get("start_time") and seen.get("start_time") and abs(float(dsx["start_time"]) - float(seen["start_time"])) > 2:
-        w.append("DSX-BSW restarted since dsxt last read it (" + time.strftime(
+        return ("DSX-BSW restarted since dsxt last read it (" + time.strftime(
             "%Y-%m-%d %H:%M", time.localtime(float(dsx["start_time"]))) + "): its settings (Auto save among them) "
             "are back to DSX-BSW's own")
+
+
+def _w_remote_desktop(res, st, dsx, prof):
+    from . import controls
+    return controls.remote_desktop(dsx)
+
+
+WARNINGS = [_w_partial, _w_minimized, _w_tutorial, _w_version, _w_busy, _w_restarted, _w_remote_desktop]
+
+
+def _note_seen(dsx: dict) -> None:
     if dsx.get("start_time"):
         store.write("dsx_seen.json", {"start_time": dsx["start_time"], "pid": dsx.get("pid"),
                                       "version": dsx.get("version"), "seen": round(time.time(), 3)})
-    return w
+
+
+def _warnings(res: dict, prof: dict) -> list[str]:
+    st, dsx = res.get("state") or {}, res.get("dsx") or {}
+    out = [w for w in (f(res, st, dsx, prof) for f in WARNINGS) if w]
+    _note_seen(dsx)
+    return out
 
 
 def instrument(action: str = "status") -> dict:

@@ -13,7 +13,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import checks, config, goahead, kinds, lock, plan, requests, steps as S
+from . import checks, config, controls as C, goahead, kinds, lock, plan, requests, steps as S
 from .bridge_client import BridgeError
 from .steps import Refused, Run, StepFailed, Stopped, Study
 
@@ -47,6 +47,8 @@ def preflight(run: Run) -> None:
     ) if bad]
     if problems:
         raise Refused("; ".join(problems))
+    rd = C.remote_desktop(dsx)
+    run.warnings = [rd] if rd else []
     run.found = res.get("imaging") or {}
     run.expect = dict(run.found)
     run.dsx = {k: dsx.get(k) for k in ("pid", "start_time", "version")}
@@ -123,7 +125,7 @@ def finish_study(run: Run, s: Study, skip: str | None, error: str | None) -> Non
         extra = [f"the study did not finish: {error}"] if error else \
             ([] if s.result.get("complete") else ["the study was stopped before it finished"])
         s.result.update(checks=found, **checks.verdict(found, extra),
-                        warnings=[c["warning"] for c in found if c.get("warning")])
+                        warnings=[c["warning"] for c in found if c.get("warning")] + getattr(run, "warnings", []))
     ga = {k: run.go_ahead.get(k) for k in ("answer", "answered_in", "waited_s")} if run.go_ahead else None
     s.result.update(error=error, seconds=round(time.time() - s.t0, 1), go_ahead=ga, found=run.found,
                     execution={"calls": run.calls[-40:]})

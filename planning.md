@@ -120,7 +120,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 | Phase | What | Gate |
 |---|---|---|
 | 1 | Read only: the bridge (tier 0) and its protocol, the simulator, the profile (default, propose from discovery, import, set), the study format and validation with estimates, CLI, MCP server, tests | **passed** (B1-B10, 2026-12-08): over SSH and from the Claude app |
-| 2 | `image` and `focus`: the runner (a process per request), the go-ahead, STOP, restore at the end, tier 1-2 verbs, the checker on the `.dsx`, the windows at the PC | **written** (2026.12.08.17, section 7); gate: TESTING C1-C11 |
+| 2 | `image` and `focus`: the runner (a process per request), the go-ahead, STOP, restore at the end, tier 1-2 verbs, the checker on the `.dsx`, the windows at the PC | **passed** at the instrument (TESTING C1-C11, 2026-12-08, .17-.26) |
 | 3 | `efi`, `series`, `move`, `panorama`, `calibration`, `measure`; learned scales | values against standards |
 | 4-7 | facility, sessions and clients, installers and CI, user-mode acceptance (as the white paper) | as the white paper |
 
@@ -141,6 +141,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 | P1.11 | The light in DF (a segment ring and its mode, no level) and MIX / OBQ (their own brightness slider, same ids by suffix): phase 2 sets the brightness of BF, MIX, OBQ, DIC; DF's ring is left as it is (recorded) | phase 3 for DF's ring |
 | P1.12 | ~~Exposure slider -> ms~~: **measured** (round 7, `curve exposure`): 0 -> 0.04 ms, 25 -> 1.10, 50 -> 2.00, 75 -> 3.65, 100 -> 6.65, 150 -> 22.1, 200 -> 73.2, 250 -> 680, 300 -> 8660 (the label switches to seconds: "0.68s"); not one exponential. A table in the profile (`exposure.table`), interpolated in log(ms); ~3 s to settle | done |
 | P1.13 | Autofocus (round 7, nothing in focus at zoom x1): Z went 50500 -> 48275 um (-2225) and back in ~2 s, then DSX-BSW showed a message window (`UiMessageDialog`: "Focus point was not found.", OK = `cmdFirst`) that stays until OK is pressed; DSX-BSW's controls stay greyed until then. Which way is toward the sample (P1.3) is still open | phase 2 reads the dialog, presses OK, reports it; TESTING C5 |
+| P1.14 | Reading speed and Remote Desktop (2026-12-08): with a Remote Desktop session connected to DSX-BSW's session, a full read takes 24.8 s and a light one 7.6 s; disconnected, 4.8 s and 1.6 s; one control refreshed 2-9 ms. Verbs read the tree once and watch single controls (.22); dsxt warns when Remote Desktop is connected (.26) | done |
 
 ## 7. Phase 2: how it is built
 

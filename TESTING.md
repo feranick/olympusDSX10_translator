@@ -35,8 +35,16 @@ STOP window.
 **C7 passed** (.24): STOP in the window at the PC, stopped before the first capture, Auto save restored, 18 s.
 **C8 passed**: the second request refused, naming the first. **C9 passed**: minimized, refused in 0.5 s.
 **C5 passed**: dsxt pressed OK on "Focus point was not found.", unreliable with that sentence, Z unchanged;
-but 154 s (the AF wait ran its full minute): .25 ends it when the message window appears. Before each test: `dsxt bridge status` shows the version
-expected (an old bridge still running answers instead of the new one). A failed request has `calls.jsonl`.
+but 154 s (the AF wait ran its full minute): .25 ends it when the message window appears.
+**C10 passed** (.25, Remote Desktop disconnected): 41.7 s, reliable, 11 checks. Reads with Remote Desktop
+disconnected: full 4.8 s, light 1.6 s, one control 2 ms (connected: 24.8 s, 7.6 s, 9 ms).
+**C11 passed** (.26, the Claude app): "take an image at x2.5 in BF and show it": BF, x2.5, AUTO exposure (3.0 ms),
+2499 um view at 2.15 um per pixel, no saturation; the image shown in the chat; zoom and Auto save restored.
+**Phase 2 passed at the instrument: C1-C11 (2026-12-08).**
+
+Before each test: `dsxt bridge status` shows the version expected (an old bridge still running answers instead of
+the new one). A failed request has `calls.jsonl`; each window at the PC writes `window_<kind>.log`. Disconnect
+Remote Desktop while dsxt runs (reads ~5x faster).
 
 Before: `git pull`; restart the bridge (Ctrl+C, `dsxt bridge`) and the chat app. Something flat and with contrast
 under the objective (a coin, a printed page), DSX-BSW in BF, live on, not minimized. Requests write to
