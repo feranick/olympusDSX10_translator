@@ -240,7 +240,8 @@ class SimBackend:
     def _render_dialog(self) -> None:
         kids = [r for r in self.tree if self.dialog_root in self.anc[r["i"]]]
         kids[0]["name"] = self.m.dialog or ""
-        self._set("btnFocusMenuAF", enabled=not self.m.dialog)     # C5: greyed while the message is open
+        # C5: greyed while the message is open; D2: greyed with live off
+        self._set("btnFocusMenuAF", enabled=not self.m.dialog and self.m.live)
 
     def _hidden(self) -> set[int]:
         """Records not in a read: the message window when closed; the sections DSX-BSW has not built yet."""

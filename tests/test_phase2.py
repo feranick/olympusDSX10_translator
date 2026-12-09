@@ -330,3 +330,23 @@ def test_a_capture_turning_live_on_is_not_someone_elses_change(sim_bridge):
     sim_bridge.b.m.live = False
     r = api.run_studies({"a": {"kind": "image"}}, wait_s=20, inline=True)
     assert api.study_status(r["request"], wait_s=30)["results"]["a"]["reliable"]
+
+
+def test_autofocus_turns_live_on_first(sim_bridge):
+    """D2: with live off (over Remote Desktop) the AF button is greyed: live goes on before autofocus."""
+    p = profile.load()
+    p["operator"]["live_off"] = "always"
+    profile.save(p)
+    r = api.run_studies({"f": {"kind": "focus", "focus": {"method": "auto"}}}, wait_s=2, inline=True)
+    _answer_when_asked(r["request"], "yes")
+    s = api.study_status(r["request"], wait_s=30)
+    assert s["results"]["f"]["reliable"], s["results"]["f"]
+    assert sim_bridge.b.m.live is True
+
+
+def test_autofocus_with_live_off_from_the_start(sim_bridge):
+    """D2's case: live off before the request (by hand): autofocus turns it on first."""
+    sim_bridge.b.m.live = False
+    r = api.run_studies({"f": {"kind": "focus", "focus": {"method": "auto"}}}, wait_s=2, inline=True)
+    _answer_when_asked(r["request"], "yes")
+    assert api.study_status(r["request"], wait_s=30)["results"]["f"]["reliable"]

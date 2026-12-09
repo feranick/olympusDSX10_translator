@@ -57,4 +57,6 @@
   over RD, off again after captures and autofocus, back on at the end. Next: TESTING D1, D2.
 - 2026-12-08: D1 with .28: study right and faster (53 s), restore failed for zoom and MIX brightness: live off right
   after a capture greys them (confirmed by hand). .29 leaves live on after a capture.
+- 2026-12-08: D1 passed with .29 (71 s). D2: the AF button is greyed with live off (refused, nothing moved); .30
+  turns live on before autofocus.
 

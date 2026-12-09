@@ -62,7 +62,11 @@ def live_for_reads(run: Run) -> None:
     back on at the end. profile operator.live_off: remote_desktop (default), always, never."""
     mode = run.prof["operator"].get("live_off", "remote_desktop")
     wanted = mode == "always" or (mode == "remote_desktop" and getattr(run, "remote_desktop", False))
-    if not wanted or not run.found.get("live"):
+    if not run.found.get("live"):    # off already: the reads are fast (D1), nothing to do or to warn about
+        run.warnings = [w for w in run.warnings if "Remote Desktop" not in w]
+        run.live_off = True
+        return
+    if not wanted:
         return
     res = run.call("set_live", {"on": False})
     if res.get("changed"):

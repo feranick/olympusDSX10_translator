@@ -83,7 +83,7 @@ light read 7 s; with live off, or Remote Desktop disconnected: 4 s and 1.3-1.6 s
 window does not help). So, with Remote Desktop connected, a request turns the live view off while it runs and
 back on at the end. DSX-BSW turns it on for a capture, and it is left on from then (turned off right after a
 capture, DSX-BSW shows the captured image and greys its zoom and light controls): the settings before the first
-capture are the fast part. Profile `operator.live_off`: `remote_desktop` (default), `always`, `never`.
+capture are the fast part. Autofocus needs live on (its button is greyed with live off): dsxt turns it on first. Profile `operator.live_off`: `remote_desktop` (default), `always`, `never`.
 
 ## How it works
 

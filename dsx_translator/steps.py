@@ -196,6 +196,7 @@ def apply_setup(run: Run, s: Study) -> None:
 def _autofocus(run: Run, s: Study) -> None:
     if run.go_ahead is None or run.go_ahead.get("answer") != "yes":
         raise StepFailed("autofocus needs the operator's go-ahead, which was not given")
+    live_on_first(run)
     res = run.call("autofocus", {"timeout_s": 60})
     live_back_on(run)
     s.result["focus"] = {k: res.get(k) for k in ("found", "message", "z_before", "z_after", "ended", "dismissed")}
@@ -206,6 +207,13 @@ def live_back_on(run: Run) -> None:
     capture, the zoom and light controls stay greyed). Live is no longer something to check."""
     run.live_off = False
     run.expect.pop("live", None)
+
+
+def live_on_first(run: Run) -> None:
+    """Autofocus needs live on (D2, 2026-12-08: the AF button is greyed with live off); the capture does not."""
+    if run.live_off:
+        run.call("set_live", {"on": True})
+        live_back_on(run)
 
 
 def autofocus_if_asked(run: Run, s: Study) -> None:
