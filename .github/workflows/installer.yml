@@ -66,6 +66,7 @@ jobs:
 
       - name: The tests (simulator)
         run: |
+          python installer/labt.py install
           python -m pip install -e ".[mcp,test]"
           python -m pytest -q -p no:cacheprovider tests
 
