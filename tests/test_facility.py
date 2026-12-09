@@ -205,3 +205,22 @@ def test_usage_counts_the_images_saved():
     assert saved_images({"captures": [{"file": "a.dsx"}, {"t_s": 20}], "files": []}) == 1     # stopped after one
     assert saved_images({"files": [{}, {}]}) == 2                                              # efi: its files
     assert saved_images({}) == 0
+
+
+def test_a_sessions_tools_answer_within_labts_limit(fac, monkeypatch):
+    """labt-client gives up after 70 s: in a session dsxt's waits are capped at labt's TOOL_WAIT_S (40 s)."""
+    pytest.importorskip("mcp")
+    from dsx_translator import mcp_server
+    assert mcp_server.wait_cap(50) == 50                              # over SSH: dsxt's own limit
+    monkeypatch.setattr(sessions, "active", lambda: object())
+    assert mcp_server.wait_cap(50) == sessions.TOOL_WAIT_S == 40
+
+
+def test_a_stale_lock_is_not_carried_into_live(env, monkeypatch):
+    from dsx_translator import config as cfg
+    monkeypatch.setenv("DSXT_FACILITY", str(env / "facility2"))
+    profile.save(profile.default())
+    lk = cfg.home() / "lock.json"
+    lk.write_text('{"request": "old", "pid": 1}')
+    assert dfac.FAC.init(make_cert=None)["ok"]
+    assert not (env / "facility2" / "live" / "lock.json").exists() and not (env / "facility2" / "lock.json").exists()

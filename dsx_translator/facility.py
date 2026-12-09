@@ -94,7 +94,9 @@ INSTRUMENT = Instrument(
     home=config.home, facility_dir=config.facility_dir,
     profile=profile.load, profile_path=config.profile_path,
     limits=LIMITS, kinds=KINDS, default_kinds=DEFAULT_KINDS,
-    live_names=("lock.json",), usage_columns=("images",), init_skip=("bridge", "discovery", "session_window.json"),
+    live_names=("lock.json",), usage_columns=("images",),
+    init_skip=("bridge", "discovery", "session_window.json", "lock.json"),     # a lock is not carried (labt .17
+                                                                                # copies live names into live\)
     tools=_LazyTools(), instrument_name=lambda: "DSX10-UZH",
     lock_holder=_holder, cancel=_cancel, reach_check=_reach)
 FAC = Facility(INSTRUMENT)

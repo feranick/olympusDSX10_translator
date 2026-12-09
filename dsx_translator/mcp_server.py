@@ -87,6 +87,16 @@ def tool(fn):
     return server.tool()(_errors_said(fn))
 
 
+def wait_cap(limit: float) -> float:
+    """In a facility session a tool answers within labt's TOOL_WAIT_S (labt-client gives up after 70 s); over SSH,
+    dsxt's own limit."""
+    try:
+        from lab_translator import sessions
+        return min(limit, sessions.TOOL_WAIT_S) if sessions.active() is not None else limit
+    except ImportError:
+        return limit
+
+
 @tool
 def study_format() -> dict:
     """The study format (kinds with the phase that runs them, blocks with types and help, conventions, an
@@ -115,7 +125,7 @@ def instrument(action: str = "status") -> dict:
 def run_studies(studies: dict, wait_s: float = 40) -> dict:
     """Validate {name: study} and start the request in its own process; returns within wait_s (<= 45) with the
     request id and its progress (or awaiting_confirmation, or the refusal with every error)."""
-    return api.run_studies(studies, wait_s=min(float(wait_s), 45), by="chat")
+    return api.run_studies(studies, wait_s=min(float(wait_s), wait_cap(45)), by="chat")
 
 
 @tool
@@ -123,7 +133,7 @@ def study_status(request: str, wait_s: float = 40) -> dict:
     """Progress (state, stage, study i of n, eta_s) or, once it ended, results per study (reliable,
     unreliable_because, setup read back, files with their recorded conditions, focus) and what was restored.
     awaiting_confirmation when the go-ahead waits. Waits up to wait_s (<= 50) for a change."""
-    return api.study_status(request, wait_s=min(float(wait_s), 50))
+    return api.study_status(request, wait_s=min(float(wait_s), wait_cap(50)))
 
 
 @tool
