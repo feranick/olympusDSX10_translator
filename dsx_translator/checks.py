@@ -33,8 +33,8 @@ def _zoom_row(run, s) -> dict | None:
     return optics.zoom_row(run.prof["zoom"]["table"], int(pos)) if pos is not None else None
 
 
-# the method as DSX-BSW writes it in the file (C2: MIX is "BFDF"); OBQ, DIC: not seen yet, not checked
-FILE_METHOD = {"BF": "BF", "DF": "DF", "MIX": "BFDF"}
+# the method as DSX-BSW writes it in the file (C2: MIX is "BFDF"; 2026-12-08: OBQ is "PBF", DIC is "DIC")
+FILE_METHOD = {"BF": "BF", "DF": "DF", "MIX": "BFDF", "OBQ": "PBF", "DIC": "DIC"}
 
 
 def file_conditions(run, s) -> list[dict]:
@@ -108,6 +108,8 @@ def no_other_change(run, s) -> list[dict]:
                                                          "auto_exposure", "live")}
     if run.expect.get("auto_exposure", after.get("auto_exposure")):
         exp = {k: v for k, v in exp.items() if k not in VOLATILE}
+    if s.spec.get("kind") == "image" and not getattr(run, "live_off", False):
+        exp.pop("live", None)      # DSX-BSW turns live on for a capture (2026-12-08)
     diff = {k: [v, after.get(k)] for k, v in exp.items() if after.get(k) is not None and after.get(k) != v}
     return [_c("no_other_change", not diff, f"changed by someone or something else during the study: {diff}",
                changed=diff)]

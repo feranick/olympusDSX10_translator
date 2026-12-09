@@ -30,7 +30,7 @@ SUFFIX = {"BF": "UprightHighMagBFCoaxial", "OBQ": "UprightHighMagPBFCoaxial", "D
           "MIX": "UprightHighMagMIXCoaxial", "DIC": "UprightHighMagDICCoaxial", "PO": "UprightHighMagPOCoaxial"}
 RADIO = {"rbtnMicroscopyBf": "BF", "rbtnMicroscopyPbf": "OBQ", "rbtnMicroscopyDf": "DF", "rbtnMicroscopyMix": "MIX",
          "rbtnMicroscopyPo": "PO", "rbtnMicroscopyDic": "DIC"}
-XML_METHOD = {"BF": "BF", "DF": "DF", "MIX": "BFDF", "OBQ": "BF", "DIC": "DIC", "PO": "PO"}   # C2: MIX -> BFDF
+XML_METHOD = {"BF": "BF", "DF": "DF", "MIX": "BFDF", "OBQ": "PBF", "DIC": "DIC", "PO": "PO"}   # as the files say
 PANELS = {"expPhotographySettingPage": "page", "expAutoSavePage": "autosave", "expImageTransfer": "transfer",
           "expSaveAsDialog": "saveas"}
 
@@ -38,6 +38,8 @@ PANELS = {"expPhotographySettingPage": "page", "expAutoSavePage": "autosave", "e
 @dataclass
 class Model:
     method: str = "BF"
+    shown: str = "BF"          # whose light controls are on screen: DSX-BSW swaps them in over >1 s (2026-12-08)
+    lag: int = 0               # reads / refreshes until they are
     zoom: int = 0
     brightness: dict = field(default_factory=lambda: {s: 10000.0 for s in SUFFIX.values()})
     exposure: dict = field(default_factory=lambda: {s: 40.0 for s in SUFFIX.values()})
@@ -170,7 +172,7 @@ class SimBackend:
                 r["name"] = f"View:{view}×{view}μm"
 
     def _render_light(self) -> None:
-        cur = SUFFIX[self.m.method]
+        cur = SUFFIX[self.m.shown]
         for aid, m in RADIO.items():
             self._set(aid, selected=(m == self.m.method))
         for r in self.tree:
@@ -257,6 +259,7 @@ class SimBackend:
 
     # ---------------------------------------------------------------- reading
     def refresh(self, handle: int) -> dict:
+        self._tick()
         self.render()
         r = self.tree[handle]
         return {k: copy.deepcopy(r[k]) for k in ("name", "automation_id", "type", "enabled", "offscreen", "value",
@@ -270,6 +273,7 @@ class SimBackend:
             root["window"] = {"modal": False, "state": "minimized"}
             return [root], [0]
         self.m.tutorial = bool(self.faults.get("tutorial"))
+        self._tick()
         self.render()
         busy = int(self.faults.get("busy") or 0)
         keep = [r for r in self.tree if r["i"] not in self._hidden()]
@@ -330,7 +334,14 @@ class SimBackend:
     def _op_select(self, r, v):
         m = RADIO.get(r.get("automation_id"))
         if m:
-            self.m.method = m
+            self.m.method, self.m.lag = m, 5
+
+    def _tick(self) -> None:
+        """One look at DSX-BSW: the method's own light controls show after a few."""
+        if self.m.lag > 0:
+            self.m.lag -= 1
+        if self.m.lag == 0:
+            self.m.shown = self.m.method
 
     TEXT_FIELDS = {"txtAutoSaveFolder": "folder", "txtAutoSaveFileName": "name"}
 
@@ -375,6 +386,7 @@ class SimBackend:
                   "Zposition": self.m.z, "StagePositionX": 0, "StagePositionY": 0,
                   "BFLightBrightnessLevel": int(self.m.brightness[SUFFIX["BF"]]), "ObjectiveLensType": "SXLOB",
                   "ObjectiveLensMagnification": 3, "PBF": "In" if self.m.method == "OBQ" else "Out"}
+        self.m.live = True          # 2026-12-08: DSX-BSW turns live on for a capture
         path = Path(self.m.folder) / f"{self.m.name}_{self.m.counter:04d}.dsx"
         dsximage.write_test(path, fields, level=int(self.faults.get("level") or 128))
         self.m.counter += 1

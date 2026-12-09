@@ -77,11 +77,12 @@ only when `operator.chat_answers` is on).
 | `DSXT_BRIDGE_DIR` | the bridge's command, answer and heartbeat files | `$DSXT_HOME/bridge` |
 | `DSXT_MAX_MINUTES` | ceiling for one study's estimate | unset |
 
-**Remote Desktop: disconnect it while dsxt runs** (disconnect, do not sign out). With a Remote Desktop session
-connected to DSX-BSW's session, every read of DSX-BSW is about five times slower (2026-12-08, `dsxt bridge
-timing`: full read 24.8 s connected, 4.8 s disconnected; light read 7.6 s and 1.6 s), and a request with it (C1)
-went from about 40 s to two minutes. dsxt works either way, and says so in `dsxt instrument status` and in each
-result's warnings.
+**Remote Desktop and the live view.** With a Remote Desktop session connected to DSX-BSW's session and the live
+view on, every read of DSX-BSW is about five times slower (2026-12-08, `dsxt bridge timing`: full read 24 s,
+light read 7 s; with live off, or Remote Desktop disconnected: 4 s and 1.3-1.6 s; minimizing the Remote Desktop
+window does not help). So, with Remote Desktop connected, a request turns the live view off while it runs and
+back on at the end; a capture turns it on for a moment (DSX-BSW does), and dsxt turns it off again. Profile
+`operator.live_off`: `remote_desktop` (default), `always`, `never`.
 
 ## How it works
 

@@ -49,10 +49,28 @@ def preflight(run: Run) -> None:
         raise Refused("; ".join(problems))
     rd = C.remote_desktop(dsx)
     run.warnings = [rd] if rd else []
+    run.remote_desktop = bool(rd)
     run.found = res.get("imaging") or {}
     run.expect = dict(run.found)
     run.dsx = {k: dsx.get(k) for k in ("pid", "start_time", "version")}
     run.progress(found=run.found, line_before=res.get("line"))
+
+
+def live_for_reads(run: Run) -> None:
+    """Live off for the request, back on at the end (2026-12-08, Remote Desktop connected: a light read 6.7 s
+    with live on, 1.3 s with it off). profile operator.live_off: remote_desktop (default), always, never."""
+    mode = run.prof["operator"].get("live_off", "remote_desktop")
+    wanted = mode == "always" or (mode == "remote_desktop" and getattr(run, "remote_desktop", False))
+    if not wanted or not run.found.get("live"):
+        return
+    res = run.call("set_live", {"on": False})
+    if res.get("changed"):
+        run.undo.append(("set_live", {"on": True}, "live"))
+    run.live_off = bool(res.get("reached"))
+    run.expect["live"] = False
+    if run.live_off:     # the slow reads are dealt with: no warning about them
+        run.warnings = [w for w in run.warnings if "Remote Desktop" not in w]
+        run.progress(live_off="live off during the request, back on at the end (faster reads)")
 
 
 def stop_window(run: Run) -> None:
@@ -85,7 +103,7 @@ def run_studies(run: Run) -> None:
         run_study(run, name)
 
 
-REQUEST_STEPS = [take_lock, preflight, stop_window, go_ahead, run_studies]
+REQUEST_STEPS = [take_lock, preflight, live_for_reads, stop_window, go_ahead, run_studies]
 
 
 # ================================================================ one study

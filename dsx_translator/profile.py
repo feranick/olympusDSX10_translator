@@ -37,7 +37,9 @@ DEFAULT = {
     "z": {"lower_limit_um": -25250, "limit_on": True, "start_um": 50500},
     "operator": {"chat_answers": False,   # the go-ahead may be answered in the chat (confirm): a person turns it on
                  "window": True,          # the go-ahead and STOP in a window at the PC (opened by the bridge)
-                 "answer_wait_min": 10},  # no answer by then: the request ends without moving anything
+                 "answer_wait_min": 10,   # no answer by then: the request ends without moving anything
+                 "live_off": "remote_desktop"},  # live off during a request: remote_desktop (when one is
+                                                 # connected: reads ~5x faster, 2026-12-08), always, never
     "checks": {"saturated_max": 0.01, "mean_min": 0.05, "pixel_tol": 0.02, "zoom_tol": 0.05},
     "limits": {
         "study_minutes_max": 60,

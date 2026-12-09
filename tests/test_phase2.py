@@ -291,3 +291,30 @@ def test_remote_desktop_is_said():
     """2026-12-08: reads ~5x slower with a Remote Desktop session connected to DSX-BSW's session."""
     assert "Remote Desktop" in C.remote_desktop({"session_name": "RDP-Tcp#2"})
     assert C.remote_desktop({"session_name": ""}) is None and C.remote_desktop({"session_name": "Console"}) is None
+
+
+@pytest.mark.parametrize("method", ["OBQ", "DIC", "BF", "MIX", "DF"])
+def test_method_reports_its_own_suffix(b, method):
+    """2026-12-08: OBQ and DIC reported the previous method's suffix."""
+    assert call(b, "set_method", method=method)["suffix"] == C.METHOD_SUFFIX[method]
+
+
+def test_live_off_for_the_request_and_after_each_capture(sim_bridge):
+    """2026-12-08: over Remote Desktop, reads ~5x faster with live off; a capture turns live on again."""
+    p = profile.load()
+    p["operator"]["live_off"] = "always"
+    profile.save(p)
+    r = api.run_studies({"a": {"kind": "image", "acquire": {"count": 2}}}, wait_s=20, inline=True)
+    s = api.study_status(r["request"], wait_s=30)
+    assert s["results"]["a"]["reliable"], s["results"]["a"]
+    assert [x["what"] for x in s["restored"]][-1] == "live" and sim_bridge.b.m.live is True
+    lines = [json.loads(x) for x in (requests.find(r["request"]) / "calls.jsonl").read_text().splitlines()]
+    snaps = [x["answer"] for x in lines if x["verb"] == "snap"]
+    assert all(x["live_off_again"] for x in snaps) and all(x["reads"]["reads"] == 1 for x in snaps)
+
+
+def test_a_capture_turning_live_on_is_not_someone_elses_change(sim_bridge):
+    """2026-12-08 (t1): live off by hand, the capture turned it on: expected, not a failed check."""
+    sim_bridge.b.m.live = False
+    r = api.run_studies({"a": {"kind": "image"}}, wait_s=20, inline=True)
+    assert api.study_status(r["request"], wait_s=30)["results"]["a"]["reliable"]

@@ -50,4 +50,9 @@
   Left: C11 (the Claude app).
 - 2026-12-08: C11 passed (the Claude app: an image at x2.5 in BF, shown in the chat, the set-up restored).
   Phase 2 passed at the instrument (C1-C11).
+- 2026-12-08: OBQ and DIC images: the files say "PBF" and "DIC"; .27 checks them and fixes the suffix reported
+  after a method change. Next: reads over Remote Desktop (scoped reads), after timings with RD minimized / live off.
+- 2026-12-08: RD minimized: no faster. RD connected, live off: 4.1 / 1.3 s (as disconnected). The live view in a
+  remote session is the cost. A capture turns live on by itself (t1, good image). .28: live off during a request
+  over RD, off again after captures and autofocus, back on at the end. Next: TESTING D1, D2.
 

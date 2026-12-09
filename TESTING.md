@@ -40,7 +40,13 @@ but 154 s (the AF wait ran its full minute): .25 ends it when the message window
 disconnected: full 4.8 s, light 1.6 s, one control 2 ms (connected: 24.8 s, 7.6 s, 9 ms).
 **C11 passed** (.26, the Claude app): "take an image at x2.5 in BF and show it": BF, x2.5, AUTO exposure (3.0 ms),
 2499 um view at 2.15 um per pixel, no saturation; the image shown in the chat; zoom and Auto save restored.
-**Phase 2 passed at the instrument: C1-C11 (2026-12-08).**
+**Phase 2 passed at the instrument: C1-C11 (2026-12-08).** Then OBQ and DIC images: the files name them "PBF"
+and "DIC" (.27 checks them).
+
+| Test | Steps | Expected |
+|---|---|---|
+| D1 | .28, Remote Desktop connected, live on: C2 (`{"c2": {"kind": "image", "setup": {"zoom": 2.5, "method": "MIX", "brightness": 6000, "exposure_ms": 6.65}, "images": true}}`) | live goes off at the start, comes on for the capture and off again, back on at the end (`restored` ends with live); reliable; well under 108 s (C2 disconnected-speed reads) |
+| D2 | .28, Remote Desktop connected: C4 (autofocus) | autofocus works with live off; live off again after it; back on at the end |
 
 Before each test: `dsxt bridge status` shows the version expected (an old bridge still running answers instead of
 the new one). A failed request has `calls.jsonl`; each window at the PC writes `window_<kind>.log`. Disconnect

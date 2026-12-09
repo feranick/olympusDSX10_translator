@@ -307,13 +307,13 @@ def v_set_method(ctx, a):
 
 
 def _method_suffix(ctx: Ctx, m: str) -> str | None:
-    """The new method's light controls: its exposure label refreshed alone; a read only if it is not shown."""
-    ctx.pause(1.0)
+    """The new method's light controls: its exposure label watched alone until it shows (2026-12-08: DSX-BSW
+    swaps them in over more than 1 s, so a read after 1 s still saw the old ones); a read only if it never does."""
     sfx = C.METHOD_SUFFIX.get(m)
-    lab = ctx.refresh_aid("lblExposureValue" + sfx) if sfx else None
-    if lab and not lab.get("offscreen"):
+    hits = C.find(ctx.recs, aid="lblExposureValue" + sfx, on_screen=False) if sfx else []
+    if hits and ctx.wait_one(hits[0], lambda r: not r.get("offscreen"), 5):
         return sfx
-    ctx.read()
+    ctx.settle(1.0)
     return _suffix(ctx)
 
 
@@ -516,17 +516,46 @@ def wait_new_file(ctx: Ctx, folder: Path, before: dict, timeout: float, stable_s
 
 
 def v_snap(ctx, a):
+    """2D capture into the Auto save folder; done when a new .dsx stops growing. live_off: DSX-BSW turns live on
+    for a capture (2026-12-08), so it is turned off again after (reads over Remote Desktop are ~5x slower with
+    live on). New windows are counted, not read (a read only when one appeared)."""
     folder = Path(a["folder"])
-    before, wins = dsx_files(folder), C.windows(ctx.recs)
+    before, base, live = dsx_files(folder), _window_count(ctx), _live_index(ctx)
     i = C.one(ctx.recs, "2D capture", aid="btnAcquisitionSnapStart", pattern="Invoke")
     ctx.act(i, "invoke")
     t = time.time()
     name = wait_new_file(ctx, folder, before, float(a.get("timeout_s", 90)), float(a.get("stable_s", 2.0)))
     secs = round(time.time() - t, 2)
-    ctx.read()
-    new_windows = sorted(set(C.windows(ctx.recs)) - set(wins))
+    off = keep_live_off(ctx, live) if a.get("live_off") else None
+    new_windows, dialogs = windows_since(ctx, base)
     return _result(ctx, file=str(folder / name) if name else None, to_file_s=secs, new_windows=new_windows,
-                   dialogs=C.dialogs(ctx.recs))
+                   dialogs=dialogs, live_off_again=off)
+
+
+def _live_index(ctx: Ctx) -> int | None:
+    try:
+        return C.live_button(ctx.recs)
+    except C.ControlError:
+        return None
+
+
+def keep_live_off(ctx: Ctx, i: int | None) -> bool | None:
+    """Live off again if DSX-BSW turned it on, watching the LIVE button alone (no read)."""
+    if i is None:
+        return None
+    if not C.toggle_on(ctx.refresh(i)):
+        return False
+    ctx.act(i, "toggle")
+    return ctx.wait_one(i, lambda r: C.toggle_on(r) is False, 10)
+
+
+def windows_since(ctx: Ctx, base: int) -> tuple[list[str], list[dict]]:
+    """DSX-BSW's windows opened since `base` was counted: their names and messages (a read only if any)."""
+    if _window_count(ctx) <= base:
+        return [], []
+    ctx.read()
+    usual = {"DSX-BSW", "UiMicroscopeFrameWindow"}
+    return [w for w in C.windows(ctx.recs) if w not in usual], C.dialogs(ctx.recs)
 
 
 # ================================================================ autofocus (tier 2: moves Z)
@@ -566,6 +595,8 @@ def v_autofocus(ctx, a):
     dlg = C.dialogs(ctx.read())
     msg = dlg[0]["text"] if dlg else None
     closed = dismiss(ctx) if dlg and a.get("dismiss", True) else None
+    if a.get("live_off"):
+        keep_live_off(ctx, _live_index(ctx))
     ctx.settle(1.0)
     z1 = ctx.state().get("z")
     return _result(ctx, ended=how != "timeout", how=how, z_before=z0, z_after=z1, message=msg,

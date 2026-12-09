@@ -64,6 +64,7 @@ class Run:
         self.go_ahead: dict | None = None
         self.held = False
         self.autosave_set = False
+        self.live_off = False          # dsxt turned live off for the request (Remote Desktop: faster reads)
         self.stable_s = 0.05 if config.simulated() else 2.0
         self.t0 = time.time()
 
@@ -195,7 +196,7 @@ def apply_setup(run: Run, s: Study) -> None:
 def _autofocus(run: Run, s: Study) -> None:
     if run.go_ahead is None or run.go_ahead.get("answer") != "yes":
         raise StepFailed("autofocus needs the operator's go-ahead, which was not given")
-    res = run.call("autofocus", {"timeout_s": 60})
+    res = run.call("autofocus", {"timeout_s": 60, "live_off": run.live_off})
     s.result["focus"] = {k: res.get(k) for k in ("found", "message", "z_before", "z_after", "ended", "dismissed")}
 
 
@@ -227,7 +228,8 @@ def point_autosave(run: Run, s: Study) -> None:
 def capture(run: Run, s: Study) -> None:
     for _ in range(int(s.acquire.get("count", 1))):
         run.check_stop()
-        res = run.call("snap", {"folder": str(s.dir), "timeout_s": 90, "stable_s": run.stable_s})
+        res = run.call("snap", {"folder": str(s.dir), "timeout_s": 90, "stable_s": run.stable_s,
+                                "live_off": run.live_off})
         s.result.setdefault("captures", []).append(
             {k: res.get(k) for k in ("file", "to_file_s", "new_windows", "dialogs")})
         if not res.get("file"):
