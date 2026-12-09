@@ -85,7 +85,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "2026.12.08.31"
+VERSION = "2026.12.08.34"
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
 
@@ -136,8 +136,10 @@ CHECKLIST = [
 # Round 8 (phase 3): 3D acquisition and stitching, done by hand while the probe records every change.
 CHECKLIST_R8 = [
     "3D: select 3D in the Acquisition panel (do not start anything)",
-    "3D: open its 3D Settings; choose the Start/End tab; set Start and End a little above and below focus "
-    "(about 50 um apart); leave the pitch as it is",
+    "3D: open its 3D Settings; choose the Start/End tab. Focus a little ABOVE the sample's focus (about 50 um up) "
+    "and press End; focus a little BELOW (about 50 um down) and press Start; Range must not be 0 and Steps at least 2 "
+    "(with Start = End DSX-BSW says 'Please set the step count range between 2 and 1000.': press OK and set them "
+    "again; that message is logged too). Leave the pitch as it is",
     "3D: press 3D Acquisition and wait until it is saved (note any window that opens)",
     "3D: select 2D again",
     "Stitching: open the Stitching menu (left) and look at its choices; close it WITHOUT starting",
@@ -2267,7 +2269,7 @@ def main(argv=None):
     try:
         {"session": cmd_session, "read": cmd_read, "discover": cmd_discover, "watch": cmd_watch,
          "action": cmd_action, "set": cmd_set, "autosave": cmd_autosave, "lights": cmd_lights,
-         "curve": cmd_curve, "stop": cmd_stop,
+         "curve": cmd_curve, "stop": cmd_stop, "jog": cmd_jog,
          "dsxfile": cmd_dsxfile}[args.cmd](args)
     except KeyboardInterrupt:
         if CURRENT and not CURRENT[-1].finished:
