@@ -112,6 +112,8 @@ def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     kind, folder = argv[0], Path(argv[1])
     _note(folder, kind, f"started, pid {os.getpid()}, {sys.executable}")
+    from . import lifecycle
+    lifecycle.watch_exit(on_exit=lambda: _note(folder, kind, "ended: the setup is replacing dsxt's files"))
     try:
         (ask_window if kind == "ask" else stop_window)(folder)
         _note(folder, kind, "closed")

@@ -1,0 +1,7 @@
+{
+  "1_overview": {"kind": "image", "setup": {"zoom": 1.0, "method": "BF", "exposure": "auto"}, "images": true},
+  "2_detail": {"kind": "image", "setup": {"zoom": 5.0, "method": "BF", "exposure": "auto"}, "images": true},
+  "3_mix": {"kind": "image", "setup": {"zoom": 2.5, "method": "MIX", "exposure_ms": 6.65}, "images": true},
+  "4_drift": {"kind": "series", "series": {"count": 5, "interval_s": 30}},
+  "5_calibration": {"kind": "calibration", "calibration": {"target": "micrometer", "pitch_um": 10, "zoom_positions": [10, 15]}}
+}

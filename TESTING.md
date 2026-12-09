@@ -74,6 +74,19 @@ under the objective (a coin, a printed page), DSX-BSW in BF, live on, not minimi
 | C11 | The Claude app: "take an image at x2.5 in BF and show it to me" | `run_studies`, `study_status`, `get_image`; the reliability reported |
 
 
+## The installer (2026.12.08.34)
+
+The GitHub workflow tests a silent install on a clean Windows; these are what it cannot (the real PC, a person).
+
+| Test | Steps | Expected |
+|---|---|---|
+| F1 | The pip install first: quit the Claude app, `python -m pip uninstall dsx-translator`; then `dsxt-setup-2026.12.08.34.exe` from the release (SmartScreen: More info > Run anyway); all choices but the log-in bridge | finishes with no warning (or one that says why); Start > dsxt has its five shortcuts; `install.log` says the MCP server loads and tkinter works, and DSX-BSW's version |
+| F2 | A new PowerShell: `dsxt --version`, `where.exe dsxt`; Start > dsxt > dsxt bridge; `dsxt bridge status`; `dsxt instrument status --line` | .34, from C:\Program Files\dsxt\bin; the bridge in its own window; the line as before (the profile and results in ~\dsxt are the same) |
+| F3 | From the Mac: the Claude app with the entry from `connect.txt` (now just `dsxt-mcp`): "what is the microscope set to?" | the tools listed; the status line |
+| F4 | A C1 request with the go-ahead window: `{"c4": {"kind": "focus", "focus": {"method": "auto"}}}` | the Yes / No window opens at the PC (Tk from the installer's Python) |
+| F5 | The setup again, with the bridge running and a C7 request (3 captures) running | the request stops between steps and restores; the bridge's window closes (heartbeat stopped); the update finishes; start the bridge again |
+| F6 | Uninstall from Settings > Apps | the program, the Start menu and the PATH entry gone; ~\dsxt and ~\dsxt_runs kept |
+
 ## Phase 3, first group: series, calibration, measure (2026.12.08.33)
 
 Before: `git pull`, then `python -m pip install -e ".[mcp]"` (numpy is new: quit the chat app first), restart the bridge and the chat app; `dsxt bridge status` shows .33; Remote

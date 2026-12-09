@@ -20,29 +20,21 @@ and [planning.md](planning.md).
 | 2 | `image` and `focus`: the runner, the go-ahead, STOP, restore, the checker on the `.dsx` | **passed** at the instrument (TESTING C1-C11, 2026-12-08) |
 | 3 | First group, no new controls: `series` (drift and brightness over time), `calibration` (um per pixel from a stage micrometer), `measure` (distances and areas on a finished image, no instrument); dsxt's own image analysis | **built** (.33), on the simulator; at the instrument: TESTING E1-E6. `efi`, `move`, `panorama` wait for probe round 8 (R8.1-R8.4) |
 
-## Install (phase 1, by hand)
+## Install
 
-On the DSX PC (Windows, Python 3.10+; this PC has 3.14), from a clone of this repository:
+**The installer** (from .34, as phnt's): `dsxt-setup-<version>.exe` from the repository's *Releases* page, run by an
+administrator on the DSX PC. It installs dsxt for every account in `C:\Program Files\dsxt` with its own Python and
+every package (numpy, scipy, scikit-image, tifffile, Pillow, comtypes, the MCP SDK, Tk), puts `dsxt` and `dsxt-mcp` on
+the machine's PATH (SSH logins too), adds **Start > dsxt > dsxt bridge** (and, if ticked, the bridge at log-in), and
+writes `connect.txt`, the Claude app's entry. An update ends dsxt's processes first (a running request stops between
+steps and puts DSX-BSW's set-up back). Everything about it: [INSTALL.md](INSTALL.md).
 
-```
-python -m pip install -e ".[mcp]"        # numpy; comtypes on Windows
-dsxt status
-```
-
-If `dsxt` is not on the PATH (over SSH in particular), `python -m dsx_translator.cli` does the same. Anywhere else
-(development, the tests), with the simulator: `pip install -e ".[mcp,test]"`, `DSXT_MODE=sim dsxt bridge` in one
-terminal, `DSXT_MODE=sim dsxt instrument status --line` in another, `pytest`.
-
-## Updating (phase 1, by hand)
-
-The install is editable: the PC runs the code from the repository's folder. **Most updates: `git pull`, then
-restart what runs the old code**: the bridge (Ctrl+C, `dsxt bridge`) and the chat app's connector (quit and reopen
-the app, or turn the connector off and on): a running process keeps the code it started with.
-
-`pip install -e ".[mcp]"` again only when `pyproject.toml` changed (dependencies, commands; the release notes say
-so). Windows locks a running program's files: first quit the chat app, then end the MCP servers it left on the PC
-(a dropped SSH connection can leave one running): `Stop-Process -Name dsxt-mcp -Force -ErrorAction
-SilentlyContinue`. The installer (phase 6) will do this itself, as phnt's does.
+**From a clone** (development, or before the installer): `python -m pip install -e ".[mcp]"`, then `dsxt status`;
+updates are `git pull` and a restart of the bridge and the chat app's connector, and `pip install -e ".[mcp]"` again
+when `pyproject.toml` changed (quit the chat app first: Windows locks a running program's files). Uninstall it before
+using the installer (`python -m pip uninstall dsx-translator`). If `dsxt` is not on the PATH, `python -m
+dsx_translator.cli` does the same. Anywhere else, with the simulator: `pip install -e ".[mcp,test]"`, `DSXT_MODE=sim
+dsxt bridge` in one terminal, `DSXT_MODE=sim dsxt instrument status --line` in another, `pytest`.
 
 ## Use
 
@@ -127,6 +119,7 @@ capture are the fast part. Autofocus needs live on (its button is greyed with li
 | `profile.py` | Defaults from phase 0, `propose` from a discovery, `import` (reviewed), `set` |
 | `format.py`, `plan.py` | The study format (validation and description from one schema), estimates from measured timings |
 | `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line (a command table), the MCP server |
+| `winsetup.py`, `lifecycle.py`, `installer/` | The installer (NSIS, `build_installer.py`, `dsxt-end.ps1`, launchers; `.github/workflows/installer.yml` builds and tests it on every tag); its setup step; the request to end that the installer writes, read by the bridge, the MCP server, the windows and the runner |
 
 # Phase 0: discovery
 

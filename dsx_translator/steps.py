@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import analysis, bridge_client, config, dsximage, optics, profile, requests, verbs
+from . import analysis, bridge_client, lifecycle, config, dsximage, optics, profile, requests, verbs
 
 
 LATE_S = 600     # a verb slower than its allowance is still waited for: its undo must be known before restoring
@@ -102,6 +102,8 @@ class Run:
         c = requests.cancelled(self.f)
         if c:
             raise Stopped(c.get("by") or "cancel")
+        if lifecycle.exit_requested(self.t0):
+            raise Stopped("the dsxt installer (an update)")
 
     def progress(self, **kw) -> None:
         requests.set_state(self.f, **kw)

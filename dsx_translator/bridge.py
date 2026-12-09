@@ -270,6 +270,8 @@ def main_serve(sim: bool | None = None, folder: Path | None = None) -> int:
     print(f"dsxt bridge {__version__} ({b.b.mode}) serving {b.dir}")
     print(f"DSX-BSW: {hb['dsx'].get('why')}")
     print("Ctrl+C stops it.")
+    from . import lifecycle
+    lifecycle.watch_exit(on_exit=b._stop.set)            # the setup's request to end: the heartbeat says stopped
     try:
         b.serve()
     except KeyboardInterrupt:

@@ -1,0 +1,91 @@
+"""The installer's Python side: PATH edits, connect.txt, the setup's request to end, the installing marker, the
+build script's choices. The installer itself is tested on GitHub's Windows runner (.github/workflows/installer.yml)."""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from dsx_translator import api, lifecycle, requests, winsetup
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_path_add_and_remove():
+    new, changed = winsetup.path_add(r"C:\Windows;C:\Tools", r"C:\Program Files\dsxt\bin")
+    assert changed and new.endswith(r";C:\Program Files\dsxt\bin")
+    assert winsetup.path_add(new, r"C:\Program Files\dsxt\bin")[1] is False
+    if os.name == "nt":                                          # Windows paths: any case, a trailing backslash
+        assert winsetup.path_add(new, r"c:\program files\DSXT\bin\\")[1] is False
+    back, changed = winsetup.path_remove(new, r"C:\Program Files\dsxt\bin")
+    assert changed and back == r"C:\Windows;C:\Tools"
+    assert winsetup.path_remove(back, r"C:\x")[1] is False
+
+
+def test_connect_entry_and_file(tmp_path):
+    e = winsetup.connect_entry(True, Path("python.exe"))["mcpServers"]["dsxt"]
+    assert e["command"] == "ssh" and e["args"][-1] == "dsxt-mcp" and "BatchMode=yes" in e["args"]
+    assert "dsx_translator.mcp_server" in winsetup.connect_entry(False, Path("p/python.exe"))["mcpServers"]["dsxt"]["args"][-1]
+    log = winsetup.Log(None)
+    p = winsetup.write_connect(tmp_path, Path("python.exe"), True, log)
+    assert '"dsxt-mcp"' in p.read_text() and not log.warnings
+
+
+def test_check_finds_every_package():
+    assert winsetup.check(winsetup.Log(None))
+
+
+def test_exit_request(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    assert not lifecycle.exit_requested(time.time())
+    lifecycle.exit_file().write_text("1")
+    assert lifecycle.exit_requested(time.time() - 5)
+    assert not lifecycle.exit_requested(time.time() + 60)        # a process started after the request: not it
+
+
+def test_a_runner_stops_on_the_exit_request(sim_bridge, tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    r = api.run_studies({"a": {"kind": "image", "acquire": {"count": 3}}}, wait_s=0, inline=False)
+    lifecycle.exit_file().write_text("1")
+    os.utime(lifecycle.exit_file(), (time.time() + 1, time.time() + 1))
+    st = api.study_status(r["request"], wait_s=60)
+    assert st["state"] in ("stopped", "finished"), st
+    if st["state"] == "stopped":
+        assert "installer" in (requests.state(requests.find(r["request"])).get("stopped_from") or "")
+
+
+def test_a_dsxt_started_while_installing_ends_at_once(tmp_path):
+    """The marker sits in the install folder, the parent of the Python's folder (sys.prefix)."""
+    py = tmp_path / "python"
+    py.mkdir()
+    (tmp_path / "dsxt-installing").write_text("x")
+    code = f"import sys; sys.prefix = {str(py)!r}; sys.path.insert(0, {str(ROOT)!r}); import dsx_translator"
+    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert p.returncode == 75 and "being updated" in p.stderr
+    os.utime(tmp_path / "dsxt-installing", (time.time() - 1000, time.time() - 1000))     # a setup that died
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_build_script_choices(monkeypatch):
+    sys.path.insert(0, str(ROOT / "installer"))
+    import build_installer as b
+    assert b.version() == __import__("dsx_translator").__version__
+    assert b.python_version("3.14.10") == "3.14.10"
+    if os.name != "nt":
+        assert b.python_version(None) == b.DEFAULT_PYTHON
+    assert {"INSTALL.md", "README.md"} <= set(b.DOCS) and all((ROOT / d).exists() for d in b.DOCS)
+    assert (ROOT / "examples" / "studies.json").exists() and json.loads((ROOT / "examples" / "studies.json").read_text())
+
+
+def test_examples_validate():
+    v = api.validate(json.loads((ROOT / "examples" / "studies.json").read_text()))
+    assert all(r["ok"] for r in v["studies"].values()), v
+
+
+@pytest.mark.parametrize("name", ["dsxt.nsi", "dsxt-end.ps1", "bin/dsxt.cmd", "bin/dsxt-mcp.cmd", "bin/dsxt-shell.ps1"])
+def test_installer_files_name_dsxt_only(name):
+    text = (ROOT / "installer" / name).read_text(encoding="utf-8")
+    assert "-m phenom_translator" not in text and "phnt.cmd" not in text and "PyPhenom" not in text

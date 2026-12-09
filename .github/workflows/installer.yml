@@ -1,0 +1,182 @@
+# Builds the Windows installer (dist/dsxt-setup-<version>.exe) for every version tag, tests it by installing it
+# silently on a clean Windows runner and running it on the simulator (no DSX-BSW there), and attaches it to the tag's
+# GitHub release. Also runs by hand (Actions > installer > Run workflow): the installer is then kept as an artifact.
+# Modelled on phnt's (phenom_translator/.github/workflows/installer.yml).
+name: installer
+
+on:
+  push:
+    tags: ["20*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"          # the embeddable Python is this one's version; Tk is copied from it
+
+      - name: NSIS
+        shell: pwsh
+        run: |
+          function Find-MakeNsis {
+            $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            foreach ($p in @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "${env:ProgramFiles}\NSIS\makensis.exe", "C:\nsis\nsis-3.10\makensis.exe")) {
+              if (Test-Path $p) { return $p }
+            }
+            return $null
+          }
+          if (-not (Find-MakeNsis)) {
+            Write-Host "Installing NSIS via winget..."
+            winget install --id NSIS.NSIS -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          }
+          if (-not (Find-MakeNsis)) {
+            Write-Host "winget did not provide makensis; downloading NSIS 3.10 portable zip..."
+            $zip = "$env:TEMP\nsis-3.10.zip"
+            for ($i = 1; $i -le 3; $i++) {
+              try {
+                Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.10/nsis-3.10.zip" -OutFile $zip -TimeoutSec 60
+                if ((Get-Item $zip).Length -gt 1000000) { break }
+              } catch {
+                Write-Host "Download attempt $i failed: $_"
+                Start-Sleep -Seconds 5
+              }
+            }
+            if (Test-Path $zip) {
+              Expand-Archive -Path $zip -DestinationPath "C:\nsis" -Force
+              "C:\nsis\nsis-3.10" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+          if (-not (Find-MakeNsis)) {
+            Write-Host "Falling back to Chocolatey..."
+            choco install nsis -y --no-progress
+          }
+          $mk = Find-MakeNsis
+          if (-not $mk) { throw "makensis.exe not found after winget, direct zip, and choco" }
+          Write-Host "Using makensis: $mk"
+          & $mk /VERSION
+
+      - name: The tests (simulator)
+        run: |
+          python -m pip install -e ".[mcp,test]"
+          python -m pytest -q -p no:cacheprovider tests
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $mk = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $mk) { foreach ($p in @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "${env:ProgramFiles}\NSIS\makensis.exe", "C:\nsis\nsis-3.10\makensis.exe")) { if (Test-Path $p) { $mk = $p; break } } }
+          python installer/build_installer.py --makensis $mk
+          if ($LASTEXITCODE -ne 0) { throw "the installer did not build" }
+
+      - name: Install for every account, silently, and test on the simulator
+        shell: pwsh
+        run: |
+          python -m pip uninstall -y dsx-translator      # the commands below must be the installed ones
+          $exe = Get-ChildItem dist\dsxt-setup-*.exe | Select-Object -First 1
+          $p = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
+          $dir = "$env:ProgramFiles\dsxt"
+          $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\dsxt"
+          if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" }
+          # 2: installed with warnings; anything else but 0 fails
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 2) { throw "installer exit code $($p.ExitCode)" }
+          if (-not (Select-String -Path "$dir\install.log" -Pattern "the MCP server loads" -Quiet)) { throw "the MCP server did not load" }
+          if (-not (Select-String -Path "$dir\install.log" -Pattern "tkinter .*windows at the PC can open" -Quiet)) { throw "no tkinter in the installed Python" }
+          # per machine: HKLM, every account's Start menu, the uninstaller for administrators only, the machine PATH
+          if (-not (Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\dsxt")) { throw "no HKLM uninstall entry" }
+          foreach ($l in @("dsxt bridge", "dsxt PowerShell", "dsxt guides", "Connect from another computer (SSH)", "Uninstall dsxt")) {
+            if (-not (Test-Path "$menu\$l.lnk")) { throw "no Start menu shortcut '$l' for every account" }
+          }
+          $acl = (icacls "$menu\Uninstall dsxt.lnk") -join "`n"
+          if ($acl -match "BUILTIN\\Users") { $acl; throw "'Uninstall dsxt' is visible to Users" }
+          if (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\dsxt bridge.lnk") { throw "the bridge at log-in is on by default" }
+          $mp = [Environment]::GetEnvironmentVariable("Path", "Machine")
+          if (-not ($mp -split ";" | Where-Object { $_ -ieq "$dir\bin" })) { throw "dsxt's bin is not on the machine PATH" }
+          if (-not (Select-String -Path "$dir\connect.txt" -Pattern '"dsxt-mcp"' -Quiet)) { throw "connect.txt does not give dsxt-mcp" }
+          if (-not (Test-Path "$dir\docs\INSTALL.html")) { throw "docs\INSTALL.html missing" }
+          # the commands, from the install folder (this step's PATH predates the install)
+          & "$dir\bin\dsxt.cmd" --version
+          if ($LASTEXITCODE -ne 0) { throw "dsxt --version failed" }
+          & "$dir\python\python.exe" -m dsx_translator.winsetup check
+          if ($LASTEXITCODE -ne 0) { throw "winsetup check failed" }
+          & "$dir\python\python.exe" -c "import tkinter; r = tkinter.Tk(); print('tk', tkinter.TkVersion); r.destroy()"
+          if ($LASTEXITCODE -ne 0) { throw "tkinter does not work in the bundled Python" }
+          # the simulator: a bridge, a status, the examples, a request through the detached runner
+          $env:DSXT_MODE = "sim"
+          $env:DSXT_HOME = "$env:RUNNER_TEMP\dsxt"
+          $env:DSXT_OUT = "$env:RUNNER_TEMP\dsxt_runs"
+          $bridge = Start-Process "$dir\python\python.exe" -ArgumentList "-m", "dsx_translator.cli", "bridge", "--sim" -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\bridge.out" -RedirectStandardError "$env:RUNNER_TEMP\bridge.err"
+          Start-Sleep -Seconds 5
+          & "$dir\bin\dsxt.cmd" instrument status | Out-File -Encoding utf8 status.json
+          $s = Get-Content status.json -Raw | ConvertFrom-Json
+          if (-not $s.summary.can_image) { Get-Content status.json; Get-Content "$env:RUNNER_TEMP\bridge.*"; throw "instrument status on the simulator failed" }
+          & "$dir\bin\dsxt.cmd" validate "$dir\examples\studies.json" | Out-File -Encoding utf8 validate.json
+          if ($LASTEXITCODE -ne 0) { Get-Content validate.json; throw "the examples do not validate" }
+          '{"a": {"kind": "image", "setup": {"zoom": 2.5, "method": "BF"}, "images": true}, "s": {"kind": "series", "series": {"count": 2}}}' | Out-File -Encoding ascii studies.json
+          $r = & "$dir\bin\dsxt.cmd" run studies.json | Out-String | ConvertFrom-Json
+          if (-not $r.ok) { $r | ConvertTo-Json -Depth 6; throw "run refused" }
+          $final = @("finished", "failed", "stopped", "refused")
+          for ($i = 0; $i -lt 120; $i++) {
+            $st = & "$dir\bin\dsxt.cmd" study-status $r.request | Out-String | ConvertFrom-Json
+            if ($final -contains $st.state) { break }
+            Start-Sleep -Seconds 1
+          }
+          if ($st.state -ne "finished" -or -not $st.results.a.reliable -or -not $st.results.s.reliable) {
+            $st | ConvertTo-Json -Depth 8; throw "the request on the simulator did not finish reliably"
+          }
+          if (-not (Get-ChildItem "$($r.folder)\a\*.png" -ErrorAction SilentlyContinue)) { throw "no PNG preview" }
+          # an update over a running bridge: the installer asks it to end (dsxt-exit), its heartbeat says stopped
+          $p2 = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
+          if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" -Tail 5 }
+          if ($p2.ExitCode -ne 0 -and $p2.ExitCode -ne 2) { throw "the update over a running bridge failed ($($p2.ExitCode))" }
+          $bridge.Refresh()
+          if (-not $bridge.HasExited) { throw "the installer did not end the bridge" }
+          $hb = Get-Content "$env:DSXT_OUT\sim_bridge\heartbeat.json" -Raw | ConvertFrom-Json
+          if ($hb.state -ne "stopped") { $hb | ConvertTo-Json; throw "the bridge did not stop by itself (state $($hb.state))" }
+          if (Test-Path "$dir\dsxt-installing") { throw "dsxt-installing left behind" }
+          & "$dir\bin\dsxt.cmd" --version
+
+      - name: Uninstall, and check what is removed and what is kept
+        shell: pwsh
+        run: |
+          $dir = "$env:ProgramFiles\dsxt"
+          $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait -PassThru
+          Remove-Item "$dir\uninstall.exe" -ErrorAction SilentlyContinue
+          $bad = @()
+          if (Test-Path "$dir\python") { $bad += "program files left" }
+          if (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\dsxt") { $bad += "Start menu left" }
+          if (Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\dsxt") { $bad += "HKLM uninstall entry left" }
+          $mp = [Environment]::GetEnvironmentVariable("Path", "Machine")
+          if ($mp -split ";" | Where-Object { $_ -ieq "$dir\bin" }) { $bad += "machine PATH entry left" }
+          if (-not (Test-Path "$env:RUNNER_TEMP\dsxt_runs")) { $bad += "the results were removed" }
+          if ($bad) { throw ($bad -join "; ") }
+          Write-Host "uninstall: everything removed, the results kept"
+          exit 0
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: dsxt-setup
+          path: dist/dsxt-setup-*
+          if-no-files-found: ignore
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title $tag --notes "Windows installer: dsxt-setup-$tag.exe (INSTALL.md, 'The installer')."
+          }
+          gh release upload $tag (Get-ChildItem dist\dsxt-setup-*).FullName --clobber

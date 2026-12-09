@@ -156,6 +156,8 @@ def main(argv=None) -> None:
     ap.add_argument("--http", type=int, help="serve Streamable HTTP on this port instead of stdio")
     ap.add_argument("--host", default="127.0.0.1")
     a = ap.parse_args(argv)
+    from . import lifecycle
+    lifecycle.watch_exit()                      # the setup's request to end (it may not see this process)
     if a.http:
         server.settings.host, server.settings.port = a.host, a.http
         server.run(transport="streamable-http")
