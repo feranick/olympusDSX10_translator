@@ -263,10 +263,12 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
         return {"ok": False, "started": False, "errors": [f"the instrument is busy with request "
                                                           f"{held.get('request')}: wait, or cancel it"]}
     policy = _facility().policy_for_request() if fr["mode"] == "user" else None
-    f = requests.create(studies, v["order"], by, policy=policy, access=fr["mode"])
     from lab_translator import sessions
     s = sessions.active()
-    if s is not None and not s.ended:
+    s = s if s is not None and not s.ended else None
+    f = requests.create(studies, v["order"], by, policy=policy, access=fr["mode"],
+                        session={"id": s.id, "started_at": s.started, "user": s.user} if s else None)
+    if s is not None:
         s.note_request(f.name[4:])
     if inline:      # tests and the simulator: the runner in a thread of this process
         threading.Thread(target=runner.run, args=(f,), daemon=True).start()

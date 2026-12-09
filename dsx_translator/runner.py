@@ -78,8 +78,13 @@ def live_for_reads(run: Run) -> None:
         run.progress(live_off="live off until the first capture, back on at the end (faster reads)")
 
 
+def _session_window() -> bool:
+    from .facility import session_window_open
+    return session_window_open()
+
+
 def stop_window(run: Run) -> None:
-    if run.prof["operator"].get("window"):
+    if run.prof["operator"].get("window") and not _session_window():     # the session's window has STOP
         try:
             run.call("show_window", {"kind": "stop", "folder": str(run.f)})
         except Exception:  # noqa: BLE001  (STOP stays in the chat and in dsxt cancel)
@@ -93,7 +98,9 @@ def go_ahead(run: Run) -> None:
     op = run.prof["operator"]
     text = goahead.question_text(names, run.found, getattr(run, "objective", None),
                                  goahead.what_moves(run.studies, names))
-    show = (lambda f: run.call("show_window", {"kind": "ask", "folder": str(f)})) if op.get("window") else None
+    show = ((lambda f: {"shown": False, "why": "the session window asks (Yes / No)"} if _session_window()
+             else run.call("show_window", {"kind": "ask", "folder": str(f)}))
+            if op.get("window") else None)          # a facility session's window asks it itself (Yes / No)
     run.progress(state="awaiting_confirmation")
     run.go_ahead = goahead.ask(run.f, text, wait_s=float(op.get("answer_wait_min", 10)) * 60, show_window=show)
     run.progress(state="running", go_ahead=run.go_ahead)
@@ -176,6 +183,12 @@ def release(run: Run) -> None:
 FINAL_STEPS = [restore, release]
 
 
+def saved_images(res: dict) -> int:
+    """The images a study saved: its captures that wrote a file (a stopped study never reads its files: L8,
+    2026-12-09, a series stopped after one image counted 0), or its files (efi)."""
+    return max(sum(1 for c in res.get("captures") or [] if c.get("file")), len(res.get("files") or []))
+
+
 def usage(run: Run, outcome: str) -> None:
     """The facility's usage line (labt; nothing without a facility folder; a failure never stops a request)."""
     try:
@@ -185,8 +198,8 @@ def usage(run: Run, outcome: str) -> None:
         req = {**run.req, "studies": run.studies,
                "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(run.req.get("created") or time.time()))}
         FAC.record_usage(FAC.request_usage(run.f, req, outcome, acquisition_s=time.time() - run.t0,
-                                           images=sum(len(requests.result(run.f, n).get("files") or [])
-                                                      for n in run.order)))
+                                           images=sum(saved_images(requests.result(run.f, n)) for n in run.order),
+                                           **({"session": run.req["session"]["id"]} if run.req.get("session") else {})))
     except Exception:  # noqa: BLE001 - a record only
         pass
 

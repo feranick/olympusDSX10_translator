@@ -206,9 +206,11 @@ def _window(s: Session, minimized: bool, close_after: float | None, until_free: 
     def end():
         if ending["t0"]:
             return
-        if state["request"] and not messagebox.askyesno(
-                "dsxt session", f"Request {state['request']['request']} is running. Stop it and end the session? "
-                "DSX-BSW is put back first."):
+        ask = (f"Request {state['request']['request']} is running. Stop it now? DSX-BSW is put back first, then "
+               "this window closes." if until_free else
+               f"Request {state['request']['request']} is running. Stop it and end the session? DSX-BSW is put "
+               "back first.") if state["request"] else ""
+        if state["request"] and not messagebox.askyesno("dsxt session", ask):
             return
         ending["t0"] = time.time()
         if state["request"] or bridge.request_running():
@@ -220,7 +222,8 @@ def _window(s: Session, minimized: bool, close_after: float | None, until_free: 
     stop_btn = tk.Button(bar, text="STOP the request", fg="white", bg="#b00020", activebackground="#d0002a",
                          font=("Segoe UI", 10, "bold"), command=stop_request, state="disabled")
     stop_btn.pack(side="left")
-    tk.Button(bar, text="End session", command=end, font=("Segoe UI", 10)).pack(side="right")
+    if not until_free:      # after a facility session's end there is no session to end: STOP is the one control
+        tk.Button(bar, text="End session", command=end, font=("Segoe UI", 10)).pack(side="right")
     on_top = tk.BooleanVar(value=s.on_top())
 
     def apply_on_top():

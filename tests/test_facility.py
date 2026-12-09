@@ -143,6 +143,7 @@ def test_a_session_serves_dsxts_tools_with_the_users_limits(fac, sim_bridge, mon
             "studies": {"a": {"kind": "image"}}, "wait_s": 1}}, token=tok)["result"]
         req = json.loads(call["content"][0]["text"])["request"]
         assert s.requests == 1 and s.request == req
+        assert requests.request(requests.find(req))["session"]["id"] == s.id      # the request names its session
     finally:
         s.end("test over")
         s.close(wait=False)
@@ -170,3 +171,37 @@ def test_the_session_windows_dsxt_part(fac, sim_bridge):
     p.answer(r["request"], False)
     assert goahead.pending(f) is None
     assert _finished(r["request"])["state"] in ("finished", "stopped", "refused")
+
+
+def test_no_dsxt_windows_beside_a_session_window(fac, sim_bridge, monkeypatch):
+    """2026-12-09 (L7): the small STOP window was pressed for End session. While a session window is open it alone
+    shows STOP and asks the go-ahead."""
+    import threading
+    from dsx_translator import goahead
+    me = {"id": "s1", "user": current_user(), "pid": os.getpid(), "started_at": time.time(), "until": "23:59"}
+    fac.live_dir().mkdir(exist_ok=True)
+    (fac.live_dir() / "session.json").write_text(json.dumps(me))
+    assert dfac.session_window_open()
+    r = api.run_studies({"f": {"kind": "focus", "focus": {"method": "auto"}}}, wait_s=0, inline=True)
+    assert r["ok"], r
+    f = requests.find(r["request"])
+
+    def answer():
+        for _ in range(300):
+            q = goahead.pending(f)
+            if q:
+                goahead.answer(f, q["id"], "no", "the session window at the PC")
+                return
+            time.sleep(0.05)
+    threading.Thread(target=answer, daemon=True).start()
+    st = _finished(r["request"])
+    assert st["go_ahead"]["window"] == {"shown": False, "why": "the session window asks (Yes / No)"}
+    log = (sim_bridge.dir / "bridge.log").read_text()
+    assert "show_window" not in log and "autofocus" not in log         # no window; "no": nothing moved
+
+
+def test_usage_counts_the_images_saved():
+    from dsx_translator.runner import saved_images
+    assert saved_images({"captures": [{"file": "a.dsx"}, {"t_s": 20}], "files": []}) == 1     # stopped after one
+    assert saved_images({"files": [{}, {}]}) == 2                                              # efi: its files
+    assert saved_images({}) == 0

@@ -42,7 +42,8 @@ def find(request: str) -> Path | None:
     return None
 
 
-def create(studies: dict, order: list[str], by: str, policy: dict | None = None, access: str = "single") -> Path:
+def create(studies: dict, order: list[str], by: str, policy: dict | None = None, access: str = "single",
+           session: dict | None = None) -> Path:
     """policy: a facility user's limits, kept for the whole run (labt: a lowered limit applies from the next
     request)."""
     from lab_translator.facility import current_user
@@ -52,7 +53,8 @@ def create(studies: dict, order: list[str], by: str, policy: dict | None = None,
     store.write_json(f / "request.json", {"id": req_id, "by": by, "user": current_user(),
                                           "host": socket.gethostname(), "created": time.time(),
                                           "dsxt": __version__, "mode": config.mode(), "order": order,
-                                          "access": access, **({"policy": policy} if policy else {})})
+                                          "access": access, **({"policy": policy} if policy else {}),
+                                          **({"session": session} if session else {})})
     store.write_json(f / "studies.json", studies)
     store.write_json(f / "state.json", {"state": "queued", "updated": time.time()})
     for name in order:

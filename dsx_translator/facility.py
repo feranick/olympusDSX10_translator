@@ -112,6 +112,17 @@ def active() -> bool:
     return FAC.active()
 
 
+def session_window_open() -> bool:
+    """A facility session's window is open on this PC (its process alive): it shows the request with STOP and the
+    go-ahead's Yes / No, so dsxt opens no windows of its own beside it (2026-12-09, L7: a person pressed the small
+    STOP window when they meant End session)."""
+    from lab_translator.sessions import Files
+    try:
+        return FAC.active() and Files(FAC).current() is not None
+    except Exception:  # noqa: BLE001 - in doubt, dsxt's own windows
+        return False
+
+
 def other_session() -> dict | None:
     """Another account's live session on this PC (admin requests are refused while one runs)."""
     from lab_translator.facility import norm
