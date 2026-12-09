@@ -124,7 +124,7 @@ dsxt turned Auto save on, and the image study found no 2D capture button (DSX-BS
 | G3 | After G1 | DSX-BSW back in 2D; its 3D settings (mode, preset, base, range, tab) as you noted them (`restored`: 3D settings ok) |
 | G4 | `{"g4": {"kind": "efi", "efi": {"range_um": 200, "mode": "fast"}}}` at x1.0 | refused before Z moves: "1 step(s) at a pitch of ~483 um: DSX-BSW needs 2 or more"; no DSX-BSW message |
 | G5 | `dsxt profile set limits.z_travel_um 400`; G1 with `"around": "current"`, range 600 | refused at validation (600 um from the focus); set it back to 3000 |
-| G6 | G1 followed by `{"i": {"kind": "image"}}` in one request | the image is taken in 2D (a 2D file, no HEIGHT page) |
+| G6 (.11: set_3d refused, "center" greyed with the base list closed; fixed in .12) | G1 followed by `{"i": {"kind": "image"}}` in one request | the image is taken in 2D (a 2D file, no HEIGHT page) |
 
 ## Phase 3, first group: series, calibration, measure (2026.12.08.33)
 

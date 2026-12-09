@@ -19,3 +19,16 @@ def test_one_pair_stays_as_it_was(tmp_path):
     f.write_bytes(b"II*\x00<?xml version='1.0'?><I><StagePositionX>1000</StagePositionX></I>\x00")
     c = dsximage.conditions(f)
     assert c["stage_x_um"] == 1.0 and "stage_x_um_first" not in c
+
+
+def test_a_2d_file_with_the_3d_panels_settings_is_not_3d(tmp_path):
+    """G6 (2026-12-09): a 2D image carried ZSliceTotal and the Z range of the 3D panel's last settings."""
+    from dsx_translator import api
+    p = tmp_path / "i.dsx"
+    dsximage.write_test(p, {"ZSliceTotal": 3, "ZStartPosition": 40224.0})
+    s = api._file_summary({"file": str(p), "conditions": {"ZSliceTotal": 3.0, "ZStartPosition": 40224.0}})
+    assert "ZSliceTotal" not in s["conditions"]
+    h = tmp_path / "h.dsx"
+    import numpy as np
+    dsximage.write_test(h, {"ZSliceTotal": 5}, heights=np.zeros((8, 8), dtype=np.uint16))
+    assert dsximage.is_3d(h) and not dsximage.is_3d(p)

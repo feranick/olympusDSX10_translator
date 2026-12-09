@@ -125,6 +125,16 @@ def height_page(tf: tifffile.TiffFile):
     return next((pg for pg in tf.pages if (pg.description or "").strip() == "HEIGHT"), None)
 
 
+def is_3d(path: Path) -> bool:
+    """The file has a height map (a 3D scan's). A 2D file also carries the 3D panel's last settings (ZSliceTotal,
+    ZStartPosition... G6, 2026-12-09): they do not make it 3D."""
+    try:
+        with tifffile.TiffFile(Path(path)) as tf:
+            return height_page(tf) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def height(path: Path, um_per_count: float) -> np.ndarray | None:
     """The height map in um above the scan's start (counts x HeightDataPerPixelZ), or None in a 2D file."""
     with tifffile.TiffFile(Path(path)) as tf:

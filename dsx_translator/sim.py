@@ -75,6 +75,7 @@ class Model:
     preset3d: str = "medium"
     range3d: float = 1000.0
     base3d: str = "current"
+    combo3d_open: bool = False
     built3d: set = field(default_factory=set)     # the 3D pane and the Range tab: built when first shown
     late_name: tuple | None = None     # G6: (looks left, the stored name) DSX-BSW writes back after Auto save is on
 
@@ -177,7 +178,8 @@ class SimBackend:
         self._add(rt, "Text", "lblAcqUnitLower", "μm")
         self._add(rt, "Text", "lblAreaEnd", "End")
         self._add(rt, "Text", "lblAreaTop", "Start")
-        combo = self._add(rt, "ComboBox", "", "", patterns=["ExpandCollapse"])
+        combo = self._add(rt, "ComboBox", "", "", expand="collapsed", patterns=["ExpandCollapse"])
+        self.combo3d = combo
         self._add(combo, "ListItem", "lblCombItemCurrentPos", "Set at current pos.", patterns=["SelectionItem"])
         self._add(combo, "ListItem", "lblCombItemCenterBase", "Set at center pos.", patterns=["SelectionItem"])
 
@@ -250,6 +252,10 @@ class SimBackend:
                            (self.BASE3D, self.m.base3d)):
             for aid, v in table.items():
                 self._set(aid, selected=v == cur)
+        # G3/G6 (2026-12-09): with the base list closed, the item not selected is greyed
+        for aid, v in self.BASE3D.items():
+            self._set(aid, enabled=self.m.combo3d_open or v == self.m.base3d)
+        self.tree[self.combo3d]["expand"] = "expanded" if self.m.combo3d_open else "collapsed"
         self.tree[self.range_edit]["value"] = self.m.pending.get("__range3d", f"{self.m.range3d:g}")
         start, end = self.span3d()
         pitch = self.pitch3d()
@@ -468,6 +474,7 @@ class SimBackend:
             self.m.preset3d = self.PRESET3D[a]
         elif a in self.BASE3D:
             self.m.base3d = self.BASE3D[a]
+            self.m.combo3d_open = False                    # a list closes on its selection
 
     def _tick(self) -> None:
         """One look at DSX-BSW: the method's own light controls show after a few; the stored Auto save name comes
@@ -504,11 +511,17 @@ class SimBackend:
         self.m.focused = r["i"]
 
     def _op_expand(self, r, v):
+        if r["i"] == self.combo3d:
+            self.m.combo3d_open = True
+            return
         a = r["automation_id"]
         self.m.expanded.add(a)
         self.m.built.add(PANELS[a])
 
     def _op_collapse(self, r, v):
+        if r["i"] == self.combo3d:
+            self.m.combo3d_open = False
+            return
         self.m.expanded.discard(r["automation_id"])
 
     def _op_invoke(self, r, v):

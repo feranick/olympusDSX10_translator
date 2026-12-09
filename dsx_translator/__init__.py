@@ -2,7 +2,7 @@
 
 See README.md and planning.md. The version is set here only.
 """
-__version__ = "2026.12.09.11"
+__version__ = "2026.12.09.12"
 PHASE = 3
 PROTOCOL = 1  # the bridge's file protocol (cmd_/res_/heartbeat): both sides check it
 

@@ -689,6 +689,39 @@ def _range_value(ctx: Ctx, um: float, timeout: float = 10) -> bool:
     return True
 
 
+def _select_in_list(ctx: Ctx, aid: str, timeout: float = 5) -> bool:
+    """An item of the Range tab's base list (current / center) selected. With the list closed, DSX-BSW greys the
+    item not selected (G3/G6, 2026-12-09: "lblCombItemCenterBase: 0 matching controls enabled" with "current"
+    selected; G1 had passed with "center" already selected): the list is opened, the item selected once enabled,
+    the list closed. False when it already was."""
+    hits = C.find(ctx.recs, aid=aid, on_screen=False)
+    if len(hits) != 1:
+        raise C.ControlError(f"{aid}: {len(hits)} in the tree; exactly one is needed")
+    i = hits[0]
+    if ctx.recs[i].get("selected"):
+        return False
+    if not ctx.recs[i].get("enabled"):
+        combo = C.range_combo(ctx.recs)
+        if combo is None:
+            raise C.ControlError(f"{aid} is greyed and the 3D base list was not found to open it")
+        ctx.act(combo, "expand")
+        if not ctx.wait_one(i, lambda r: bool(r.get("enabled")), timeout):
+            try:
+                ctx.act(combo, "collapse")
+            except Exception:  # noqa: BLE001
+                pass
+            raise C.ControlError(f"'{ctx.recs[i].get('name') or aid}' stays greyed in DSX-BSW's 3D base list even "
+                                 "with the list open: DSX-BSW does not allow it now (try around: current)")
+        changed = _select(ctx, i, timeout)
+        try:
+            if (ctx.refresh(combo).get("expand") or "") == "expanded":
+                ctx.act(combo, "collapse")
+        except Exception:  # noqa: BLE001 - a list that closed by itself on the selection
+            pass
+        return changed
+    return _select(ctx, i, timeout)
+
+
 def _manual_range(ctx: Ctx, um: float) -> bool:
     """Manual selected (the box is its value), then the range typed."""
     i = C.range_box(ctx.recs)
@@ -712,7 +745,7 @@ def apply_3d(ctx: Ctx, a: dict) -> tuple[list[str], dict]:
              # the box is DSX-BSW's Manual range: typed under Manual, kept when another preset is chosen after
              ("range", lambda: a.get("range_um") is not None and _manual_range(ctx, float(a["range_um"]))),
              ("preset", lambda: a.get("preset") and _select(ctx, _aid(ctx, C.PRESET_3D[a["preset"]]))),
-             ("base", lambda: a.get("base") and _select(ctx, _aid(ctx, C.BASE_3D[a["base"]]))),
+             ("base", lambda: a.get("base") and _select_in_list(ctx, C.BASE_3D[a["base"]])),
              ("tab", lambda: a.get("tab") not in (None, "range") and _select(ctx, _aid(ctx, C.TAB_3D[a["tab"]])))]
     for what, fn in steps:
         if fn():
