@@ -15,7 +15,6 @@ import sys
 import time
 
 from . import __version__
-from .dsxfile import bgra_to_rgb, write_png
 
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
@@ -225,7 +224,8 @@ def screenshot(rect, path, hwnd=None):
         buf = ctypes.create_string_buffer(w * h * 4)
         if not g32.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bmi), 0):
             return False
-        write_png(path, w, h, bgra_to_rgb(buf.raw, w, h))
+        from PIL import Image
+        Image.frombuffer("RGB", (w, h), buf.raw, "raw", "BGRX", 0, 1).save(path)
         return True
     finally:
         g32.SelectObject(mdc, old)

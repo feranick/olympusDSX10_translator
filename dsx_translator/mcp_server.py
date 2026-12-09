@@ -1,6 +1,6 @@
 """mcp_server.py: the MCP server: lets LLM-based tools run an Olympus DSX1000's studies.
 
-Tools (JSON), phase 2:
+Tools (JSON), phase 3:
   study_format      the study format, this instrument's choices and limits, dsxt's status. Read it first.
   validate_studies  static checks of {name: study} with time estimates (fix every error)
   run_studies       validate and start a request (its own process); returns within ~40 s
@@ -33,9 +33,14 @@ except ImportError:  # 1.x
 
 INSTRUCTIONS = """dsxt (olympusDSX10_translator) runs studies on an Olympus / Evident DSX1000 digital microscope
 (DSX10-UZH) through DSX-BSW's user interface, by way of the dsxt bridge in the desktop session at the instrument PC.
-Phase 2: `image` (a 2D image at the current spot: zoom, method, brightness, exposure set as asked, optionally
-DSX-BSW's autofocus first; the .dsx with its own record of the conditions, and a PNG) and `focus` (DSX-BSW's
-autofocus). The stage is never moved in XY. Other kinds validate but cannot run yet: say so if asked.
+Kinds that run: `image` (a 2D image at the current spot: zoom, method, brightness, exposure set as asked, optionally
+DSX-BSW's autofocus first; the .dsx with its own record of the conditions, and a PNG); `focus` (DSX-BSW's
+autofocus); `series` (images at the spot over time: each one's drift from the first in um and its brightness);
+`calibration` (um per pixel at each zoom position from a stage micrometer's lines, against the file's own pixel
+size and the profile's table: a finding, nothing is changed); `measure` (distances or an area on a finished
+request's image from points you give as fractions of the image; no instrument). The stage is never moved in XY.
+`efi`, `move` and `panorama` validate but cannot run yet (study_format says what they wait for): say so if asked.
+For `measure`, look at the image (get_image) to place the points; say they are your placement.
 
 Only these tools reach the instrument. Never use scripts, shell commands, UI automation or DSX-BSW's files
 yourself: they bypass dsxt's checks and the operator. If no tool does it, say so; do not look for a way.

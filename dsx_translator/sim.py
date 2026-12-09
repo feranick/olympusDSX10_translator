@@ -16,15 +16,19 @@ restart (a new process: settings back to DSX-BSW's own, panels not built), af_fa
 """
 from __future__ import annotations
 
+
 import copy
 import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
+
 from . import dsximage, optics
 
 VERSION = "1.2.5.46"
+IMAGE_PX = 1200             # a capture's size, as DSX-BSW's (1200 x 1200 RGB)
 TREE = Path(__file__).with_name("sim_tree.json")
 SUFFIX = {"BF": "UprightHighMagBFCoaxial", "OBQ": "UprightHighMagPBFCoaxial", "DF": "UprightHighMagDF",
           "MIX": "UprightHighMagMIXCoaxial", "DIC": "UprightHighMagDICCoaxial", "PO": "UprightHighMagPOCoaxial"}
@@ -33,6 +37,11 @@ RADIO = {"rbtnMicroscopyBf": "BF", "rbtnMicroscopyPbf": "OBQ", "rbtnMicroscopyDf
 XML_METHOD = {"BF": "BF", "DF": "DF", "MIX": "BFDF", "OBQ": "PBF", "DIC": "DIC", "PO": "PO"}   # as the files say
 PANELS = {"expPhotographySettingPage": "page", "expAutoSavePage": "autosave", "expImageTransfer": "transfer",
           "expSaveAsDialog": "saveas"}
+
+
+def texture(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """A sample with features in both directions (for drift in a series)."""
+    return 45 * np.sin(2 * np.pi * x / 37) * np.cos(2 * np.pi * y / 23) + 25 * np.sin(2 * np.pi * (x + 2 * y) / 53)
 
 
 @dataclass
@@ -402,8 +411,20 @@ class SimBackend:
         self.m.live = True          # 2026-12-08: DSX-BSW turns live on for a capture
         self.m.just_captured = True
         path = Path(self.m.folder) / f"{self.m.name}_{self.m.counter:04d}.dsx"
-        dsximage.write_test(path, fields, level=int(self.faults.get("level") or 128))
+        dsximage.write_test(path, fields, w=IMAGE_PX, h=IMAGE_PX, level=int(self.faults.get("level") or 128),
+                            pattern=self._scene(view / optics.PIXELS_KEPT))
         self.m.counter += 1
+
+    def _scene(self, pixel_um: float):
+        """What the camera sees (faults): "grating" = a micrometer's pitch in um, lines across x; "drift" = [dx, dy]
+        um the view moves per capture, over a textured sample; otherwise the ramp."""
+        if self.faults.get("grating"):
+            period = float(self.faults["grating"]) / pixel_um
+            return lambda x, y: np.where((x % period) < period / 4, 60, -40)
+        if self.faults.get("drift"):
+            dx, dy = (v * self.m.counter / pixel_um for v in self.faults["drift"])
+            return lambda x, y: texture(x + dx, y + dy)
+        return dsximage.ramp
 
     # ---------------------------------------------------------------- faults
     def fault(self, name: str, value=True) -> None:

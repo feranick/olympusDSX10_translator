@@ -11,8 +11,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import (PHASE, PROTOCOL, __version__, bridge_client, config, format as fmt, goahead, lock, plan, profile,
-               requests, runner, store)
+from . import (PHASE, PROTOCOL, __version__, bridge_client, config, format as fmt, goahead, kinds, lock, plan,
+               profile, requests, runner, store)
 
 
 def status() -> dict:
@@ -175,8 +175,11 @@ def profile_default() -> dict:
 
 # ================================================================ phase 2: requests
 def _runnable(v: dict) -> list[str]:
-    return [f"{n}: {r['kind']} runs from phase {r['runs_from_phase']} (this is phase {PHASE})"
-            for n, r in v["studies"].items() if r.get("runs_from_phase", 99) > PHASE]
+    """Studies this dsxt cannot run: a later phase, or a kind that waits for a probe round."""
+    later = [f"{n}: {r['kind']} runs from phase {r['runs_from_phase']} (this is phase {PHASE})"
+             for n, r in v["studies"].items() if r.get("runs_from_phase", 99) > PHASE]
+    waiting = [f"{n}: {r['kind']} cannot run yet" for n, r in v["studies"].items() if r.get("runs") is False]
+    return later + waiting
 
 
 def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = False) -> dict:
@@ -186,11 +189,12 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
               + v.get("errors", []) + (_runnable(v) if v.get("studies") else []))
     if errors:
         return {"ok": False, "started": False, "errors": errors, "validation": v}
+    offline = kinds.offline(studies)        # measure only: files, no instrument
     alive, why = bridge_client.alive(bridge_client.heartbeat())
-    if not alive:                           # no request folder for a request that cannot start
+    if not alive and not offline:           # no request folder for a request that cannot start
         return {"ok": False, "started": False, "errors": [why]}
     held = lock.holder()
-    if held and lock.pid_alive(held.get("pid")):
+    if held and lock.pid_alive(held.get("pid")) and not offline:
         return {"ok": False, "started": False, "errors": [f"the instrument is busy with request "
                                                           f"{held.get('request')}: wait, or cancel it"]}
     f = requests.create(studies, v["order"], by)
@@ -205,7 +209,7 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
 
 def _summary(res: dict) -> dict:
     keep = ("complete", "reliable", "unreliable_because", "warnings", "skipped", "error", "seconds", "setup",
-            "focus", "files", "after")
+            "focus", "files", "after", "series", "calibration", "measure", "source")
     out = {k: res.get(k) for k in keep if res.get(k) is not None}
     if "files" in out:
         out["files"] = [{"file": f["file"], "png": (f.get("png") or {}).get("path"),

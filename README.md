@@ -18,13 +18,14 @@ and [planning.md](planning.md).
 | 0 | Discovery: what can be read, set or pressed, and from where (`tools/probe_dsx.py`) | **done** (rounds 1-7, 2026-12-08) |
 | 1 | Read only: the bridge and its file protocol, the simulator, the profile (propose / import / set), the study format and validation with estimates, CLI, MCP server, tests | **passed at the instrument** (2026.12.08.15, TESTING B1-B10): over SSH from another computer, and from the Claude app through `dsxt-mcp`; reading works with Remote Desktop minimized, disconnected or locked |
 | 2 | `image` and `focus`: the runner, the go-ahead, STOP, restore, the checker on the `.dsx` | **passed** at the instrument (TESTING C1-C11, 2026-12-08) |
+| 3 | First group, no new controls: `series` (drift and brightness over time), `calibration` (um per pixel from a stage micrometer), `measure` (distances and areas on a finished image, no instrument); dsxt's own image analysis | **built** (.33), on the simulator; at the instrument: TESTING E1-E6. `efi`, `move`, `panorama` wait for probe round 8 (R8.1-R8.4) |
 
 ## Install (phase 1, by hand)
 
 On the DSX PC (Windows, Python 3.10+; this PC has 3.14), from a clone of this repository:
 
 ```
-python -m pip install -e ".[mcp]"        # comtypes comes with it on Windows
+python -m pip install -e ".[mcp]"        # numpy; comtypes on Windows
 dsxt status
 ```
 
@@ -68,6 +69,25 @@ key left out keeps what DSX-BSW has. Autofocus moves Z: it needs `limits.z_trave
 sets it) and the operator's go-ahead, asked once per request in a window at the PC (or `dsxt confirm`; in the chat
 only when `operator.chat_answers` is on).
 
+Phase 3, the first group:
+
+- `{"drift": {"kind": "series", "series": {"count": 10, "interval_s": 60}}}`: ten images at the spot, one a
+  minute; for each, how far its features moved from the first (`dx_um`, +x right; `dy_um`, +y down; to 1/20 pixel),
+  how well it matches the first, its brightness. A capture takes ~5-15 s: a shorter interval comes out longer
+  (a warning says by how much). `interval_s` 0 or left out: one after the other.
+- `{"cal": {"kind": "calibration", "calibration": {"target": "micrometer", "pitch_um": 10, "zoom_positions": [0, 5,
+  10, 15], "axis": "x"}}}`: with a stage micrometer in view and in focus, one image per zoom position; the
+  grating's period from a Fourier transform of the image's mean profile, so um per pixel = pitch / period, against
+  the file's own pixel size and the profile's `zoom.table` (warnings when they differ by more than
+  `checks.pixel_tol`). `axis` x: the lines run up and down (they repeat across x). Nothing is changed: correcting the
+  table stays a person's `dsxt profile set`. Pick a pitch the image resolves: five or more lines in view, four or
+  more pixels apart.
+- `{"m": {"kind": "measure", "measure": {"request": "<id>", "study": "1_overview", "what": "distance", "points":
+  [[0.2, 0.5], [0.7, 0.5]]}}}`: distances (each segment and the total) or, with `what` area, the area inside the
+  points, in um, on that study's image (`index`, default 0), with the file's pixel size. Points are fractions of the
+  image's width and height from the top left. A request of `measure` studies only runs without the bridge or the
+  lock.
+
 | Variable | Meaning | Default |
 |---|---|---|
 | `DSXT_MODE` | `instrument` or `sim` | `instrument` |
@@ -98,11 +118,12 @@ capture are the fast part. Autofocus needs live on (its button is greyed with li
 | `winutil.py` | This process's session, DSX-BSW's processes (pid, session, version, start time), windows, screen captures |
 | `sim.py`, `sim_tree.json` | The simulator: a real DSX-BSW tree (round 6) driven by a small model of the settings (rounds 1-7: method suffixes, tables, lazy panels, the file name's focus, Save As, captures, autofocus and its message), faults on demand |
 | `optics.py` | Zoom position -> zoom, view, um per pixel; exposure position <-> ms (round 7 tables) |
-| `dsxfile.py`, `dsximage.py` | `.dsx` files (TIFF + Evident's XML): the recorded conditions, the pixels, statistics, PNG previews |
+| `dsximage.py` | `.dsx` files (TIFF + Evident's XML): the recorded conditions, the pixels (tifffile), statistics, PNG previews (Pillow) |
 | `requests.py`, `lock.py` | A request's folder and files (one writer each); the instrument lock |
 | `runner.py`, `steps.py`, `kinds.py` | The runner (a detached process per request): request steps, each kind's study steps, the undo list that restores the set-up |
 | `goahead.py`, `window.py` | The operator's go-ahead (question and answer files) and the windows at the PC (go-ahead, STOP) |
 | `checks.py` | One function per check, a table per kind; `reliable` and `unreliable_because` |
+| `analysis.py` | dsxt's own image analysis, with scikit-image and scipy: drift between two images (phase cross-correlation), a grating's period (periodogram), distances and areas |
 | `profile.py` | Defaults from phase 0, `propose` from a discovery, `import` (reviewed), `set` |
 | `format.py`, `plan.py` | The study format (validation and description from one schema), estimates from measured timings |
 | `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line (a command table), the MCP server |

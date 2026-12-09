@@ -109,6 +109,11 @@ def run_studies(run: Run) -> None:
 
 
 REQUEST_STEPS = [take_lock, preflight, live_for_reads, stop_window, go_ahead, run_studies]
+OFFLINE_STEPS = [run_studies]      # every study needs only files (measure): no lock, no bridge
+
+
+def request_steps(run: Run) -> list:
+    return OFFLINE_STEPS if kinds.offline(run.studies) else REQUEST_STEPS
 
 
 # ================================================================ one study
@@ -175,7 +180,7 @@ def run(folder: Path, call=None) -> dict:
     r.progress(state="running", pid=os.getpid(), started=time.time())
     outcome, error, stopped = "finished", None, None
     try:
-        for step in REQUEST_STEPS:
+        for step in request_steps(r):
             step(r)
     except Stopped as ex:
         outcome, stopped = "stopped", str(ex)

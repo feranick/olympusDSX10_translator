@@ -23,13 +23,16 @@ def readback(run, s) -> list[dict]:
 
 def files_written(run, s) -> list[dict]:
     caps = s.result.get("captures", [])
-    want = int(s.acquire.get("count", 1))
+    want = int(s.result.get("expected_captures", s.acquire.get("count", 1)))
     got = sum(1 for c in caps if c.get("file"))
     return [_c("file.written", got == want, f"{got} of {want} captures wrote a .dsx", written=got, asked=want)]
 
 
-def _zoom_row(run, s) -> dict | None:
-    pos = (s.result.get("after") or {}).get("zoom_position")
+def _zoom_row(run, s, k: int = 0) -> dict | None:
+    """The zoom table's row for file k: the position noted at its capture (calibration), else as read after."""
+    caps = s.result.get("captures", [])
+    pos = caps[k].get("zoom_position") if k < len(caps) and caps[k].get("zoom_position") is not None else \
+        (s.result.get("after") or {}).get("zoom_position")
     return optics.zoom_row(run.prof["zoom"]["table"], int(pos)) if pos is not None else None
 
 
@@ -38,10 +41,10 @@ FILE_METHOD = {"BF": "BF", "DF": "DF", "MIX": "BFDF", "OBQ": "PBF", "DIC": "DIC"
 
 
 def file_conditions(run, s) -> list[dict]:
-    out, row, tol = [], _zoom_row(run, s), run.prof["checks"]
+    out, tol = [], run.prof["checks"]
     method = (s.result.get("after") or {}).get("method")
     for k, f in enumerate(s.result.get("files", [])):
-        c = f["conditions"]
+        c, row = f["conditions"], _zoom_row(run, s, k)
         if method in FILE_METHOD:
             out.append(_c(f"file{k}.method", c.get("ObservationMethod") == FILE_METHOD[method],
                           f"the file says {c.get('ObservationMethod')}, DSX-BSW showed {method} (its file name "
@@ -108,7 +111,7 @@ def no_other_change(run, s) -> list[dict]:
                                                          "auto_exposure", "live")}
     if run.expect.get("auto_exposure", after.get("auto_exposure")):
         exp = {k: v for k, v in exp.items() if k not in VOLATILE}
-    if s.spec.get("kind") == "image":
+    if s.result.get("captures"):
         exp.pop("live", None)      # DSX-BSW turns live on for a capture (2026-12-08)
     diff = {k: [v, after.get(k)] for k, v in exp.items() if after.get(k) is not None and after.get(k) != v}
     return [_c("no_other_change", not diff, f"changed by someone or something else during the study: {diff}",
@@ -144,10 +147,99 @@ def z_by_others(run, s) -> list[dict]:
              "not by dsxt (by hand?)", "expected": want, "now": now}]
 
 
+# ---------------------------------------------------------------- series
+def _warn(name: str, warning: str, **numbers) -> dict:
+    return {"name": name, "pass": None, "warning": warning, **numbers}
+
+
+def series_timing(run, s) -> list[dict]:
+    """Whether the images came at the interval asked: captures take ~5-15 s, a shorter interval cannot be kept."""
+    gap = float(s.spec["series"].get("interval_s", 0))
+    t = [c["t_s"] for c in s.result.get("captures", []) if c.get("t_s") is not None]
+    real = [b - a for a, b in zip(t, t[1:])]
+    if not gap or not real:
+        return [_c("series.timing", None, intervals_s=[round(v, 1) for v in real])]
+    late = max(real) - gap
+    if late > max(2.0, 0.25 * gap):
+        return [_warn("series.timing", f"the images came up to {late:.1f} s later than every {gap:g} s (a capture "
+                      f"takes {min(real):.0f}-{max(real):.0f} s)", intervals_s=[round(v, 1) for v in real])]
+    return [_c("series.timing", True, intervals_s=[round(v, 1) for v in real])]
+
+
+def series_drift(run, s) -> list[dict]:
+    rows = (s.result.get("series") or {}).get("rows") or []
+    if not rows:
+        return [_c("series.drift", None)]
+    poor = [r for r in rows if r["match"] < 0.5]
+    last = rows[-1]
+    out = [_c("series.drift", True, last_dx_um=last["dx_um"], last_dy_um=last["dy_um"])]
+    if poor:
+        out.append(_warn("series.match", f"{len(poor)} image(s) match the first poorly (< 0.5): the view changed, "
+                         "not only moved, so their drift is uncertain"))
+    return out
+
+
+def series_brightness(run, s) -> list[dict]:
+    m = [r["mean"] for r in (s.result.get("series") or {}).get("rows", []) if r.get("mean") is not None]
+    if len(m) < 2 or not m[0]:
+        return [_c("series.brightness", None)]
+    spread = (max(m) - min(m)) / m[0]
+    if spread > 0.1:
+        return [_warn("series.brightness", f"the mean brightness varied {spread:.0%} over the series",
+                      means=[round(v, 3) for v in m])]
+    return [_c("series.brightness", True, spread=round(spread, 3))]
+
+
+# ---------------------------------------------------------------- calibration
+LINES_CONTRAST = 300    # a micrometer's lines: ~10^4 (simulated, with noise); noise up to ~20; a real sample ~120
+LINES_FEWEST = 5        # lines in view (fewer: the octave around the peak is cut by the band's edge)
+
+
+def calibration_lines(run, s) -> list[dict]:
+    rows = (s.result.get("calibration") or {}).get("rows") or []
+    out = []
+    for r in rows:
+        ok = bool((r.get("contrast") or 0) >= LINES_CONTRAST and (r.get("lines") or 0) >= LINES_FEWEST)
+        out.append(_c(f"calibration.lines@{r['zoom_position']}", ok, f"no clear grating at zoom position "
+                      f"{r['zoom_position']} (contrast {r.get('contrast')}, {r.get('lines')} lines): lines along "
+                      "the other axis, out of focus, or too few in view", contrast=r.get("contrast"),
+                      lines=r.get("lines")))
+    return out or [_c("calibration.lines", False, "no image to measure")]
+
+
+def calibration_vs_file(run, s) -> list[dict]:
+    """The measured pixel size against the file's and the table's: a finding, a warning when they differ."""
+    tol, out = run.prof["checks"]["pixel_tol"], []
+    for r in (s.result.get("calibration") or {}).get("rows") or []:
+        for other in ("file_pixel_um", "table_pixel_um"):
+            if r.get("pixel_um") and r.get(other):
+                rel = r["pixel_um"] / r[other] - 1
+                if abs(rel) > tol:
+                    out.append(_warn(f"calibration.{other}@{r['zoom_position']}", f"at zoom position "
+                                     f"{r['zoom_position']} the micrometer gives {r['pixel_um']} um per pixel, "
+                                     f"{rel:+.1%} from the {other.split('_')[0]}'s {r[other]}"))
+    return out
+
+
+# ---------------------------------------------------------------- measure
+def measured(run, s) -> list[dict]:
+    out = [_c("measure.done", bool(s.result.get("measure")), "nothing was measured")]
+    src = s.result.get("source") or {}
+    if src and src.get("reliable") is False:
+        out.append(_warn("measure.source", f"the image comes from {src['request']}/{src['study']}, which was not "
+                         "reliable"))
+    return out
+
+
+CAPTURE_CHECKS = [files_written, exposure_ok, no_dialog, same_process, tutorial_off, no_other_change, z_by_others]
+
 CHECKS = {
     "image": [readback, files_written, file_conditions, exposure_ok, no_dialog, focus_found, z_within, same_process,
               tutorial_off, no_other_change, z_by_others],
     "focus": [readback, focus_found, z_within, same_process, tutorial_off, no_other_change, z_by_others],
+    "series": [readback, file_conditions, *CAPTURE_CHECKS, series_timing, series_drift, series_brightness],
+    "calibration": [readback, *CAPTURE_CHECKS, calibration_lines, calibration_vs_file],
+    "measure": [measured],
 }
 
 

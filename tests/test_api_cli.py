@@ -5,7 +5,7 @@ from dsx_translator import api, cli, config, store
 
 def test_status_without_bridge():
     s = api.status()
-    assert s["phase"] == 2 and not s["bridge"]["alive"] and s["settings"]["DSXT_MODE"] == "sim"
+    assert s["phase"] == 3 and not s["bridge"]["alive"] and s["settings"]["DSXT_MODE"] == "sim"
 
 
 def test_instrument_status(sim_bridge):
@@ -57,7 +57,7 @@ def test_validate_api():
                       "3_efi": {"kind": "efi"}})
     assert not r["ok"] and r["studies"]["1_img"]["ok"] and r["studies"]["1_img"]["estimate"]["minutes"]
     assert not r["studies"]["1_img"]["warnings"]
-    assert any("phase 3" in w for w in r["studies"]["3_efi"]["warnings"])
+    assert any("cannot run yet" in w for w in r["studies"]["3_efi"]["warnings"])
     assert api.validate({})["errors"]
 
 

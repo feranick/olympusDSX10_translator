@@ -3,15 +3,17 @@
 A .dsx is a TIFF (round 6-7): IFD 0 is the image (1200 x 1200, 8-bit RGB, one uncompressed strip), then a thumbnail
 and a map; Evident's XML blocks carry the conditions (ObservationMethod, OpiticalZoomMagnification [sic],
 ImageDataPerPixelX in pm, Zposition in um, StagePositionX/Y in nm, BFLightBrightnessLevel, ObjectiveLensType ...).
-`write_test` makes a small file of the same layout for the simulator and the tests.
+`write_test` makes a small file of the same layout for the simulator and the tests. The pixels: tifffile; the
+preview: Pillow.
 """
 from __future__ import annotations
 
 import re
-import struct
 from pathlib import Path
 
-from . import dsxfile
+import numpy as np
+import tifffile
+from PIL import Image
 
 FIELDS = ("ObservationMethod", "OpiticalZoomMagnification", "DigitalZoomMagnification", "ZoomMagnification",
           "ImageDataPerPixelX", "ImageDataPerPixelY", "Zposition", "StagePositionX", "StagePositionY",
@@ -67,83 +69,53 @@ def conditions(path: Path) -> dict:
     return out
 
 
-# ---------------------------------------------------------------- pixels
-def _tag(ifd: dict, tag: int):
-    t = next((t for t in ifd["tags"] if t["tag"] == tag), {})
-    v = t.get("value")
-    return v[0] if isinstance(v, list) and len(v) == 1 else v
+# ---------------------------------------------------------------- pixels (tifffile, numpy, Pillow)
+def pixels(path: Path) -> np.ndarray:
+    """IFD 0's image as an (h, w, 3) uint8 array (tifffile reads whatever layout DSX-BSW writes)."""
+    with tifffile.TiffFile(Path(path)) as tf:
+        img = tf.pages[0].asarray()
+    if img.ndim != 3 or img.shape[2] < 3:
+        raise ValueError(f"not an RGB image: shape {img.shape}")
+    return img[:, :, :3]
 
 
-def pixels(path: Path) -> tuple[int, int, bytes]:
-    """IFD 0's RGB bytes (8-bit, 3 samples, one uncompressed strip, as DSX-BSW writes them)."""
-    data = Path(path).read_bytes()
-    ifd = dsxfile.parse_tiff(data)["ifds"][0]
-    if ifd["compression"] not in (1, None) or ifd["samples"] != 3:
-        raise ValueError(f"image layout not read by dsxt: compression {ifd['compression']}, "
-                         f"samples {ifd['samples']}")
-    off, n = _tag(ifd, 273), _tag(ifd, 279)
-    if not isinstance(off, int) or not isinstance(n, int):
-        raise ValueError("the image is in more than one strip: not read by dsxt")
-    return ifd["width"], ifd["length"], data[off:off + n]
+def size(path: Path) -> tuple[int, int]:
+    """The image's width and height, from IFD 0's tags only."""
+    with tifffile.TiffFile(Path(path)) as tf:
+        page = tf.pages[0]
+        return page.imagewidth, page.imagelength
 
 
-def stats(rgb: bytes) -> dict:
-    """Saturated (any channel >= 254) and dark fractions of the pixels, and the mean level (0..1)."""
-    n = len(rgb) // 3
-    if not n:
+def stats(img: np.ndarray) -> dict:
+    """Saturated (any channel >= 254) and dark (mean < 13) fractions of the pixels, and the mean level (0..1)."""
+    if not img.size:
         return {"pixels": 0}
-    step = max(1, n // 200_000)                 # a sample of at most ~200k pixels
-    sat = dark = total = count = 0
-    for k in range(0, n * 3, 3 * step):
-        r, g, b = rgb[k], rgb[k + 1], rgb[k + 2]
-        sat += max(r, g, b) >= 254
-        m = (r + g + b) / 3
-        dark += m < 13
-        total += m
-        count += 1
-    return {"pixels": n, "sampled": count, "saturated": round(sat / count, 5), "dark": round(dark / count, 5),
-            "mean": round(total / count / 255, 4)}
+    m = img.mean(axis=2)
+    return {"pixels": int(m.size), "sampled": int(m.size), "saturated": round(float((img.max(axis=2) >= 254).mean()), 5),
+            "dark": round(float((m < 13).mean()), 5), "mean": round(float(m.mean()) / 255, 4)}
 
 
 def preview(path: Path, png: Path, max_px: int = 600) -> dict:
-    """A PNG of the image, scaled down by whole steps to at most max_px on a side."""
-    w, h, rgb = pixels(path)
-    step = max(1, -(-max(w, h) // max_px))
-    rows = []
-    for y in range(0, h, step):
-        row = rgb[y * w * 3:(y + 1) * w * 3]
-        rows.append(b"".join(row[x * 3:x * 3 + 3] for x in range(0, w, step)))
-    pw, ph = len(range(0, w, step)), len(rows)
-    dsxfile.write_png(png, pw, ph, b"".join(rows))
-    return {"path": str(png), "width": pw, "height": ph, "scale": step}
+    """A PNG of the image, reduced by a whole factor (block means) to at most max_px on a side."""
+    im = Image.fromarray(pixels(path))
+    step = max(1, -(-max(im.size) // max_px))
+    if step > 1:
+        im = im.reduce(step)
+    im.save(png, optimize=False)
+    return {"path": str(png), "width": im.width, "height": im.height, "scale": step}
 
 
 # ---------------------------------------------------------------- a test file (simulator)
-def write_test(path: Path, fields: dict, w: int = 240, h: int = 240, level: int = 128) -> Path:
-    """A .dsx-like TIFF: one RGB strip (a ramp around `level`), and the conditions as an XML text tag."""
-    rgb = bytes(min(255, max(0, level + ((x + y) % 64) - 32)) for y in range(h) for x in range(w) for _ in range(3))
+def ramp(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    return ((x.astype(int) + y.astype(int)) % 64) - 32
+
+
+def write_test(path: Path, fields: dict, w: int = 240, h: int = 240, level: int = 128, pattern=ramp) -> Path:
+    """A .dsx-like TIFF: one RGB image (`pattern(x, y)` around `level`, x and y arrays; a ramp by default), and the
+    conditions as an XML text tag."""
+    y, x = np.mgrid[0:h, 0:w].astype(np.float64)
+    grey = np.clip(level + np.broadcast_to(pattern(x, y), (h, w)), 0, 255).astype(np.uint8)
     xml = ("<?xml version=\"1.0\" encoding=\"utf-8\"?><ImageProperty>"
-           + "".join(f"<{k}>{v}</{k}>" for k, v in fields.items()) + "</ImageProperty>").encode() + b"\x00"
-    entries = [(256, 3, 1, w), (257, 3, 1, h), (258, 3, 3, None), (259, 3, 1, 1), (262, 3, 1, 2),
-               (273, 4, 1, None), (277, 3, 1, 3), (278, 3, 1, h), (279, 4, 1, len(rgb)), (284, 3, 1, 1),
-               (65000, 2, len(xml), None)]
-    ifd_size = 2 + 12 * len(entries) + 4
-    bits_at = 8 + ifd_size
-    pix_at = bits_at + 6
-    xml_at = pix_at + len(rgb)
-    out = bytearray(b"II*\x00" + struct.pack("<I", 8) + struct.pack("<H", len(entries)))
-    for tag, typ, cnt, val in entries:
-        if tag == 258:
-            field = struct.pack("<I", bits_at)
-        elif tag == 273:
-            field = struct.pack("<I", pix_at)
-        elif tag == 65000:
-            field = struct.pack("<I", xml_at)
-        elif typ == 3:
-            field = struct.pack("<HH", val, 0)
-        else:
-            field = struct.pack("<I", val)
-        out += struct.pack("<HHI", tag, typ, cnt) + field
-    out += struct.pack("<I", 0) + struct.pack("<3H", 8, 8, 8) + rgb + xml
-    Path(path).write_bytes(bytes(out))
+           + "".join(f"<{k}>{v}</{k}>" for k, v in fields.items()) + "</ImageProperty>")
+    tifffile.imwrite(Path(path), np.dstack([grey] * 3), photometric="rgb", extratags=[(65000, "s", 0, xml, True)])
     return Path(path)

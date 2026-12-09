@@ -1,0 +1,169 @@
+"""Phase 3, first group (no new controls): series, calibration, measure; dsxt's own image analysis."""
+import math
+import random
+
+import numpy as np
+import pytest
+
+from dsx_translator import analysis, api, dsximage, format as fmt, kinds, optics, profile, requests, sim
+
+
+# ---------------------------------------------------------------- analysis (scikit-image, scipy)
+def _tex(x, y, seed=3):
+    """A sample that is not periodic: twelve plane waves of random direction and length."""
+    rnd = random.Random(seed)
+    waves = [(rnd.uniform(0.01, 0.2), rnd.uniform(0, 6.28), rnd.uniform(0, 6.28), rnd.uniform(5, 25))
+             for _ in range(12)]
+    return sum(a * np.sin(f * (x * math.cos(t) + y * math.sin(t)) + ph) for f, t, ph, a in waves)
+
+
+def _img(f, w=400, h=300):
+    y, x = np.mgrid[0:h, 0:w].astype(float)
+    return np.asarray(f(x, y))
+
+
+@pytest.mark.parametrize("dx,dy", [(0, 0), (3, -2), (-41, 22.6), (17.3, -8)])
+def test_drift_finds_the_move(dx, dy):
+    a = _img(_tex)
+    b = _img(lambda x, y: _tex(x - dx, y - dy))          # the features moved by (dx, dy)
+    r = analysis.drift(a, b)
+    assert abs(r["dx_px"] - dx) < 0.2 and abs(r["dy_px"] - dy) < 0.2 and r["match"] > 0.9
+
+
+def test_drift_of_a_changed_view_matches_poorly():
+    assert analysis.drift(_img(_tex), _img(lambda x, y: _tex(x, y, seed=11)))["match"] < 0.5
+
+
+def test_drift_on_full_size_files(tmp_path):
+    """1200 px as DSX-BSW writes them, through the files."""
+    a = dsximage.write_test(tmp_path / "a.dsx", {}, w=1200, h=1200, pattern=_tex)
+    b = dsximage.write_test(tmp_path / "b.dsx", {}, w=1200, h=1200, pattern=lambda x, y: _tex(x - 17.3, y + 8))
+    d = analysis.drift(dsximage.pixels(a), dsximage.pixels(b))
+    assert abs(d["dx_px"] - 17.3) < 0.6 and abs(d["dy_px"] + 8) < 0.6 and d["match"] > 0.9   # 8-bit levels
+
+
+@pytest.mark.parametrize("period", [6.0, 12.5, 31.0])
+def test_period_of_a_grating(period):
+    x = np.arange(600, dtype=float)
+    r = analysis.period(np.where((x % period) < period / 4, 60.0, -40.0))
+    assert r["period_px"] == pytest.approx(period, rel=0.01) and r["contrast"] > 1000
+    assert r["contrast"] > 300 and r["lines"] >= 5          # what the check asks of a micrometer
+
+
+def test_no_grating_has_low_contrast():
+    from dsx_translator.checks import LINES_CONTRAST
+    for seed in range(20):
+        assert (analysis.period(np.random.default_rng(seed).normal(0, 5, 600))["contrast"] or 0) < LINES_CONTRAST
+    assert analysis.period(np.full(600, 3.0))["contrast"] is None          # flat: lines the other way
+
+
+def test_profile_of_a_file(tmp_path):
+    f = dsximage.write_test(tmp_path / "g.dsx", {}, pattern=lambda x, y: np.where(x % 10 < 3, 50, -50))
+    px = analysis.profile(dsximage.pixels(f), "x")
+    assert len(px) == 240 and analysis.period(px)["period_px"] == pytest.approx(10, rel=0.01)
+    assert np.ptp(analysis.profile(dsximage.pixels(f), "y")) == 0
+
+
+def test_distance_path_area():
+    pts = [analysis.to_um(p, 1000, 500, 2.0) for p in ([0, 0], [0.5, 0], [0.5, 1])]
+    assert pts[1] == (1000.0, 0.0) and analysis.path(pts) == [1000.0, 1000.0]
+    assert analysis.area(pts) == 500000.0
+
+
+# ---------------------------------------------------------------- the format
+def test_formats_for_the_new_kinds():
+    p = profile.load()
+    ok = {"s": {"kind": "series", "series": {"count": 5, "interval_s": 30}},
+          "c": {"kind": "calibration", "calibration": {"target": "micrometer", "pitch_um": 100,
+                                                       "zoom_positions": [0, 5]}},
+          "m": {"kind": "measure", "measure": {"request": "x", "study": "s", "what": "area",
+                                               "points": [[0, 0], [1, 0], [1, 1]]}}}
+    for n, st in ok.items():
+        r = fmt.validate_study(n, st, p)
+        assert r["ok"] and r["runs"], (n, r)
+    bad = {"series": {"count": 1}, "calibration": {"pitch_um": 0, "zoom_positions": [99]},
+           "measure": {"request": "x", "study": "s", "what": "area", "points": [[0, 0], [2, 0]]}}
+    for kind, block in bad.items():
+        r = fmt.validate_study("b", {"kind": kind, kind: block}, p)
+        assert not r["ok"] and r["errors"], kind
+    long = fmt.validate_study("l", {"kind": "series", "series": {"count": 100, "interval_s": 60}}, p)
+    assert any("study_minutes_max" in e for e in long["errors"])
+
+
+def test_kinds_waiting_for_probe_round_8_do_not_run(sim_bridge):
+    r = api.run_studies({"m": {"kind": "move", "move": {"x_um": 10, "y_um": 0}}}, wait_s=1, inline=True)
+    assert not r["ok"] and "cannot run yet" in " ".join(r["errors"])
+    assert fmt.describe(profile.load())["kinds"]["move"]["not_yet"]
+
+
+def test_measure_only_is_offline():
+    assert kinds.offline({"a": {"kind": "measure"}}) and not kinds.offline({"a": {"kind": "measure"},
+                                                                            "b": {"kind": "image"}})
+
+
+# ---------------------------------------------------------------- on the simulator
+def _finished(req, wait=60):
+    s = api.study_status(req, wait_s=wait)
+    assert s["state"] == "finished", s
+    return s
+
+
+def test_series_measures_drift(sim_bridge):
+    sim_bridge.b.fault("drift", [3.0, -2.0])          # um per capture
+    r = api.run_studies({"s": {"kind": "series", "series": {"count": 3}}}, wait_s=1, inline=True)
+    res = _finished(r["request"])["results"]["s"]
+    assert res["reliable"], res
+    rows = res["series"]["rows"]
+    assert len(rows) == 3 and rows[0]["dx_um"] == 0 and rows[0]["dy_um"] == 0
+    px = res["series"]["pixel_um"]
+    assert abs(abs(rows[2]["dx_um"]) - 6.0) < px and abs(abs(rows[2]["dy_um"]) - 4.0) < px
+    assert rows[2]["dx_um"] < 0 < rows[2]["dy_um"]      # the view moves +x, -y: the features -x, +y
+    assert [c["t_s"] for c in requests.result(requests.find(r["request"]), "s")["captures"]][0] == 0
+
+
+def test_series_interval_and_stop(sim_bridge):
+    r = api.run_studies({"s": {"kind": "series", "series": {"count": 3, "interval_s": 1.5}}}, wait_s=1, inline=True)
+    caps = requests.result(requests.find(r["request"]), "s")
+    s = _finished(r["request"])
+    t = [c["t_s"] for c in requests.result(requests.find(r["request"]), "s")["captures"]]
+    assert t[1] >= 1.4 and t[2] >= 2.9 and s["results"]["s"]["reliable"] and caps is not None
+
+
+def test_calibration_over_zoom_positions(sim_bridge):
+    sim_bridge.b.fault("grating", 50)                  # a micrometer of 50 um pitch, lines across x
+    m0 = sim_bridge.b.m.zoom
+    st = {"kind": "calibration", "calibration": {"target": "micrometer", "pitch_um": 50, "zoom_positions": [5, 9]}}
+    r = api.run_studies({"c": st}, wait_s=1, inline=True)
+    s = _finished(r["request"])
+    res = s["results"]["c"]
+    assert res["reliable"], res
+    rows = res["calibration"]["rows"]
+    assert [x["zoom_position"] for x in rows] == [5, 9]
+    for x in rows:
+        assert x["pixel_um"] == pytest.approx(optics.zoom_row(optics.zoom_table(), x["zoom_position"])["pixel_um"],
+                                              rel=0.02)
+    assert sim_bridge.b.m.zoom == m0 and len([u for u in s["restored"] if u["what"] == "zoom"]) == 1
+
+
+def test_calibration_without_lines_is_unreliable(sim_bridge):
+    sim_bridge.b.fault("grating", 100)                 # lines across x, asked along y
+    st = {"kind": "calibration", "calibration": {"target": "micrometer", "pitch_um": 100, "axis": "y"}}
+    r = api.run_studies({"c": st}, wait_s=1, inline=True)
+    res = _finished(r["request"])["results"]["c"]
+    assert not res["reliable"] and any("no clear grating" in w for w in res["unreliable_because"])
+
+
+def test_measure_on_a_finished_request_needs_no_bridge(sim_bridge, monkeypatch):
+    r = api.run_studies({"a": {"kind": "image"}}, wait_s=1, inline=True)
+    _finished(r["request"])
+    monkeypatch.setattr(api.bridge_client, "heartbeat", lambda *a, **k: {"present": False})   # the bridge gone
+    m = {"kind": "measure", "measure": {"request": r["request"], "study": "a", "what": "distance",
+                                        "points": [[0, 0], [0.5, 0], [0.5, 0.5]]}}
+    r2 = api.run_studies({"m": m}, wait_s=1, inline=True)
+    assert r2["ok"], r2
+    res = _finished(r2["request"])["results"]["m"]
+    px = res["measure"]["pixel_um"]
+    half = sim.IMAGE_PX / 2 * px
+    assert res["reliable"] and res["measure"]["segments_um"] == [pytest.approx(half, abs=0.01)] * 2
+    assert res["measure"]["total_um"] == pytest.approx(2 * half, abs=0.02)
+    assert not requests.state(requests.find(r2["request"])).get("go_ahead")

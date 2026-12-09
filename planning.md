@@ -121,7 +121,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 |---|---|---|
 | 1 | Read only: the bridge (tier 0) and its protocol, the simulator, the profile (default, propose from discovery, import, set), the study format and validation with estimates, CLI, MCP server, tests | **passed** (B1-B10, 2026-12-08): over SSH and from the Claude app |
 | 2 | `image` and `focus`: the runner (a process per request), the go-ahead, STOP, restore at the end, tier 1-2 verbs, the checker on the `.dsx`, the windows at the PC | **passed** at the instrument (TESTING C1-C11, 2026-12-08, .17-.26) |
-| 3 | `efi`, `series`, `move`, `panorama`, `calibration`, `measure`; learned scales | values against standards |
+| 3 | `efi`, `series`, `move`, `panorama`, `calibration`, `measure`; learned scales | values against standards. First group (`series`, `calibration`, `measure`, .33): on the simulator; TESTING E1-E6. Second group (`move`, `efi`, `panorama`): after probe round 8 |
 | 4-7 | facility, sessions and clients, installers and CI, user-mode acceptance (as the white paper) | as the white paper |
 
 ## 6. Open items
@@ -230,4 +230,40 @@ folder per study) and starts the runner (`dsxt run-request <folder>`, detached a
 | `no_other_change` | nothing in the state changed that the request did not set (AUTO's own exposure excepted) |
 | `tutorial_off` | Tutorial mode not selected |
 | `focus.found` (focus, autofocus) | no "Focus point was not found." |
+
+## 8. Phase 3: how it is built
+
+Two groups. The first needs no control dsxt does not already drive (zoom, Auto save, the capture) and was built
+first (.33); the second (`move`, `efi`, `panorama`) needs the XY jogs, DSX-BSW's 3D acquisition and stitching, seen
+by probe round 8 (`jog`, `watch --round 8`). Kinds of the second group validate and say they cannot run yet
+(`study_format`: `not_yet`; `run_studies` refuses them).
+
+### 8.1 What dsxt computes itself (`analysis.py`): standard libraries
+
+The libraries do the work (.33): numpy, scipy, scikit-image; the files through tifffile, the previews through
+Pillow (installed with dsxt, as the other translators' are). On a 1200 x 1200 image: drift 0.4 s, a period 4 ms,
+reading 1 ms, a PNG 40 ms.
+
+| Function | What |
+|---|---|
+| `gray(img, step)` | the green channel, block means (`skimage.transform.downscale_local_mean`) |
+| `drift(first, other)` | how far the features moved (+x right, +y down), to 1/20 pixel: `skimage.registration.phase_cross_correlation` on the Hann-windowed images, then again on their overlap at that move for the remainder (what left or entered the view no longer biases it toward zero); `match` = the correlation over the overlap. No limit on the move but the overlap |
+| `profile`, `period` | a grating's mean profile across `axis`; its strongest repeat from `scipy.signal.periodogram` (Hann, zero-padded 32 times, a parabola through the peak); `contrast` = the peak against the median of the octave around it (a micrometer ~10^4; noise up to ~20; a real sample's image ~120) |
+| `to_um`, `distance`, `path`, `area` | points as fractions of the image -> um with the file's pixel size; segments, polygon area |
+
+### 8.2 Kinds
+
+| Kind | Steps (`kinds.KINDS`) | Checks (`checks.CHECKS`) |
+|---|---|---|
+| `series` | apply_setup, point_autosave, series_captures (each at t0 + k x interval, STOP looked for every 0.5 s), state_after, read_files, series_analysis | the capture checks; `series.timing` (a warning when the interval could not be kept), `series.drift` (a warning when an image matches the first poorly), `series.brightness` (a warning above 10 %) |
+| `calibration` | apply_setup, point_autosave, calibration_captures (zoom then capture per position; only the first zoom change goes on the undo list), state_after, read_files, calibration_analysis | the capture checks without the file's pixel size against the table (that is the finding); `calibration.lines@<pos>` (contrast >= 300, 5 lines or more); `calibration.<file\|table>_pixel_um@<pos>` warnings beyond `checks.pixel_tol` |
+| `measure` | measure_compute (the finished request's result and file; nothing else) | `measure.done`; a warning when the source study was not reliable |
+
+A request of `measure` studies only (`kinds.offline`) runs without the lock, the preflight, the live-off step,
+the windows or the go-ahead (`runner.OFFLINE_STEPS`), and `run_studies` does not need the bridge for it.
+
+### 8.3 The simulator
+
+Faults draw what the camera sees: `grating` (a micrometer's pitch in um, lines across x) and `drift` ([dx, dy] um per
+capture over a textured sample). Its images are 1200 x 1200, as DSX-BSW's.
 

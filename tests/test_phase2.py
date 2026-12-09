@@ -30,8 +30,8 @@ def test_dsx_test_file_round_trip(tmp_path):
     c = dsximage.conditions(p)
     assert c["ObservationMethod"] == "BF" and c["zoom"] == 2.5 and c["pixel_um"] == pytest.approx(2.1543, 1e-3)
     assert (c["stage_x_um"], c["stage_y_um"]) == (2890.938, 884.688)        # C2's file: nm
-    w, h, rgb = dsximage.pixels(p)
-    assert (w, h, len(rgb)) == (240, 240, 240 * 240 * 3) and dsximage.stats(rgb)["saturated"] == 0
+    img = dsximage.pixels(p)
+    assert img.shape == (240, 240, 3) and dsximage.size(p) == (240, 240) and dsximage.stats(img)["saturated"] == 0
     assert dsximage.preview(p, tmp_path / "a.png", max_px=100)["width"] == 80
 
 
@@ -237,7 +237,7 @@ def test_stale_lock_is_taken_over():
 
 def test_later_kinds_are_refused_to_run(sim_bridge):
     r = api.run_studies({"e": {"kind": "efi"}}, wait_s=1, inline=True)
-    assert not r["ok"] and "phase 3" in r["errors"][0]
+    assert not r["ok"] and "cannot run yet" in " ".join(r["errors"])
 
 
 def test_cli_jobs_and_confirm(sim_bridge, capsys):

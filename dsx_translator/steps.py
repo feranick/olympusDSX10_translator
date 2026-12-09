@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bridge_client, config, dsximage, optics, profile, requests, verbs
+from . import analysis, bridge_client, config, dsximage, optics, profile, requests, verbs
 
 
 LATE_S = 600     # a verb slower than its allowance is still waited for: its undo must be known before restoring
@@ -117,7 +117,9 @@ def _record(s: Study, key: str, asked, res: dict) -> dict:
 
 
 def _push(run: Run, res: dict, verb: str, args: dict, what: str) -> None:
-    if res.get("changed"):
+    """The undo of a change: only the first change of each setting, which holds the value as found (a calibration
+    sets the zoom several times; the restore needs only the first)."""
+    if res.get("changed") and not any(w == what for _, _, w in run.undo):
         run.undo.append((verb, args, what))
 
 
@@ -241,15 +243,111 @@ def point_autosave(run: Run, s: Study) -> None:
         raise StepFailed(f"Auto save could not be pointed at {s.dir}: it reads {res.get('after')}")
 
 
+def capture_one(run: Run, s: Study, **note) -> dict:
+    """One 2D capture into the study's folder; recorded in s.result["captures"] with `note`."""
+    run.check_stop()
+    res = run.call("snap", {"folder": str(s.dir), "timeout_s": 90, "stable_s": run.stable_s})
+    live_back_on(run)
+    rec = {**{k: res.get(k) for k in ("file", "to_file_s", "new_windows", "dialogs")}, **note}
+    s.result.setdefault("captures", []).append(rec)
+    if not res.get("file"):
+        raise StepFailed("no .dsx was written within 90 s of the capture")
+    return rec
+
+
 def capture(run: Run, s: Study) -> None:
-    for _ in range(int(s.acquire.get("count", 1))):
+    n = int(s.acquire.get("count", 1))
+    s.result["expected_captures"] = n
+    for _ in range(n):
+        capture_one(run, s)
+
+
+# ================================================================ series (phase 3)
+def _sleep_until(run: Run, t: float) -> None:
+    """Until time t, looking for STOP every half second."""
+    while time.time() < t:
         run.check_stop()
-        res = run.call("snap", {"folder": str(s.dir), "timeout_s": 90, "stable_s": run.stable_s})
-        live_back_on(run)
-        s.result.setdefault("captures", []).append(
-            {k: res.get(k) for k in ("file", "to_file_s", "new_windows", "dialogs")})
-        if not res.get("file"):
-            raise StepFailed("no .dsx was written within 90 s of the capture")
+        time.sleep(min(0.5, max(0.0, t - time.time())))
+
+
+def series_captures(run: Run, s: Study) -> None:
+    b = s.spec["series"]
+    n, gap = int(b["count"]), float(b.get("interval_s", 0))
+    s.result["expected_captures"] = n
+    t0 = time.time()
+    for k in range(n):
+        _sleep_until(run, t0 + k * gap)
+        capture_one(run, s, t_s=round(time.time() - t0, 1))
+
+
+def series_analysis(run: Run, s: Study) -> None:
+    """How far each image's features moved from the first's (drift, um) and its brightness, from the files."""
+    files = s.result.get("files", [])
+    if not files:
+        return
+    first = dsximage.pixels(Path(files[0]["file"]))
+    px = files[0]["conditions"].get("pixel_um") or 0
+    rows = []
+    for cap, f in zip(s.result.get("captures", []), files):
+        run.check_stop()
+        d = analysis.drift(first, dsximage.pixels(Path(f["file"])))
+        rows.append({"t_s": cap.get("t_s"), "dx_um": round(d["dx_px"] * px, 2), "dy_um": round(d["dy_px"] * px, 2),
+                     "match": d["match"], "mean": (f.get("image") or {}).get("mean")})
+    s.result["series"] = {"rows": rows, "pixel_um": px}
+
+
+# ================================================================ calibration (phase 3)
+def calibration_captures(run: Run, s: Study) -> None:
+    """One image at each zoom position asked (or as it is), each noted with its position."""
+    positions = s.spec["calibration"].get("zoom_positions") or [None]
+    s.result["expected_captures"] = len(positions)
+    for k, pos in enumerate(positions):
+        run.check_stop()
+        if pos is not None:
+            _set_zoom(run, s, f"zoom_position[{k}]", pos, int(pos))
+        capture_one(run, s, zoom_position=pos if pos is not None else run.expect.get("zoom_position"))
+
+
+def calibration_analysis(run: Run, s: Study) -> None:
+    """um per pixel at each position from the micrometer's lines: pitch / period, against the file and the table."""
+    b = s.spec["calibration"]
+    axis, pitch = b.get("axis", "x"), float(b["pitch_um"])
+    rows = []
+    for cap, f in zip(s.result.get("captures", []), s.result.get("files", [])):
+        per = analysis.period(analysis.profile(dsximage.pixels(Path(f["file"])), axis))
+        pos = cap.get("zoom_position")
+        row = (optics.zoom_row(run.prof["zoom"]["table"], int(pos)) if pos is not None else None) or {}
+        rows.append({"zoom_position": pos, **per,
+                     "pixel_um": round(pitch / per["period_px"], 5) if per["period_px"] else None,
+                     "file_pixel_um": f["conditions"].get("pixel_um"), "table_pixel_um": row.get("pixel_um")})
+    s.result["calibration"] = {"axis": axis, "pitch_um": pitch, "rows": rows}
+
+
+# ================================================================ measure (phase 3: no instrument)
+def measure_compute(run: Run, s: Study) -> None:
+    b = s.spec["measure"]
+    src = requests.find(b["request"])
+    if not src:
+        raise StepFailed(f"request {b['request']} not found")
+    files = requests.result(src, b["study"]).get("files") or []
+    k = int(b.get("index", 0))
+    if k >= len(files):
+        raise StepFailed(f"{b['request']}/{b['study']} has no image {k} ({len(files)} images)")
+    f = files[k]
+    s.result["source"] = {"request": b["request"], "study": b["study"], "index": k,
+                          "reliable": requests.result(src, b["study"]).get("reliable")}
+    px = f["conditions"].get("pixel_um")
+    if not px:
+        raise StepFailed("the image's file has no pixel size")
+    w, h = dsximage.size(Path(f["file"]))
+    pts = [analysis.to_um(p, w, h, px) for p in b["points"]]
+    out = {"file": f["file"], "pixel_um": px, "points_um": [[round(x, 2), round(y, 2)] for x, y in pts]}
+    if b["what"] == "area":
+        out["area_um2"] = round(analysis.area(pts), 2)
+    else:
+        seg = analysis.path(pts)
+        out.update(segments_um=[round(v, 2) for v in seg], total_um=round(sum(seg), 2))
+    s.result["measure"] = out
 
 
 def read_files(run: Run, s: Study) -> None:
@@ -259,7 +357,7 @@ def read_files(run: Run, s: Study) -> None:
         p = Path(cap["file"])
         rec = {"file": str(p), "conditions": dsximage.conditions(p)}
         try:
-            rec["image"] = dsximage.stats(dsximage.pixels(p)[2])
+            rec["image"] = dsximage.stats(dsximage.pixels(p))
             if s.spec.get("images"):
                 rec["png"] = dsximage.preview(p, p.with_suffix(".png"))
         except ValueError as ex:

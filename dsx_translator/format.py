@@ -15,18 +15,23 @@ KINDS = {
                       "DSX-BSW's autofocus first. The .dsx (with its own record of the conditions) and a PNG"},
     "focus": {"phase": 2, "blocks": ["sample", "setup", "focus", "expect", "order"],
               "what": "DSX-BSW's autofocus (moves Z); Z before and after"},
-    "efi": {"phase": 3, "blocks": ["sample", "setup", "efi", "expect", "images", "order"],
+    "efi": {"phase": 3, "needs": "probe round 8 (DSX-BSW's 3D acquisition)",
+            "blocks": ["sample", "setup", "efi", "expect", "images", "order"],
             "what": "extended focus / height map over a Z range (DSX-BSW's 3D acquisition)"},
-    "series": {"phase": 3, "blocks": ["sample", "setup", "acquire", "series", "expect", "images", "order"],
-               "what": "images at one spot over time"},
-    "move": {"phase": 3, "blocks": ["sample", "move", "order"],
+    "series": {"phase": 3, "blocks": ["sample", "setup", "series", "expect", "images", "order"],
+               "what": "images at one spot over time (nothing moves): how far each drifted from the first, "
+                       "and its brightness"},
+    "move": {"phase": 3, "needs": "probe round 8 (the XY jogs)", "blocks": ["sample", "move", "order"],
              "what": "the stage to an offset from where the operator left it"},
-    "panorama": {"phase": 3, "blocks": ["sample", "setup", "panorama", "expect", "images", "order"],
+    "panorama": {"phase": 3, "needs": "probe round 8 (stitching, XY)",
+                 "blocks": ["sample", "setup", "panorama", "expect", "images", "order"],
                  "what": "tiles stitched into one image"},
-    "calibration": {"phase": 3, "blocks": ["sample", "setup", "calibration", "order"],
-                    "what": "um per pixel per zoom position on a stage micrometer"},
+    "calibration": {"phase": 3, "blocks": ["sample", "setup", "calibration", "images", "order"],
+                    "what": "um per pixel at each zoom position asked, from a stage micrometer's lines; against "
+                            "the file's own pixel size and the profile's zoom table"},
     "measure": {"phase": 3, "blocks": ["sample", "measure", "order"],
-                "what": "distances, heights, areas from a finished request's image, computed by dsxt"},
+                "what": "distances or an area on a finished request's image, from points you give (fractions "
+                        "of the image), in um; no instrument"},
 }
 
 # block -> {key: (type, help)}; types: "num", "int", "bool", "str", "enum:<list>", "auto|num", "list"
@@ -49,13 +54,23 @@ BLOCKS = {
     "focus": {"method": ("enum:auto", "auto: DSX-BSW's autofocus")},
     "efi": {"from_um": ("num", "Z start, from the operator's focus"), "to_um": ("num", "Z end"),
             "step_um": ("num", "Z step")},
-    "series": {"count": ("int", "images"), "interval_s": ("num", "seconds between them")},
+    "series": {"count": ("int", "images at the spot, 2..100"),
+               "interval_s": ("num", "seconds from one image's start to the next (a capture takes ~5-15 s); "
+                                     "default 0: one after the other")},
     "move": {"x_um": ("num", "offset from home, +x right"), "y_um": ("num", "offset from home, +y up"),
              "stay": ("bool", "make this the new home")},
     "panorama": {"x_um": ("num", "width"), "y_um": ("num", "height"), "overlap": ("num", "0.05..0.5")},
-    "calibration": {"target": ("enum:micrometer", "a stage micrometer"), "pitch_um": ("num", "its pitch")},
+    "calibration": {"target": ("enum:micrometer", "a stage micrometer under the objective, lines in view"),
+                    "pitch_um": ("num", "the micrometer's line pitch in um (e.g. 10)"),
+                    "zoom_positions": ("list", "zoom slider positions to measure at (0-15); default: as it is"),
+                    "axis": ("enum:x,y", "which way the lines repeat across the image: x (the lines run up and "
+                                         "down) or y; default x")},
     "measure": {"request": ("str", "a finished request id"), "study": ("str", "its study"),
-                "what": ("enum:distance,area,height", "what to measure")},
+                "index": ("int", "which of the study's images (default 0)"),
+                "what": ("enum:distance,area", "distance: each segment between the points and the total; "
+                                               "area: inside the points"),
+                "points": ("list", "[[fx, fy], ...]: fractions of the image's width and height (0..1, from "
+                                   "the top left); distance: 2 or more, area: 3 or more")},
 }
 TOP = {"kind", "sample", "setup", "acquire", "focus", "efi", "series", "move", "panorama", "calibration",
        "measure", "expect", "images", "order"}
@@ -77,7 +92,9 @@ def describe(prof: dict) -> dict:
     return {
         "request": "{name: study}; names of letters, digits, _ and - (1-64); studies run in the order of their "
                    "names (numbers as numbers), or of `order` when given",
-        "kinds": {k: {"phase": v["phase"], "what": v["what"], "blocks": v["blocks"]} for k, v in KINDS.items()},
+        "kinds": {k: {"phase": v["phase"], "what": v["what"], "blocks": v["blocks"],
+                      **({"not_yet": "waits for " + v["needs"]} if v.get("needs") else {})}
+                  for k, v in KINDS.items()},
         "blocks": {k: b(k) for k in BLOCKS},
         "expect": "[{quantity: a dotted result path, value, tol}]: checked after the run",
         "images": "true: PNG previews (results images.<name>.path)",
@@ -104,6 +121,8 @@ def _type_ok(t: str, v, prof: dict) -> str | None:
         return None if isinstance(v, bool) else "true or false"
     if t == "str":
         return None if isinstance(v, str) else "text"
+    if t == "list":
+        return None if isinstance(v, list) else "a list"
     if t == "auto|num":
         return None if v == "auto" or (isinstance(v, (int, float)) and not isinstance(v, bool)) else \
             "\"auto\" or a number"
@@ -181,8 +200,12 @@ def validate_study(name: str, st, prof: dict) -> dict:
         errors += check(setup, st, prof)
     acq_errors, warnings = _acquire(kind, st, prof)
     errors += acq_errors + _other(kind, st)
+    if kind in KIND_CHECKS:
+        errors += KIND_CHECKS[kind](st, prof)
+    if KINDS[kind].get("needs"):
+        warnings.append(f"{kind} validates but cannot run yet: it waits for {KINDS[kind]['needs']}")
     return {"ok": not errors, "kind": kind, "errors": errors, "warnings": warnings,
-            "runs_from_phase": KINDS[kind]["phase"]}
+            "runs_from_phase": KINDS[kind]["phase"], "runs": not KINDS[kind].get("needs")}
 
 
 # ---------------------------------------------------------------- setup checks: one small function each
@@ -235,6 +258,56 @@ def check_exposure(setup, st, prof) -> list[str]:
 
 
 SETUP_CHECKS = [check_zoom, check_brightness, check_exposure]
+
+
+# ---------------------------------------------------------------- kind checks: one small function each
+def _block(st: dict, name: str) -> dict:
+    return st.get(name) if isinstance(st.get(name), dict) else {}
+
+
+def check_series(st, prof) -> list[str]:
+    b = _block(st, "series")
+    n, gap = b.get("count"), b.get("interval_s", 0)
+    errs = [] if isinstance(n, int) and 2 <= n <= 100 else ["series.count: 2..100 images"]
+    if _num(gap) and gap < 0:
+        errs.append("series.interval_s: 0 or more")
+    if not errs and _num(gap) and n * max(gap, 10) / 60 > prof["limits"]["study_minutes_max"]:
+        errs.append(f"series: {n} images every {max(gap, 10):g} s is longer than limits.study_minutes_max "
+                    f"({prof['limits']['study_minutes_max']} min)")
+    return errs
+
+
+def check_calibration(st, prof) -> list[str]:
+    b = _block(st, "calibration")
+    errs = [] if _num(b.get("pitch_um")) and b["pitch_um"] > 0 else ["calibration.pitch_um: the micrometer's "
+                                                                     "pitch in um, more than 0"]
+    lo, hi = prof["zoom"]["positions"]
+    zp = b.get("zoom_positions", [])
+    if not isinstance(zp, list) or not all(isinstance(z, int) and lo <= z <= hi for z in zp) or len(zp) > 16:
+        errs.append(f"calibration.zoom_positions: up to 16 whole numbers {lo}..{hi}")
+    if "zoom" in _block(st, "setup") or "zoom_position" in _block(st, "setup"):
+        if zp:
+            errs.append("calibration: zoom_positions or setup's zoom, not both")
+    return errs
+
+
+def _point_ok(p) -> bool:
+    return isinstance(p, list) and len(p) == 2 and all(_num(v) and 0 <= v <= 1 for v in p)
+
+
+def check_measure(st, prof) -> list[str]:
+    b = _block(st, "measure")
+    errs = [f"measure.{k}: needed" for k in ("request", "study", "what", "points") if k not in b]
+    pts = b.get("points") if isinstance(b.get("points"), list) else []
+    if pts and not all(_point_ok(p) for p in pts):
+        errs.append("measure.points: [[fx, fy], ...], each between 0 and 1")
+    need = 3 if b.get("what") == "area" else 2
+    if "points" in b and len(pts) < need:
+        errs.append(f"measure.points: {need} or more for {b.get('what')}")
+    return errs
+
+
+KIND_CHECKS = {"series": check_series, "calibration": check_calibration, "measure": check_measure}
 
 
 def order(studies: dict) -> list[str]:

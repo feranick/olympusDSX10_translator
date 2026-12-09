@@ -15,9 +15,39 @@ TIMES = {
     "autofocus": (15.0, "measured: one read and ~7 s (C4)"),
     "snap": (17.0, "measured: two reads and 2.5-5 s to the file (C1, C2)"),
     "png": (1.0, "assumed: the PNG preview from the .dsx"),
+    "analysis": (0.5, "assumed: dsxt's own computing per image (numpy: drift 0.03 s, period 0.02 s, the file read)"),
     "go_ahead": (0.0, "the operator's time is not part of the estimate"),
     "restore": (10.0, "measured: one read per setting put back (C2)"),
 }
+
+
+def _block(st: dict, name: str) -> dict:
+    return st.get(name) if isinstance(st.get(name), dict) else {}
+
+
+def _series(st: dict, parts: list) -> list:
+    b = _block(st, "series")
+    n = b.get("count") if isinstance(b.get("count"), int) else 2
+    gap = b.get("interval_s", 0) if isinstance(b.get("interval_s", 0), (int, float)) else 0
+    each = max(float(gap), TIMES["snap"][0])
+    return parts + [("autosave", TIMES["autosave"][0]), (f"snap x{n}", TIMES["snap"][0] + (n - 1) * each),
+                    ("analysis", n * TIMES["analysis"][0]), ("restore", TIMES["restore"][0])]
+
+
+def _calibration(st: dict, parts: list) -> list:
+    zp = _block(st, "calibration").get("zoom_positions") or [None]
+    n = len(zp) if isinstance(zp, list) else 1
+    moves = sum(1 for z in zp if z is not None) if isinstance(zp, list) else 0
+    return parts + [("autosave", TIMES["autosave"][0]), (f"zoom x{moves}", moves * TIMES["zoom"][0]),
+                    (f"snap x{n}", n * TIMES["snap"][0]), ("analysis", n * TIMES["analysis"][0]),
+                    ("restore", TIMES["restore"][0])]
+
+
+def _measure(st: dict, parts: list) -> list:
+    return [("analysis", TIMES["analysis"][0])]
+
+
+KIND_PARTS = {"series": _series, "calibration": _calibration, "measure": _measure}
 
 
 def estimate(st: dict) -> dict:
@@ -39,9 +69,12 @@ def estimate(st: dict) -> dict:
             parts.append(("png", n * TIMES["png"][0]))
     elif kind == "focus":
         parts.append(("autofocus", TIMES["autofocus"][0]))
+    elif kind in KIND_PARTS:
+        parts = KIND_PARTS[kind](st, parts)
     else:
         return {"minutes": None, "parts": {}, "note": f"{kind}: estimated from phase {3}"}
-    parts.append(("restore", TIMES["restore"][0]))
+    if kind not in KIND_PARTS:
+        parts.append(("restore", TIMES["restore"][0]))
     total = sum(v for _, v in parts)
     assumed = sorted({k.split(" ")[0] for k, _ in parts
                       if TIMES.get(k.split(" ")[0], TIMES["setting"])[1].startswith("assumed")})

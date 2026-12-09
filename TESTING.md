@@ -73,3 +73,18 @@ under the objective (a coin, a printed page), DSX-BSW in BF, live on, not minimi
 | C10 | With the Remote Desktop session disconnected: C1 | as C1 (P1.1: setting and pressing without a drawn desktop) |
 | C11 | The Claude app: "take an image at x2.5 in BF and show it to me" | `run_studies`, `study_status`, `get_image`; the reliability reported |
 
+
+## Phase 3, first group: series, calibration, measure (2026.12.08.33)
+
+Before: `git pull`, then `python -m pip install -e ".[mcp]"` (numpy is new: quit the chat app first), restart the bridge and the chat app; `dsxt bridge status` shows .33; Remote
+Desktop disconnected if you can). E2-E4 need a stage micrometer (a slide with a ruled scale); its pitch in um is on
+it (often 10 um lines, every 10th longer). DSX-BSW in BF.
+
+| Test | Steps | Expected |
+|---|---|---|
+| E1 | Something with features in view (a coin, a printed page), in focus: `{"s": {"kind": "series", "series": {"count": 5}}}` | five `.dsx` in the study's folder; `series.rows`: t_s 0 then rising, `dx_um`, `dy_um` near 0 (the stage still), `match` above 0.9; reliable |
+| E2 | E1 with `"interval_s": 20`, and between the 2nd and 3rd image move the stage a little in X by hand (the joystick or the knob) | the later rows show the move in `dx_um` (sign: + when the features moved right in the image), `match` stays high; a `z.unchanged` or no warning; the intervals ~20 s |
+| E3 | The micrometer in view, its lines running up and down, in focus, at x2.5: `{"cal": {"kind": "calibration", "calibration": {"target": "micrometer", "pitch_um": <its pitch>}}}` | `calibration.rows[0]`: `lines` several, `contrast` high, `pixel_um` within a few % of the file's (`file_pixel_um`, ~2.15) and the table's; reliable. If the pitch is too fine for x2.5, try the larger divisions' pitch |
+| E4 | E3 with `"zoom_positions": [3, 5, 9]` (and refocus between them by hand if needed: run them one per request instead) | one row per position, each `pixel_um` near the file's; the zoom put back once at the end (`restored`: one zoom) |
+| E5 | E3 with `"axis": "y"` (lines still up and down) | unreliable: "no clear grating ... lines along the other axis" |
+| E6 | Stop the bridge (Ctrl+C). `{"m": {"kind": "measure", "measure": {"request": "<E3's id>", "study": "cal", "what": "distance", "points": [[0.1, 0.5], [0.9, 0.5]]}}}`, then in the Claude app: "measure the distance between two features on that image" | runs without the bridge; `total_um` = 0.8 x the image's width in um; in the app, the points placed from `get_image`; then start the bridge again |
