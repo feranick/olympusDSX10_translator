@@ -76,6 +76,7 @@ class Model:
     range3d: float = 1000.0
     base3d: str = "current"
     built3d: set = field(default_factory=set)     # the 3D pane and the Range tab: built when first shown
+    late_name: tuple | None = None     # G6: (looks left, the stored name) DSX-BSW writes back after Auto save is on
 
 
 def _ms_label(ms: float) -> str:
@@ -436,6 +437,8 @@ class SimBackend:
             self.m.auto[s] = not self.m.auto[s]
         elif n == "Enable auto save":
             self.m.autosave = not self.m.autosave
+            if self.m.autosave and self.faults.get("late_name"):      # G6, 2026-12-09
+                self.m.late_name = (int(self.faults["late_name"]), self.m.name)
         elif a in self.m.no_transfer:
             self.m.no_transfer[a] = not self.m.no_transfer[a]
         elif a == "lblSaveAsDialogCheckBox":
@@ -467,11 +470,19 @@ class SimBackend:
             self.m.base3d = self.BASE3D[a]
 
     def _tick(self) -> None:
-        """One look at DSX-BSW: the method's own light controls show after a few."""
+        """One look at DSX-BSW: the method's own light controls show after a few; the stored Auto save name comes
+        back a few looks after Auto save was turned on (fault late_name: G6)."""
         if self.m.lag > 0:
             self.m.lag -= 1
         if self.m.lag == 0:
             self.m.shown = self.m.method
+        if self.m.late_name:
+            left, name = self.m.late_name
+            if left <= 1:
+                self.m.name, self.m.late_name = name, None
+                self.m.pending.pop("txtAutoSaveFileName", None)
+            else:
+                self.m.late_name = (left - 1, name)
 
     TEXT_FIELDS = {"txtAutoSaveFolder": "folder", "txtAutoSaveFileName": "name"}
 

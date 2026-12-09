@@ -234,6 +234,8 @@ def measured(run, s) -> list[dict]:
 # ---------------------------------------------------------------- efi (DSX-BSW's 3D acquisition)
 def efi_plan(run, s) -> list[dict]:
     e = s.result.get("efi") or {}
+    if e.get("steps") is None:                  # the study stopped before the 3D set-up was read (G6)
+        return []
     lim = run.prof["limits"].get("z_travel_um") or 0
     out = [_c("efi.steps", (e.get("steps") or 0) >= 2, f"{e.get('steps')} step(s): DSX-BSW needs 2 or more",
               steps=e.get("steps"), pitch_um=e.get("pitch_um"))]

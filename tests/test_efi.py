@@ -141,3 +141,21 @@ def test_a_height_map_at_its_maximum_is_flagged():
     h = np.full((50, 50), 65535 * 0.0126)
     assert dsximage.height_stats(h, top_um=65535 * 0.0126)["at_top"] == 1.0
     assert dsximage.height_stats(h * 0.5, top_um=65535 * 0.0126)["at_top"] == 0.0
+
+
+def test_an_image_when_dsx_bsw_was_left_in_3d(sim_bridge):
+    """G6 (2026-12-09): DSX-BSW in 3D at the start, the image study found no 2D capture button. Now 2D is
+    selected first and 3D again at the end, on the tab it showed."""
+    m = sim_bridge.b.m
+    m.acq3d, m.tab3d = True, "startend"
+    m.built3d.add("pane")
+    r = api.run_studies({"i": {"kind": "image"}}, wait_s=2, inline=True)
+    s = api.study_status(r["request"], wait_s=60)
+    assert s["results"]["i"]["reliable"], s["results"]["i"]
+    assert m.acq3d and m.tab3d == "startend" and any(x["what"] == "3D selected" and x["ok"] for x in s["restored"])
+
+
+def test_an_image_in_2d_costs_no_extra_change(sim_bridge):
+    r = api.run_studies({"i": {"kind": "image"}}, wait_s=2, inline=True)
+    s = api.study_status(r["request"], wait_s=60)
+    assert s["results"]["i"]["reliable"] and not any(x["what"] == "3D selected" for x in s["restored"])

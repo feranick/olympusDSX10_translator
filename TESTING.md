@@ -99,7 +99,8 @@ with 5 slices, heights 310-395 um (1st-99th percentile), Z back at 39992, 15 che
 anywhere (the whole map at its 16-bit maximum); DSX-BSW was then minimized by mistake, the state after came back
 empty and every put-back was refused (2026.12.09.5: the window is brought back first; the study says it could not
 read DSX-BSW after). **G4 passed**: x1.0 Fast, 200 um: pitch 483.426 um, 1 step, refused before Z moved, no
-message from DSX-BSW, put back.
+message from DSX-BSW, put back. G6 with .4 failed before the scan: Auto save's name came back as "g4" a moment after
+dsxt turned Auto save on, and the image study found no 2D capture button (DSX-BSW left in 3D): fixed in .6.
 
 | Test | Steps | Expected |
 |---|---|---|

@@ -350,3 +350,15 @@ def test_autofocus_with_live_off_from_the_start(sim_bridge):
     r = api.run_studies({"f": {"kind": "focus", "focus": {"method": "auto"}}}, wait_s=2, inline=True)
     _answer_when_asked(r["request"], "yes")
     assert api.study_status(r["request"], wait_s=30)["results"]["f"]["reliable"]
+
+
+def test_the_stored_name_coming_back_after_auto_save_is_on_is_typed_again(sim_bridge):
+    """G6 (2026-12-09): Auto save turned on, the name typed and read "g6", then DSX-BSW put the stored "g4" back;
+    the study stopped. Now the fields are watched for a while and typed again once."""
+    b = sim_bridge.b
+    b.m.name = "old"
+    b.fault("late_name", 12)
+    r = api.run_studies({"g6": {"kind": "image"}}, wait_s=2, inline=True)
+    s = api.study_status(r["request"], wait_s=30)
+    assert s["results"]["g6"]["reliable"], s["results"]["g6"]
+    assert s["results"]["g6"]["files"][0]["file"].endswith("g6_0001.dsx")

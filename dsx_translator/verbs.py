@@ -453,12 +453,37 @@ def apply_autosave(ctx: Ctx, a: dict) -> dict:
     done["saveas"] = set_saveas(ctx, a.get("saveas"))
     if a.get("on"):
         done["on"] = set_box(ctx, True, name=C.AUTOSAVE_BOX)
-        # both fields keep typed text only when they lose the focus (C1 with .18): focus in, type, focus the other
-        if a.get("folder"):
-            done["folder"] = set_text(ctx, "txtAutoSaveFolder", str(a["folder"]), focus_out="txtAutoSaveFileName")
-        if a.get("name") is not None:
-            done["name"] = set_text(ctx, "txtAutoSaveFileName", str(a["name"]), focus_out="txtAutoSaveFolder")
+        if (done["on"] or {}).get("changed"):
+            ctx.pause(AUTOSAVE_ON_S)          # G6: DSX-BSW loads its stored name a moment after Auto save is on
+        for key, aid, other in FIELDS:
+            if a.get(key) is not None and (key == "name" or a[key]):
+                done[key] = set_field(ctx, aid, str(a[key]), other)
     return done
+
+
+AUTOSAVE_ON_S = 1.5
+# both fields keep typed text only when they lose the focus (C1 with .18): focus in, type, focus the other
+FIELDS = [("folder", "txtAutoSaveFolder", "txtAutoSaveFileName"), ("name", "txtAutoSaveFileName", "txtAutoSaveFolder")]
+
+
+def holds(ctx: Ctx, aid: str, text: str, looks: int = 5, every_s: float = 0.25) -> bool:
+    """The field still reads text after a while, not just at once (G6, 2026-12-09: the name read "g6", then
+    DSX-BSW put the stored "g4" back)."""
+    i = C.one(ctx.recs, aid, within=ctx.page(), aid=aid, pattern="Value", on_screen=False, enabled=None)
+    for _ in range(looks):
+        ctx.pause(every_s)
+        if ctx.refresh(i).get("value") != text:
+            return False
+    return True
+
+
+def set_field(ctx: Ctx, aid: str, text: str, focus_out: str) -> dict:
+    """set_text, then the value watched for a while; typed again once if DSX-BSW put the old one back."""
+    res = set_text(ctx, aid, text, focus_out=focus_out)
+    if holds(ctx, aid, text):
+        return res
+    again = set_text(ctx, aid, text, focus_out=focus_out)
+    return {**again, "typed_twice": True, "reached": bool(again.get("reached")) and holds(ctx, aid, text)}
 
 
 def v_set_autosave(ctx, a):
@@ -707,7 +732,8 @@ def v_set_3d(ctx, a):
     if not a.get("on", True):
         if _select(ctx, _aid(ctx, C.THREED["radio_2d"])):
             changed.append("2D")
-    ctx.settle(1.0)                                   # Pitch, Steps, Start and End follow the range
+    if changed:
+        ctx.settle(1.0)                               # Pitch, Steps, Start and End follow the range
     after = C.threed_now(ctx.recs)
     reached = after["on"] == bool(a.get("on", True)) and all(
         after.get(k) == a[k] for k in ("mode", "base", "preset") if a.get(k) is not None) and (

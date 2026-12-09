@@ -246,6 +246,14 @@ def point_autosave(run: Run, s: Study) -> None:
         raise StepFailed(f"Auto save could not be pointed at {s.dir}: it reads {res.get('after')}")
 
 
+def acquisition_2d(run: Run, s: Study) -> None:
+    """2D selected before a 2D capture (G6, 2026-12-09: DSX-BSW was left in 3D, the 2D capture button is hidden
+    then); 3D selected again at the end when it was, on the tab it showed."""
+    res = run.call("set_3d", {"on": False})
+    before = res.get("before") or {}
+    _push(run, res, "set_3d", {"on": True, "tab": before.get("tab")}, "3D selected")
+
+
 def capture_one(run: Run, s: Study, **note) -> dict:
     """One 2D capture into the study's folder; recorded in s.result["captures"] with `note`."""
     run.check_stop()
