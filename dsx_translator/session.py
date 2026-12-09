@@ -7,7 +7,8 @@ that until 2026.12.09.7. A session runs the same bridge in a thread of a small w
   - DSX-BSW: found or not, its version, minimized, over Remote Desktop;
   - the request running (whose, which study, its stage) with STOP (as `dsxt cancel`);
   - the last steps (bridge.log);
-  - End session: the bridge stops (asked first when a request runs); closing the window does the same.
+  - End session: the bridge stops (asked first when a request runs); closing the window does the same;
+  - Always on top (on unless turned off, the choice kept): DSX-BSW fills the screen and would hide the window.
 
 One at a time: a second `dsxt session` asks the first to come to the front and ends. The installer's request to end
 (lifecycle) stops the bridge cleanly, its heartbeat saying stopped, and closes the window. In phnt and ls6t a
@@ -27,6 +28,7 @@ from . import __version__, bridge, config, lifecycle, lock, requests, store
 
 POLL_MS = 1000
 RAISE = "session_raise"          # a second `dsxt session` writes it: the running one comes to the front
+PREFS = "session_window.json"    # the window's own choices (Always on top), kept for the next session
 LOG_LINES = 6
 
 
@@ -139,6 +141,14 @@ class Session:
             return True
         return False
 
+    def on_top(self) -> bool:
+        """Always on top: on unless the person turned it off (DSX-BSW fills the screen and would hide the window and
+        its STOP: 2026-12-09, H4)."""
+        return bool(store.read_json(self.folder / PREFS).get("on_top", True))
+
+    def set_on_top(self, on: bool) -> None:
+        store.write_json(self.folder / PREFS, {"on_top": bool(on)})
+
     def ask_other_to_raise(self) -> None:
         store.write_json(self.folder / RAISE, {"pid": os.getpid(), "time": time.time()})
 
@@ -182,6 +192,15 @@ def _window(s: Session, minimized: bool, close_after: float | None) -> int:
                          font=("Segoe UI", 10, "bold"), command=stop_request, state="disabled")
     stop_btn.pack(side="left")
     tk.Button(bar, text="End session", command=end, font=("Segoe UI", 10)).pack(side="right")
+    on_top = tk.BooleanVar(value=s.on_top())
+
+    def apply_on_top():
+        root.attributes("-topmost", bool(on_top.get()))
+        s.set_on_top(on_top.get())
+
+    tk.Checkbutton(bar, text="Always on top", variable=on_top, command=apply_on_top,
+                   font=("Segoe UI", 9)).pack(side="right", padx=12)
+    root.attributes("-topmost", bool(on_top.get()))
     root.protocol("WM_DELETE_WINDOW", end)
 
     def poll():
@@ -195,7 +214,7 @@ def _window(s: Session, minimized: bool, close_after: float | None) -> int:
             root.deiconify()
             root.lift()
             root.attributes("-topmost", True)
-            root.after(500, lambda: root.attributes("-topmost", False))
+            root.after(500, lambda: root.attributes("-topmost", bool(on_top.get())))
         if s.thread is not None and not s.thread.is_alive():
             root.destroy()                       # the bridge ended (the installer's request): nothing to show
             return

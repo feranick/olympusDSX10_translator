@@ -67,3 +67,12 @@ def test_lines_for_the_states():
 def test_the_console_bridge_says_its_kind(tmp_path):
     b = bridge.Bridge(bridge.make_backend(True), tmp_path / "c")
     assert b.heartbeat()["kind"] == "console"
+
+
+def test_always_on_top_is_on_until_turned_off(tmp_path):
+    s = session.Session(sim=True, folder=tmp_path / "b")
+    assert s.on_top()
+    s.set_on_top(False)
+    assert not session.Session(sim=True, folder=tmp_path / "b").on_top()
+    s.set_on_top(True)
+    assert s.on_top()
