@@ -32,4 +32,7 @@
 - 2026-12-08: `dsxt bridge timing` with .18: full read 24.8 s, light read 7.6 s, one control 0.009 s. C1 with .18:
   91 s in all, but Auto save kept the previous folder: the folder field, like the name, keeps typed text only when
   it loses the focus (.19).
+- 2026-12-08: .19 first answered by an old .18 bridge still running (its heartbeat showed .18); stopped by its pid.
+  C1 with .19: the Save As checkbox below the settings panel's fold ("0 on screen"): .20 finds settings controls
+  scrolled or not, leaves a greyed Save As, logs every bridge answer (calls.jsonl).
 

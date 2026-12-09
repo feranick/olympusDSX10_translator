@@ -203,8 +203,11 @@ class SimBackend:
             if not ups:
                 continue
             shown = all(a in self.m.expanded for a in ups)
+            # C1 with .19: with Auto save open, the sections under it are below the panel's fold
+            below = "expAutoSavePage" in self.m.expanded and any(
+                exp_ids[p] in ("expImageTransfer", "expSaveAsDialog") for p in self.anc[r["i"]] if p in exp_ids)
             if "frmIlluminationSetting" not in (r.get("path") or ""):
-                r["offscreen"] = not shown
+                r["offscreen"] = not shown or below
 
     def _render_dialog(self) -> None:
         kids = [r for r in self.tree if self.dialog_root in self.anc[r["i"]]]

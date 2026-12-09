@@ -295,7 +295,7 @@ def _expand(ctx: Ctx, panel: str) -> bool:
     r = C.expander(ctx.recs, panel)
     if r is None or r.get("expand") != "collapsed":
         return False
-    i = C.one(ctx.recs, panel, aid=C.EXPANDERS[panel], pattern="ExpandCollapse")
+    i = C.one(ctx.recs, panel, aid=C.EXPANDERS[panel], pattern="ExpandCollapse", on_screen=False)
     ctx.act(i, "expand")
     ctx.wait_one(i, lambda r: r.get("expand") == "expanded", 8)
     if panel == "page":                     # its sections are in the tree only once the page is built
@@ -322,7 +322,8 @@ def close_panels(ctx: Ctx, opened: list[str]) -> None:
 
 def _box(ctx: Ctx, aid: str | None = None, name: str | None = None) -> int:
     crit = {"aid": aid} if aid else {"name": name, "type_": "CheckBox"}
-    return C.one(ctx.recs, aid or name, pattern="Toggle", enabled=None, **crit)
+    # in the settings page, scrolled into view or not (C1 with .19: Save As was below the panel's fold)
+    return C.one(ctx.recs, aid or name, pattern="Toggle", enabled=None, on_screen=False, **crit)
 
 
 def set_box(ctx: Ctx, want: bool | None, aid: str | None = None, name: str | None = None) -> dict | None:
@@ -334,7 +335,7 @@ def set_box(ctx: Ctx, want: bool | None, aid: str | None = None, name: str | Non
 def set_text(ctx: Ctx, aid: str, text: str, focus_out: str | None = None, timeout: float = 10) -> dict:
     """SetValue; with focus_out, focus in first and move the focus to that control after (round 7: the file name
     holds only so; the folder holds with SetValue alone)."""
-    i = C.one(ctx.recs, aid, aid=aid, pattern="Value")
+    i = C.one(ctx.recs, aid, aid=aid, pattern="Value", on_screen=False)
     before = ctx.recs[i].get("value")
     if before == text:
         return {"before": before, "after": before, "changed": False, "reached": True}
@@ -342,9 +343,21 @@ def set_text(ctx: Ctx, aid: str, text: str, focus_out: str | None = None, timeou
         ctx.act(i, "focus")
     ctx.act(i, "set_value", text)
     if focus_out:
-        ctx.act(C.one(ctx.recs, focus_out, aid=focus_out), "focus")
+        ctx.act(C.one(ctx.recs, focus_out, aid=focus_out, on_screen=False), "focus")
     ok = ctx.wait_one(i, lambda r: r.get("value") == text, timeout)
     return {"before": before, "after": ctx.recs[i].get("value"), "changed": True, "reached": ok}
+
+
+def set_saveas(ctx: Ctx, want: bool | None) -> dict | None:
+    """The Save As dialog option, only while it can be changed: it is greyed while Auto save is on, and then no
+    Save As dialog comes (round 7), so a greyed one is left as it is and said so."""
+    sa = C.by_aid(ctx.recs, C.SAVEAS)
+    if want is None or sa is None or C.toggle_on(sa) == want:
+        return None
+    if not sa.get("enabled"):
+        return {"changed": False, "greyed": True, "reads": C.toggle_on(sa),
+                "note": "greyed while Auto save is on: no Save As dialog comes then"}
+    return set_box(ctx, want, aid=C.SAVEAS)
 
 
 def autosave_now(recs: list[dict]) -> dict:
@@ -371,12 +384,11 @@ def v_set_autosave(ctx, a):
         # Save As is greyed while Auto save is on (round 7): changed before Auto save turns on, after it turns off
         if a.get("on") is False:
             done["on"] = set_box(ctx, False, name=C.AUTOSAVE_BOX)
-        if a.get("saveas") is not None and C.toggle_on(C.by_aid(ctx.recs, C.SAVEAS)) != a["saveas"]:
-            done["saveas"] = set_box(ctx, a["saveas"], aid=C.SAVEAS)
+        done["saveas"] = set_saveas(ctx, a.get("saveas"))
         if a.get("on"):
             done["on"] = set_box(ctx, True, name=C.AUTOSAVE_BOX)
         if a.get("on"):
-            f = C.one(ctx.recs, "the Auto save folder", aid="txtAutoSaveFolder", enabled=None)
+            f = C.one(ctx.recs, "the Auto save folder", aid="txtAutoSaveFolder", enabled=None, on_screen=False)
             if ctx.wait_one(f, lambda r: bool(r.get("enabled")), 10):
                 ctx.read()                  # the file fields are enabled only now
             # both fields keep typed text only when they lose the focus (C1 with .18: the folder, set alone, went

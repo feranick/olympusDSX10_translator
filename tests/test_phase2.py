@@ -85,6 +85,21 @@ def test_text_holds_only_with_focus_in_and_out(b, field, other):
     assert verbs.autosave_now(ctx.read())["name" if "Name" in field else "folder"] == "x"
 
 
+def test_saveas_greyed_is_left_and_said(b, tmp_path):
+    """C1 with .19: Auto save already on, Save As greyed (and below the fold): not changed, said so."""
+    b.b.m.autosave, b.b.m.saveas = True, True
+    r = call(b, "set_autosave", on=True, folder=str(tmp_path), name="s", no_transfer=True, saveas=False)
+    assert r["ok"] and r["steps"]["saveas"]["greyed"] and r["after"]["folder"] == str(tmp_path)
+
+
+def test_request_logs_every_bridge_answer(sim_bridge):
+    r = api.run_studies({"a": {"kind": "image"}}, wait_s=20, inline=True)
+    api.study_status(r["request"], wait_s=30)
+    lines = (requests.find(r["request"]) / "calls.jsonl").read_text().splitlines()
+    autosave = [json.loads(x) for x in lines if '"set_autosave"' in x][0]
+    assert autosave["answer"]["did"] and autosave["ok"]
+
+
 def test_autosave_moves_to_a_new_folder_with_the_same_name(b, tmp_path):
     """C1 with .18: Auto save already on with the name asked; only the folder changes."""
     (tmp_path / "a").mkdir()

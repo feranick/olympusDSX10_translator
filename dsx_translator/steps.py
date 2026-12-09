@@ -7,6 +7,7 @@ is back before its own brightness is put back (white paper 3.2: restore at the e
 """
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,14 +70,31 @@ class Run:
     def call(self, verb: str, args: dict | None = None) -> dict:
         t = time.time()
         rec = {"verb": verb, "ok": False}
+        out: dict = {}
         try:
             out = self._call(verb, args or {}, timeout_s=verbs.TABLE[verb].allowance_s + 15,
                              late_s=LATE_S)
             b = out.pop("_bridge", None) or {}
             rec.update(ok=True, late=b.get("late"), late_answer=b.get("late_answer"), reads=out.get("reads"))
             return out
+        except Exception as ex:
+            rec["error"] = str(ex)[:1000]
+            raise
         finally:
-            self.calls.append({**rec, "seconds": round(time.time() - t, 2)})
+            rec["seconds"] = round(time.time() - t, 2)
+            self.calls.append(rec)
+            self.log_call(verb, args, rec, out)
+
+    def log_call(self, verb: str, args: dict | None, rec: dict, out: dict) -> None:
+        """Every bridge answer in full, one JSON line each, in the request folder (calls.jsonl): what the bridge
+        did, step by step, when a study fails."""
+        line = {"t": time.strftime("%H:%M:%S"), "verb": verb, "args": args or {}, **rec,
+                "answer": {k: v for k, v in out.items() if k != "tree"}}
+        try:
+            with open(self.f / "calls.jsonl", "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
+        except OSError:
+            pass
 
     def check_stop(self) -> None:
         c = requests.cancelled(self.f)
