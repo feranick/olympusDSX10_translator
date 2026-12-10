@@ -26,7 +26,7 @@ import socket
 import sys
 from pathlib import Path
 
-MODULES = ("numpy", "scipy", "skimage", "tifffile", "PIL", "psutil", "mcp", "lab_translator", "cryptography", "segno",
+MODULES = ("numpy", "tifffile", "PIL", "psutil", "mcp", "lab_translator", "cryptography", "segno",
            "dsx_translator")
 WINDOWS_MODULES = ("comtypes",)
 # the PATH helpers, the log and the imports check are labt's (labt 2026.12.10.6: the same functions were in ls6t,

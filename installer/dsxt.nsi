@@ -307,7 +307,7 @@ Section "-setup" SecSetup
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The dsxt commands, the session (the bridge in a window; on a facility PC, labt's session for users' chats), the admin page, the MCP server, a private Python with every package (numpy, scipy, scikit-image, tifffile, Pillow, comtypes, mcp, labt, Tk), the guides and examples."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The dsxt commands, the session (the bridge in a window; on a facility PC, labt's session for users' chats), the admin page, the MCP server, a private Python with every package (numpy, tifffile, Pillow, comtypes, mcp, labt, Tk), the guides and examples."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "dsxt and dsxt-mcp for every account, also over SSH (the Claude app's entry is then simply dsxt-mcp)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Every account: dsxt session, dsxt PowerShell, the guides, Connect from another computer. Administrators only: Uninstall."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "A facility PC (dsxt admin init): the firewall lets users' chats reach dsxt session on TCP 8873 (domain and private networks). Off: no one else can pair."

@@ -1,9 +1,8 @@
-"""analysis.py: what dsxt computes from images itself (phase 3), with the standard libraries: pure functions on
-numpy arrays, no instrument, no files.
+"""analysis.py: what dsxt computes from images itself (phase 3): pure functions on numpy arrays, no instrument, no files.
 
-- gray: an image's green channel, shrunk by block means (scikit-image);
-- drift: how far the features moved between two images (scikit-image's phase cross-correlation, sub-pixel);
-- profile / period: the repeat of a grating along x or y (a stage micrometer), from scipy's periodogram;
+- gray: an image's green channel;
+- drift: how far the features moved between two images (Hann-windowed FFT cross-correlation with sub-pixel DFT);
+- profile / period: the repeat of a grating along x or y (a stage micrometer), from a zero-padded Hann periodogram;
 - to_um / distance / path / area: points given as fractions of the image's width and height, in um.
 """
 from __future__ import annotations
@@ -11,9 +10,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy import signal
-from skimage.filters import window
-from skimage.registration import phase_cross_correlation
 
 
 # ---------------------------------------------------------------- images
@@ -30,12 +26,47 @@ def _overlap(a: np.ndarray, b: np.ndarray, dx: int, dy: int) -> tuple[np.ndarray
             b[max(0, dy):min(h, h + dy), max(0, dx):min(w, w + dx)])
 
 
+def _hann2d(shape: tuple[int, int]) -> np.ndarray:
+    wy = np.hanning(shape[0]) if shape[0] > 1 else np.ones(1)
+    wx = np.hanning(shape[1]) if shape[1] > 1 else np.ones(1)
+    return np.outer(wy, wx)
+
+
+def _upsampled_dft(data: np.ndarray, region: int, upsample: int, offsets: tuple[float, float]) -> np.ndarray:
+    """Matrix-multiply DFT in a region x region window around offsets (Guizar-Sicairos et al. 2008)."""
+    im2pi = 1j * 2.0 * math.pi
+    ny, nx = data.shape
+    ky = np.fft.ifftshift(np.arange(ny) - ny // 2)[:, None]
+    kx = np.fft.ifftshift(np.arange(nx) - nx // 2)[:, None]
+    y_out = (np.arange(region) - offsets[0])[None, :]
+    x_out = (np.arange(region) - offsets[1])[None, :]
+    ker_y = np.exp((-im2pi / (ny * upsample)) * (ky * y_out))
+    ker_x = np.exp((-im2pi / (nx * upsample)) * (kx * x_out))
+    return ker_y.T @ data @ ker_x
+
+
 def _register(a: np.ndarray, b: np.ndarray, upsample: int) -> tuple[float, float]:
-    """(dx, dy) of b's features from a's: phase cross-correlation of the two, mean removed, Hann-windowed."""
-    win = window("hann", a.shape)
-    shift, _, _ = phase_cross_correlation((a - a.mean()) * win, (b - b.mean()) * win, upsample_factor=upsample,
-                                          normalization=None)
-    return -float(shift[1]), -float(shift[0])         # skimage: the shift that registers b onto a
+    """(dx, dy) of b's features from a's: Hann-windowed cross-correlation with sub-pixel DFT refinement."""
+    win = _hann2d(a.shape)
+    fa = np.fft.fft2((a - a.mean()) * win)
+    fb = np.fft.fft2((b - b.mean()) * win)
+    cc = fa * np.conj(fb)
+    xc = np.fft.ifft2(cc)
+    iy, ix = np.unravel_index(int(np.argmax(np.abs(xc))), xc.shape)
+    ny, nx = a.shape
+    sy = float(iy - ny if iy > ny // 2 else iy)
+    sx = float(ix - nx if ix > nx // 2 else ix)
+    if upsample > 1:
+        sy = round(sy * upsample) / upsample
+        sx = round(sx * upsample) / upsample
+        region = int(math.ceil(upsample * 1.5))
+        shift_off = region // 2
+        up = np.conj(_upsampled_dft(np.conj(cc), region, upsample,
+                                    (shift_off - sy * upsample, shift_off - sx * upsample)))
+        uy, ux = np.unravel_index(int(np.argmax(np.abs(up))), up.shape)
+        sy += (float(uy) - shift_off) / upsample
+        sx += (float(ux) - shift_off) / upsample
+    return -sx, -sy
 
 
 def drift(first: np.ndarray, other: np.ndarray, upsample: int = 20) -> dict:
@@ -69,7 +100,15 @@ def period(p, shortest_px: float = 4.0, fewest: int = 3, pad: int = 32) -> dict:
     n = len(p)
     if n < 2 * fewest or p.std() < 1e-3:                     # flat (to rounding): no repeat at all
         return {"period_px": None, "lines": None, "contrast": None}
-    f, pw = signal.periodogram(p, window="hann", nfft=pad * n, detrend="constant", scaling="spectrum")
+    nfft = pad * n
+    win = 0.5 - 0.5 * np.cos(2.0 * math.pi * np.arange(n) / n)
+    spec = np.fft.rfft((p - p.mean()) * win, n=nfft)
+    pw = (spec.real ** 2 + spec.imag ** 2) / (win.sum() ** 2)
+    if nfft % 2 == 0:
+        pw[1:-1] *= 2.0
+    else:
+        pw[1:] *= 2.0
+    f = np.fft.rfftfreq(nfft)
     band = (f >= fewest / n) & (f <= 1.0 / shortest_px)
     if not band.any() or not pw[band].any():
         return {"period_px": None, "lines": None, "contrast": None}

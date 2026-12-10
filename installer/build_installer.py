@@ -6,8 +6,8 @@
 Runs on Windows, macOS or Linux with Python 3.14+ and pip (phnt's build_installer.py is the model). It:
   1. takes python.org's embeddable Python for 64-bit Windows (downloaded once to build/installer/cache, or
      --python-zip FILE) and turns on its site-packages ('import site' in its ._pth file);
-  2. builds the dsx-translator wheel and installs it, with its extra mcp and every dependency (numpy, scipy,
-     scikit-image, tifffile, Pillow, comtypes), as Windows wheels into that Python's Lib/site-packages (pip
+  2. builds the dsx-translator wheel and installs it, with its extra mcp and every dependency (numpy,
+     tifffile, Pillow, comtypes), as Windows wheels into that Python's Lib/site-packages (pip
      --platform win_amd64: no compiler, nothing runs at install time);
   3. adds tkinter (the go-ahead and STOP windows at the PC), which the embeddable Python lacks: Lib/tkinter,
      _tkinter.pyd, the Tcl/Tk DLLs and the tcl folder, copied from a full Windows Python of the same version
@@ -48,7 +48,7 @@ EXTRAS = "mcp"
 # on macOS or Linux would leave them out
 WINDOWS_ONLY = ["comtypes>=1.2", "pywin32>=306", "colorama"]
 DOCS = ["README.md", "INSTALL.md"]
-SLIM = ("numpy", "scipy", "skimage", "PIL", "tifffile")    # their test suites: never imported
+SLIM = ("numpy", "PIL", "tifffile")                        # their test suites: never imported
 
 CSS = """body{font-family:Segoe UI,system-ui,sans-serif;max-width:1000px;margin:2em auto;padding:0 1em;line-height:1.5;
 color:#1d1d1f}code,pre{font-family:Consolas,monospace;background:#f3f3f3}pre{padding:.8em;overflow-x:auto}

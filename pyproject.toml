@@ -11,9 +11,7 @@ requires-python = ">=3.14"
 authors = [{ name = "Nicola Ferralis", email = "ferralis@mit.edu" }]
 license = { text = "MIT" }
 dependencies = [
-    "numpy>=1.24",                                  # arrays
-    "scipy>=1.10",                                  # a grating's period (periodogram)
-    "scikit-image>=0.21",                           # drift (phase cross-correlation), block means
+    "numpy>=1.24",                                  # arrays, FFT drift & grating periodogram
     "tifffile>=2023.1",                             # the .dsx files' pixels
     "Pillow>=10",                                   # PNG previews, screenshots
     "lab_translator==2026.12.10.6",                 # labt: the facility layer (also provides psutil, filelock, segno, cryptography)
