@@ -139,7 +139,9 @@ def study_status(request: str, wait_s: float = 40) -> dict:
 @tool
 def confirm(request: str, answer: str, question_id: str = "") -> dict:
     """The person's own answer (yes or no) to the go-ahead question, only when the instrument allows answers from
-    the chat (awaiting_confirmation.answer_in lists the chat). Never answer for the person."""
+    the chat (awaiting_confirmation.answer_in lists the chat). Show the person the question word for word and call
+    this only with the answer they gave: never answer for the person. In a facility session: this account's
+    requests only."""
     return api.confirm(request, answer, question_id or None, by="chat")
 
 

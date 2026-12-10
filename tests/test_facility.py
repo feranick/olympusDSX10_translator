@@ -224,3 +224,19 @@ def test_a_stale_lock_is_not_carried_into_live(env, monkeypatch):
     lk.write_text('{"request": "old", "pid": 1}')
     assert dfac.FAC.init(make_cert=None)["ok"]
     assert not (env / "facility2" / "live" / "lock.json").exists() and not (env / "facility2" / "lock.json").exists()
+
+
+def test_a_chat_answers_only_its_own_accounts_go_ahead(fac, sim_bridge, monkeypatch):
+    """operator.chat_answers on a facility PC (2026-12-10): the person answers in their own chat, but a chat never
+    answers another account's go-ahead."""
+    p = profile.load()
+    p["operator"]["chat_answers"] = True
+    profile.save(p)
+    r = api.run_studies({"f": {"kind": "focus", "focus": {"method": "auto"}}}, wait_s=2, inline=True)
+    assert r["ok"], r
+    with monkeypatch.context() as m:
+        m.setattr("lab_translator.facility.current_user", lambda: "another-account")
+        out = api.confirm(r["request"], "yes")
+        assert not out["ok"] and "another account" in out["errors"][0]
+    assert api.confirm(r["request"], "yes")["ok"]
+    assert _finished(r["request"])["state"] == "finished"

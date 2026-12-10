@@ -98,7 +98,13 @@ changes until an admin makes the facility folder.
 4. **End session**: the chat loses access at once; a request that is running runs on, and dsxt keeps serving it (a
    small window with the request and STOP) until it has put DSX-BSW back. Leaving the PC: lock the screen, do not log
    off.
-5. **Your own SSH entry** (`dsxt-mcp`) stays the admin's way in. While someone else has a session its requests are
+5. **The go-ahead in the chat** (optional): by default a Z move's go-ahead is answered only at the PC (the session
+   window's Yes / No, or `dsxt confirm`). To let people answer it in their own chat as well, as an elevated
+   Administrator: `dsxt profile set operator.chat_answers true` (`false` turns it off). It is the instrument's
+   setting, for every account; each chat answers only its own account's request, and only with what the person
+   typed (the chat shows the question word for word first). Turn it on only if whoever answers can see the stage, or
+   trusts what the request will move.
+6. **Your own SSH entry** (`dsxt-mcp`) stays the admin's way in. While someone else has a session its requests are
    refused, saying whose session it is: end it from the admin page first if you need the DSX.
 
 The installer opens TCP port 8873 in Windows' firewall for the users' chats (domain and private networks; the section

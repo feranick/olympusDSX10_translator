@@ -345,6 +345,13 @@ def confirm(request: str, answer: str, question_id: str | None = None, by: str =
         return {"ok": False, "errors": ["answers from the chat are off on this instrument (profile "
                                         "operator.chat_answers): the person answers in the window at the PC or with "
                                         f"dsxt confirm {f.name[4:]} yes|no"]}
+    if by == "chat" and config.facility_active():
+        # a facility PC: a chat answers only its own account's go-ahead (2026-12-10, with chat answers on)
+        from lab_translator.facility import current_user
+        owner = requests.request(f).get("user")
+        if owner and owner != current_user():
+            return {"ok": False, "errors": [f"request {f.name[4:]} is another account's: its go-ahead is answered "
+                                            "by that account, in the session window at the PC or its own chat"]}
     return goahead.answer(f, question_id, answer, by)
 
 

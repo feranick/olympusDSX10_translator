@@ -88,7 +88,7 @@
  },
  {
   "name": "confirm",
-  "description": "The person's own answer (yes or no) to the go-ahead question, only when the instrument allows answers from\nthe chat (awaiting_confirmation.answer_in lists the chat). Never answer for the person.",
+  "description": "The person's own answer (yes or no) to the go-ahead question, only when the instrument allows answers from\nthe chat (awaiting_confirmation.answer_in lists the chat). Show the person the question word for word and call\nthis only with the answer they gave: never answer for the person. In a facility session: this account's\nrequests only.",
   "inputSchema": {
    "properties": {
     "request": {

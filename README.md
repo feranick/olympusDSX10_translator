@@ -64,7 +64,7 @@ A study (phase 2): `{"1_overview": {"kind": "image", "setup": {"zoom": 2.5, "met
 `method` (BF, OBQ, DF, MIX, DIC), `brightness` (not DF), `exposure` ("auto" or a slider position) or `exposure_ms`; a
 key left out keeps what DSX-BSW has. Autofocus moves Z: it needs `limits.z_travel_um` > 0 in the profile (a person
 sets it) and the operator's go-ahead, asked once per request in a window at the PC (or `dsxt confirm`; in the chat
-only when `operator.chat_answers` is on).
+only when `operator.chat_answers` is on; on a facility PC, a chat answers only its own account's request).
 
 Phase 3, the first group:
 
