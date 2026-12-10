@@ -2,6 +2,10 @@
 # silently on a clean Windows runner and running it on the simulator (no DSX-BSW there), and attaches it to the tag's
 # GitHub release. Also runs by hand (Actions > installer > Run workflow): the installer is then kept as an artifact.
 # Modelled on phnt's (phenom_translator/.github/workflows/installer.yml).
+# Job client (2026.12.09.23): dsxt's own labt-client for facility users' computers, built from client_tools/dsxt.json
+# by labt's reusable workflow, tested on Linux, macOS and Windows and attached to the same release:
+# labt-client-dsxt.mcpb, labt-client-dsxt-setup.exe, install-labt-client-dsxt.sh, the programs. Its @tag is the labt
+# that pyproject.toml pins: move them together.
 name: installer
 
 on:
@@ -191,3 +195,13 @@ jobs:
             gh release create $tag --title $tag --notes "Windows installer: dsxt-setup-$tag.exe (INSTALL.md, 'The installer')."
           }
           gh release upload $tag (Get-ChildItem dist\dsxt-setup-*).FullName --clobber
+
+  client:
+    uses: feranick/lab_translator/.github/workflows/client.yml@2026.12.09.26
+    permissions:
+      contents: write
+    with:
+      tool: dsxt
+      title: "Digital microscope (Olympus DSX1000)"
+      keywords: "microscope,optical microscopy,olympus"
+      labt_install: python installer/labt.py install

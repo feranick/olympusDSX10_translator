@@ -90,7 +90,9 @@ changes until an admin makes the facility folder.
    needs **labt-client** once, from labt's [releases](https://github.com/feranick/lab_translator/releases/latest):
    for most people the entry for any instrument (Claude desktop: `labt-client.mcpb`; other apps:
    `labt-client-setup.exe` or `install-labt-client.sh`), restarting the chat app once after the first pairing; for
-   several instruments at once, the DSX's own entry (`labt-client-dsxt.mcpb`, `--name dsxt`). labt's
+   several instruments at once, the DSX's own entry, from **dsxt's** [releases](https://github.com/feranick/olympusDSX10_translator/releases/latest)
+   (`labt-client-dsxt.mcpb`, `labt-client-dsxt-setup.exe`, `install-labt-client-dsxt.sh`; the session window names
+   them). labt's
    [user's guide](https://github.com/feranick/lab_translator/blob/main/USER_GUIDE.md) has the details. They type the
    line in the chat; the chat pairs and runs studies within their limits, the refusals saying so and whom to ask.
 4. **End session**: the chat loses access at once; a request that is running runs on, and dsxt keeps serving it (a

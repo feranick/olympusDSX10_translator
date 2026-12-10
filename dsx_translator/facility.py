@@ -91,6 +91,7 @@ class _LazyTools:
 
 INSTRUMENT = Instrument(
     tool="dsxt", title="the DSX", prefix="DSXT", port=8873, version=__version__,
+    repo="https://github.com/feranick/olympusDSX10_translator",     # its releases hold labt-client-dsxt (labt .26)
     home=config.home, facility_dir=config.facility_dir,
     profile=profile.load, profile_path=config.profile_path,
     limits=LIMITS, kinds=KINDS, default_kinds=DEFAULT_KINDS,

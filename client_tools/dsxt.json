@@ -1,0 +1,174 @@
+[
+ {
+  "name": "study_format",
+  "description": "The study format (kinds with the phase that runs them, blocks with types and help, conventions, an\nexample), this instrument's choices and limits from its profile, and dsxt's status (version, phase, mode,\nprofile reviewed, the bridge alive).",
+  "inputSchema": {
+   "properties": {},
+   "title": "study_formatArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "validate_studies",
+  "description": "Static checks of {name: study}: {studies: {name: {ok, kind, errors (each says the fix), warnings,\nestimate (minutes, parts, which timings are assumed), runs_from_phase}}, order, minutes}.",
+  "inputSchema": {
+   "properties": {
+    "studies": {
+     "additionalProperties": true,
+     "title": "Studies",
+     "type": "object"
+    }
+   },
+   "required": [
+    "studies"
+   ],
+   "title": "validate_studiesArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "instrument",
+  "description": "status: the instrument as DSX-BSW shows it, read only (objective, stage XY and Z, view, zoom, method,\nbrightness, exposure, AUTO, ISO, live, Auto save, busy), a one-line summary, summary.can_image and warnings.\ndiscover: the same plus every control saved and a profile proposal for a person to review (it does not change\nthe profile in use).",
+  "inputSchema": {
+   "properties": {
+    "action": {
+     "default": "status",
+     "title": "Action",
+     "type": "string"
+    }
+   },
+   "title": "instrumentArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "run_studies",
+  "description": "Validate {name: study} and start the request in its own process; returns within wait_s (<= 45) with the\nrequest id and its progress (or awaiting_confirmation, or the refusal with every error).",
+  "inputSchema": {
+   "properties": {
+    "studies": {
+     "additionalProperties": true,
+     "title": "Studies",
+     "type": "object"
+    },
+    "wait_s": {
+     "default": 40,
+     "title": "Wait S",
+     "type": "number"
+    }
+   },
+   "required": [
+    "studies"
+   ],
+   "title": "run_studiesArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "study_status",
+  "description": "Progress (state, stage, study i of n, eta_s) or, once it ended, results per study (reliable,\nunreliable_because, setup read back, files with their recorded conditions, focus) and what was restored.\nawaiting_confirmation when the go-ahead waits. Waits up to wait_s (<= 50) for a change.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "title": "Request",
+     "type": "string"
+    },
+    "wait_s": {
+     "default": 40,
+     "title": "Wait S",
+     "type": "number"
+    }
+   },
+   "required": [
+    "request"
+   ],
+   "title": "study_statusArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "confirm",
+  "description": "The person's own answer (yes or no) to the go-ahead question, only when the instrument allows answers from\nthe chat (awaiting_confirmation.answer_in lists the chat). Never answer for the person.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "title": "Request",
+     "type": "string"
+    },
+    "answer": {
+     "title": "Answer",
+     "type": "string"
+    },
+    "question_id": {
+     "default": "",
+     "title": "Question Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "request",
+    "answer"
+   ],
+   "title": "confirmArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "cancel",
+  "description": "STOP a request: it stops between steps, puts DSX-BSW's set-up back as it found it and keeps the partial\nresults. No question first.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "title": "Request",
+     "type": "string"
+    }
+   },
+   "required": [
+    "request"
+   ],
+   "title": "cancelArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "jobs",
+  "description": "Recent requests (state, who, studies) and who holds the instrument.",
+  "inputSchema": {
+   "properties": {},
+   "title": "jobsArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "get_image",
+  "description": "A study's image (its PNG preview; index among the study's captures) to look at; height: true for an efi\nstudy's height map instead (bright is high). The study must have asked images: true.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "title": "Request",
+     "type": "string"
+    },
+    "study": {
+     "title": "Study",
+     "type": "string"
+    },
+    "index": {
+     "default": 0,
+     "title": "Index",
+     "type": "integer"
+    },
+    "height": {
+     "default": false,
+     "title": "Height",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "request",
+    "study"
+   ],
+   "title": "get_imageArguments",
+   "type": "object"
+  }
+ }
+]
