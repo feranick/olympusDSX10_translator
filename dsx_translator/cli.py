@@ -28,7 +28,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, api, bridge, bridge_client, config, profile, runner, store, window
+from . import __version__
 
 
 def _out(obj) -> int:
@@ -43,14 +43,17 @@ def _studies(file: str):
 
 # ================================================================ commands
 def cmd_status(a):
+    from . import api
     return _out(api.status())
 
 
 def cmd_format(a):
+    from . import api
     return _out(api.study_format())
 
 
 def cmd_validate(a):
+    from . import api
     try:
         return _out(api.validate(_studies(a.file)))
     except ValueError as ex:
@@ -58,6 +61,7 @@ def cmd_validate(a):
 
 
 def cmd_run(a):
+    from . import api
     try:
         return _out(api.run_studies(_studies(a.file), wait_s=a.wait, by="cli"))
     except ValueError as ex:
@@ -65,22 +69,27 @@ def cmd_run(a):
 
 
 def cmd_study_status(a):
+    from . import api
     return _out(api.study_status(a.request, wait_s=a.wait))
 
 
 def cmd_confirm(a):
+    from . import api
     return _out(api.confirm(a.request, a.answer, by="cli"))
 
 
 def cmd_cancel(a):
+    from . import api
     return _out(api.cancel(a.request, by="dsxt cancel"))
 
 
 def cmd_jobs(a):
+    from . import api
     return _out(api.jobs())
 
 
 def cmd_instrument(a):
+    from . import api
     r = api.instrument(a.action)
     if not (a.line and r.get("ok")):
         return _out(r)
@@ -91,6 +100,7 @@ def cmd_instrument(a):
 
 
 def _profile_propose(args):
+    from . import config, profile, store
     if args:
         disc = store.read_json(Path(args[0]))
     else:
@@ -104,18 +114,30 @@ def _profile_propose(args):
 
 
 def _profile_import(args):
+    from . import profile
     if len(args) != 1:
         return {"ok": False, "errors": ["dsxt profile import FILE"]}
     return profile.import_(Path(args[0]), who=getpass.getuser())
 
 
 def _profile_set(args):
+    from . import profile
     if len(args) != 2:
         return {"ok": False, "errors": ["dsxt profile set KEY VALUE (e.g. limits.z_travel_um 3000)"]}
     return profile.set_value(args[0], args[1])
 
 
-PROFILE = {"show": lambda args: api.profile_show(), "default": lambda args: api.profile_default(),
+def _profile_show(args):
+    from . import api
+    return api.profile_show()
+
+
+def _profile_default(args):
+    from . import api
+    return api.profile_default()
+
+
+PROFILE = {"show": _profile_show, "default": _profile_default,
            "propose": _profile_propose, "import": _profile_import, "set": _profile_set}
 
 
@@ -124,6 +146,7 @@ def cmd_profile(a):
 
 
 def _bridge_status(folder):
+    from . import bridge_client
     hb = bridge_client.heartbeat(folder)
     ok, why = bridge_client.alive(hb)
     _out({"alive": ok, "why": why, "heartbeat": hb})
@@ -131,6 +154,7 @@ def _bridge_status(folder):
 
 
 def _bridge_ping(folder):
+    from . import bridge_client
     try:
         return _out(bridge_client.call("ping", d=folder, timeout_s=15))
     except bridge_client.BridgeError as ex:
@@ -138,6 +162,7 @@ def _bridge_ping(folder):
 
 
 def _bridge_timing(folder):
+    from . import bridge_client
     try:
         return _out(bridge_client.call("timing", d=folder, timeout_s=130))
     except bridge_client.BridgeError as ex:
@@ -150,6 +175,7 @@ BRIDGE = {"status": _bridge_status, "ping": _bridge_ping, "timing": _bridge_timi
 def cmd_bridge(a):
     folder = Path(a.folder) if a.folder else None
     if a.action == "serve":
+        from . import bridge
         return bridge.main_serve(sim=True if a.sim else None, folder=folder)
     return BRIDGE[a.action](folder)
 
@@ -192,11 +218,13 @@ def cmd_admin_feed(a):
 
 
 def cmd_run_request(a):
+    from . import runner
     st = runner.run(Path(a.folder))
     return 0 if st.get("state") == "finished" else 1
 
 
 def cmd_window(a):
+    from . import window
     return window.main([a.kind, a.folder])
 
 

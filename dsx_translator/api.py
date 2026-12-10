@@ -11,8 +11,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import (PHASE, PROTOCOL, __version__, bridge_client, config, dsximage, format as fmt, goahead, kinds, lock,
-               plan, profile, requests, runner, store)
+from . import (PHASE, PROTOCOL, __version__, bridge_client, config, format as fmt, goahead, lock,
+               plan, profile, requests, store)
 
 
 def status() -> dict:
@@ -251,6 +251,7 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
     v, errors, fr = checked(studies)
     if errors:
         return {"ok": False, "started": False, "errors": errors, "validation": v}
+    from . import kinds
     offline = kinds.offline(studies)        # measure only: files, no instrument
     errors = _session_errors(fr, v, offline)
     if errors:
@@ -270,6 +271,7 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
                         session={"id": s.id, "started_at": s.started, "user": s.user} if s else None)
     if s is not None:
         s.note_request(f.name[4:])
+    from . import runner
     if inline:      # tests and the simulator: the runner in a thread of this process
         threading.Thread(target=runner.run, args=(f,), daemon=True).start()
         how = "in this process (inline)"
@@ -288,7 +290,10 @@ def _file_summary(f: dict) -> dict:
     """A file as study_status shows it: its PNG, the main recorded conditions (a 3D scan's too), its image
     statistics, and its height map's (efi)."""
     c = f["conditions"]
-    three_d = bool(f.get("height")) or (c.get("ZSliceTotal") is not None and dsximage.is_3d(f["file"]))
+    three_d = bool(f.get("height"))
+    if not three_d and c.get("ZSliceTotal") is not None:
+        from . import dsximage
+        three_d = dsximage.is_3d(f["file"])
     keys = FILE_KEYS + (FILE_KEYS_3D if three_d else ())      # a 2D file carries the 3D panel's last settings too
     out = {"file": f["file"], "png": (f.get("png") or {}).get("path"), "conditions": {k: c.get(k) for k in keys},
            "image": f.get("image")}
