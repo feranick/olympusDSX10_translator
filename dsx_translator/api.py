@@ -275,7 +275,7 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
         how = "in this process (inline)"
     else:
         how = runner.spawn(f)
-    out = study_status(f.name[4:], wait_s=wait_s, _since_queued=True)
+    out = study_status(f.name[4:], wait_s=wait_s)
     return {"ok": True, "started": True, "request": f.name[4:], "runner": how, **out}
 
 
@@ -308,7 +308,7 @@ def _summary(res: dict) -> dict:
     return out
 
 
-def study_status(request: str, wait_s: float = 0, _since_queued: bool = False) -> dict:
+def study_status(request: str, wait_s: float = 0) -> dict:
     """Results or progress; waits up to wait_s (<= 50) for the request to finish or to ask a question."""
     f = requests.find(request)
     if not f:

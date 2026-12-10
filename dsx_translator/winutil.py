@@ -27,23 +27,11 @@ def safe(fn, default=None):
         return default
 
 
-def prim(v):
-    """A property value as plain data; UIA's 'not supported' object and the like become None."""
-    if v is None or isinstance(v, (str, int, float, bool)):
-        return v
-    if isinstance(v, (tuple, list)):
-        return [prim(x) for x in v]
-    return None
-
-
-
-
 if IS_WIN:
     from ctypes import wintypes as W
 
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     u32 = ctypes.WinDLL("user32", use_last_error=True)
-    g32 = ctypes.WinDLL("gdi32", use_last_error=True)
     ver32 = ctypes.WinDLL("version", use_last_error=True)
 
     k32.OpenProcess.restype = W.HANDLE
@@ -64,29 +52,6 @@ if IS_WIN:
     u32.GetWindowRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
     u32.IsWindowVisible.argtypes = [W.HWND]
     u32.IsIconic.argtypes = [W.HWND]
-    u32.PrintWindow.argtypes = [W.HWND, W.HDC, W.UINT]
-    u32.GetDC.restype = W.HDC
-    u32.GetDC.argtypes = [W.HWND]
-    u32.ReleaseDC.argtypes = [W.HWND, W.HDC]
-    g32.CreateCompatibleDC.restype = W.HDC
-    g32.CreateCompatibleDC.argtypes = [W.HDC]
-    g32.CreateCompatibleBitmap.restype = W.HBITMAP
-    g32.CreateCompatibleBitmap.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int]
-    g32.SelectObject.restype = W.HGDIOBJ
-    g32.SelectObject.argtypes = [W.HDC, W.HGDIOBJ]
-    g32.BitBlt.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                           W.HDC, ctypes.c_int, ctypes.c_int, W.DWORD]
-    g32.DeleteObject.argtypes = [W.HGDIOBJ]
-    g32.DeleteDC.argtypes = [W.HDC]
-    g32.GetDIBits.argtypes = [W.HDC, W.HBITMAP, W.UINT, W.UINT, ctypes.c_void_p,
-                              ctypes.c_void_p, W.UINT]
-
-    class BITMAPINFOHEADER(ctypes.Structure):
-        _fields_ = [("biSize", W.DWORD), ("biWidth", W.LONG), ("biHeight", W.LONG),
-                    ("biPlanes", W.WORD), ("biBitCount", W.WORD), ("biCompression", W.DWORD),
-                    ("biSizeImage", W.DWORD), ("biXPelsPerMeter", W.LONG),
-                    ("biYPelsPerMeter", W.LONG), ("biClrUsed", W.DWORD),
-                    ("biClrImportant", W.DWORD)]
 
     try:  # physical pixels, so UIA rectangles and screenshots agree
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -207,36 +172,6 @@ def top_windows(pids):
     return vis, found
 
 
-def screenshot(rect, path, hwnd=None):
-    """A window by its handle (PrintWindow: right even when other windows cover it), else
-    the screen area."""
-    if not IS_WIN or not rect:
-        return False
-    l, t, w, h = rect
-    if w <= 0 or h <= 0 or w * h > 50_000_000:
-        return False
-    hdc = u32.GetDC(None)
-    mdc = g32.CreateCompatibleDC(hdc)
-    bmp = g32.CreateCompatibleBitmap(hdc, w, h)
-    old = g32.SelectObject(mdc, bmp)
-    try:
-        drawn = bool(hwnd) and bool(u32.PrintWindow(hwnd, mdc, 2))  # PW_RENDERFULLCONTENT
-        if not drawn and not g32.BitBlt(mdc, 0, 0, w, h, hdc, l, t, 0x00CC0020 | 0x40000000):
-            return False
-        bmi = BITMAPINFOHEADER(biSize=40, biWidth=w, biHeight=-h, biPlanes=1, biBitCount=32)
-        buf = ctypes.create_string_buffer(w * h * 4)
-        if not g32.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bmi), 0):
-            return False
-        from PIL import Image
-        Image.frombuffer("RGB", (w, h), buf.raw, "raw", "BGRX", 0, 1).save(path)
-        return True
-    finally:
-        g32.SelectObject(mdc, old)
-        g32.DeleteObject(bmp)
-        g32.DeleteDC(mdc)
-        u32.ReleaseDC(None, hdc)
-
-
 def reachability(sess, procs, wins):
     if not IS_WIN:
         return False, "not Windows"
@@ -253,7 +188,4 @@ def reachability(sess, procs, wins):
         return False, ("DSX-BSW runs in this session but none of its windows is visible "
                        "(minimized to the tray, still starting, or on another desktop).")
     return True, "reachable: %d window(s), main '%s'" % (len(wins), wins[0]["title"])
-
-
-# ---------------------------------------------------------------- UI Automation
 

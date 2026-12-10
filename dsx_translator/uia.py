@@ -6,15 +6,12 @@ walked locally. extract_state() turns a tree into the instrument's state as the 
 """
 from __future__ import annotations
 
-import collections
-import json
 import re
 import time
 
 TOGGLE = ["off", "on", "indeterminate"]
 EXPAND = ["collapsed", "expanded", "partial", "leaf"]
 WINSTATE = ["normal", "maximized", "minimized"]
-STATE_KEYS = ("name", "enabled", "offscreen", "value", "range", "toggle", "expand", "selected", "window")
 
 
 def safe(fn, default=None):
@@ -192,41 +189,6 @@ class UIA:
         return recs, elems
 
 
-def key(r):
-    """Identity of a control across snapshots (with an occurrence count): window, type,
-    id and where it sits, not its name, so a label whose text changes stays the same."""
-    return (r.get("win"), r.get("type"), r.get("automation_id") or "", r.get("path") or "")
-
-
-def index(recs):
-    d, occ = {}, collections.Counter()
-    for r in recs:
-        k = key(r)
-        occ[k] += 1
-        d[k + (occ[k],)] = r
-    return d
-
-
-def label(r):
-    return "%s %s '%s' <%s" % (r.get("type"), r.get("automation_id") or "-",
-                               (r.get("name") or "").replace("\n", " ")[:40],
-                               (r.get("path") or "")[:60])
-
-
-def state_text(r):
-    parts = []
-    for k in ("value", "range", "toggle", "expand", "selected", "selection", "window", "legacy"):
-        if k in r:
-            parts.append("%s=%s" % (k, json.dumps(r[k], ensure_ascii=False)))
-    return " ".join(parts)
-
-
-def stateful(r):
-    if any(k in r for k in ("value", "range", "toggle", "expand", "selected", "selection")):
-        return True
-    return r.get("type") in ("Text", "Edit") and bool(re.search(r"\d", r.get("name") or ""))
-
-
 def _num(s):
     return safe(lambda: float(s.replace(",", "")))
 
@@ -374,17 +336,4 @@ def state_line(st):
                 if (st.get("autosave") or {}).get("on")
                 else "off" if (st.get("autosave") or {}).get("on") is False
                 else "unknown"))  # B10: its panel is not built until opened (after a restart): not "off"
-
-
-def flat(d, prefix=""):
-    out = {}
-    for k, v in d.items():
-        if isinstance(v, dict):
-            out.update(flat(v, prefix + k + "."))
-        else:
-            out[prefix + k] = v
-    return out
-
-
-# ---------------------------------------------------------------- commands
 

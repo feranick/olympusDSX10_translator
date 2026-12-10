@@ -14,14 +14,12 @@ import numpy as np
 from scipy import signal
 from skimage.filters import window
 from skimage.registration import phase_cross_correlation
-from skimage.transform import downscale_local_mean
 
 
 # ---------------------------------------------------------------- images
-def gray(img: np.ndarray, step: int = 1) -> np.ndarray:
-    """The green channel (0-255, float), each pixel the mean of a step x step block."""
-    g = np.asarray(img)[:, :, 1].astype(np.float64) if np.ndim(img) == 3 else np.asarray(img, dtype=np.float64)
-    return downscale_local_mean(g, (step, step)) if step > 1 else g
+def gray(img: np.ndarray) -> np.ndarray:
+    """The green channel (0-255, float)."""
+    return np.asarray(img)[:, :, 1].astype(np.float64) if np.ndim(img) == 3 else np.asarray(img, dtype=np.float64)
 
 
 # ---------------------------------------------------------------- drift between two images

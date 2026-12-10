@@ -429,9 +429,6 @@ class SimBackend:
             out.append(c)
         return out, [r["i"] for r in keep]
 
-    def snapshot(self) -> list[dict]:
-        return self.read()[0]
-
     # ---------------------------------------------------------------- acting: the same operations as actions.OPS
     def act(self, handle: int, op: str, value=None):
         r = self.tree[handle]

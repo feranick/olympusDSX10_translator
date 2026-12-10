@@ -135,11 +135,6 @@ def live_button(recs: list[dict]) -> int:
     return p
 
 
-def autosave_box(recs: list[dict], on_screen=True) -> int:
-    return one(recs, "'Enable auto save'", type_="CheckBox", name=AUTOSAVE_BOX, pattern="Toggle",
-               on_screen=on_screen)
-
-
 def method_radio(recs: list[dict], method: str) -> int:
     aid = METHOD_RADIOS.get(method)
     if not aid:

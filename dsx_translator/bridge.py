@@ -76,9 +76,6 @@ class UIABackend:
         """One control's light record now."""
         return self._uia.refresh(handle)
 
-    def snapshot(self) -> list[dict]:
-        return self.read()[0]
-
     def act(self, handle, op: str, value=None):
         """The one access call that changes DSX-BSW (actions.OPS)."""
         return actions.act(self._uia, handle, op, value)
@@ -327,7 +324,3 @@ def main_serve(sim: bool | None = None, folder: Path | None = None) -> int:
     except KeyboardInterrupt:
         print("stopped")
     return 0
-
-
-def describe(hb: dict) -> str:
-    return json.dumps(hb, indent=1, ensure_ascii=False)
