@@ -47,7 +47,7 @@ EXTRAS = "mcp"
 # dependencies that are Windows-only by their markers: pip evaluates markers for the computer it runs on, so a build
 # on macOS or Linux would leave them out
 WINDOWS_ONLY = ["comtypes>=1.2", "pywin32>=306", "colorama"]
-DOCS = ["README.md", "INSTALL.md", "TESTING.md", "CHANGELOG.md"]
+DOCS = ["README.md", "INSTALL.md"]
 SLIM = ("numpy", "scipy", "skimage", "PIL", "tifffile")    # their test suites: never imported
 
 CSS = """body{font-family:Segoe UI,system-ui,sans-serif;max-width:1000px;margin:2em auto;padding:0 1em;line-height:1.5;
