@@ -159,9 +159,12 @@ def z_within(run, s) -> list[dict]:
 
 
 def z_by_others(run, s) -> list[dict]:
-    """Z where dsxt left it (C8: Z moved 3.3 mm during a request, by hand): a warning, the images may be good."""
+    """Z where dsxt left it (C8: Z moved 3.3 mm during a request, by hand): a warning, the images may be good. Where
+    dsxt left it: this study's own autofocus or 3D scan, else an earlier study's (run.expect["z"]), else Z at the
+    request's start (2026-12-10: a focus study's +136 um was taken for a move by hand in the next image)."""
     f = s.result.get("focus") or s.result.get("efi") or {}
-    want = f.get("z_after") if f.get("z_after") is not None else run.found.get("z")
+    want = (f.get("z_after") if f.get("z_after") is not None
+            else (getattr(run, "expect", None) or {}).get("z", run.found.get("z")))
     now = (s.result.get("after") or {}).get("z")
     if want is None or now is None or abs(now - want) <= 5:
         return [_c("z.unchanged", True if want is not None and now is not None else None)]

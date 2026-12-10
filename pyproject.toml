@@ -7,7 +7,7 @@ name = "dsx-translator"
 dynamic = ["version"]      # from dsx_translator/__init__.py: the one place it is set
 description = "Microscope studies (JSON) -> an Olympus / Evident DSX1000 through DSX-BSW's UI; checked results, CLI and MCP server"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 authors = [{ name = "Nicola Ferralis", email = "ferralis@mit.edu" }]
 license = { text = "MIT" }
 dependencies = [

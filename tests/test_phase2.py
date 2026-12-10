@@ -311,6 +311,19 @@ def test_z_moved_by_others_is_a_warning():
     assert checks.verdict([c])["reliable"]
 
 
+def test_z_moved_by_an_earlier_focus_study_is_not_by_others():
+    """2026-12-10: 1_focus moved Z +136 um; 2_image then warned "not by dsxt (by hand?)". The drift check starts
+    from where dsxt's own last move left Z."""
+    from types import SimpleNamespace
+    from dsx_translator import checks, steps
+    run = SimpleNamespace(found={"z": 40120.0}, expect={})
+    steps._z_left_at(run, {"z_after": 40256.17})
+    s = SimpleNamespace(result={"after": {"z": 40256.2}})
+    assert checks.z_by_others(run, s)[0]["pass"] is True
+    s = SimpleNamespace(result={"after": {"z": 40556.2}})                      # and a move by hand after it still says so
+    assert "+300 um" in checks.z_by_others(run, s)[0]["warning"]
+
+
 def test_remote_desktop_is_said():
     """2026-12-08: reads ~5x slower with a Remote Desktop session connected to DSX-BSW's session."""
     assert "Remote Desktop" in C.remote_desktop({"session_name": "RDP-Tcp#2"})

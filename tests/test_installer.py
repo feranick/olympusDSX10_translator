@@ -103,3 +103,16 @@ def test_the_bridge_says_stopped_before_the_setup_ends_it(sim_bridge):
     from dsx_translator import store
     assert sim_bridge.stop_and_wait(5)
     assert store.read_json(sim_bridge.dir / "heartbeat.json")["state"] == "stopped"
+
+
+def test_dsx_version_reads_product_version(monkeypatch):
+    from dsx_translator import winutil
+    lines = []
+
+    class Log(winsetup.Log):
+        def __call__(self, msg):
+            lines.append(msg)
+
+    monkeypatch.setattr(winutil, "dsx_processes", lambda: [{"pid": 42, "ProductVersion": "1.2.5.46"}])
+    winsetup.dsx_bsw(Log(None))
+    assert any("DSX-BSW 1.2.5.46 running (pid 42)" in ln and "not a tested version" not in ln for ln in lines), lines

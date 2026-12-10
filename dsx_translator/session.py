@@ -24,7 +24,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, bridge, config, lifecycle, lock, requests, store
+from . import __version__, bridge, config, controls, lifecycle, lock, requests, store
 
 POLL_MS = 1000
 RAISE = "session_raise"          # a second `dsxt session` writes it: the running one comes to the front
@@ -69,7 +69,7 @@ def _dsx_line(d: dict) -> str:
             f"not reachable ({d.get('why')})"]
     if d.get("minimized"):
         bits.append("MINIMIZED: restore its window")
-    if d.get("remote_desktop"):
+    if d.get("remote_desktop") or controls.remote_desktop(d):
         bits.append("over Remote Desktop")
     return ", ".join(bits)
 

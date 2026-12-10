@@ -65,7 +65,7 @@ def dsx_bsw(log: Log) -> None:
         procs = winutil.dsx_processes()
         tested = profile.load().get("dsx", {}).get("versions", [])
         for p in procs:
-            v = p.get("version")
+            v = p.get("ProductVersion") or p.get("product_version") or p.get("version")
             log(f"DSX-BSW {v} running (pid {p.get('pid')})" + ("" if v in tested else f": not a tested version "
                                                                f"({', '.join(tested)})"))
         if not procs:

@@ -60,6 +60,10 @@ def test_lines_for_the_states():
     rows = dict(session.lines(busy))
     assert rows["Bridge"].startswith("answering snap (#7)") and "MINIMIZED" in rows["DSX-BSW"]
     assert "Remote Desktop" in rows["DSX-BSW"]
+    assert "Remote Desktop" in session._dsx_line({"running": True, "reachable": True, "version": "1.2.5.46",
+                                                 "session_name": "RDP-Tcp#2"})
+    assert "Remote Desktop" not in session._dsx_line({"running": True, "reachable": True, "version": "1.2.5.46",
+                                                     "session_name": "Console"})
     assert dict(session.lines({"heartbeat": {}, "request": {}, "log": []}))["Bridge"] == "starting"
     assert "not running" in session._dsx_line({"running": False}) or session._dsx_line({"running": False})
 

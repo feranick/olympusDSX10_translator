@@ -208,6 +208,14 @@ def _autofocus(run: Run, s: Study) -> None:
     res = run.call("autofocus", {"timeout_s": 60})
     live_back_on(run)
     s.result["focus"] = {k: res.get(k) for k in ("found", "message", "z_before", "z_after", "ended", "dismissed")}
+    _z_left_at(run, res)
+
+
+def _z_left_at(run: Run, res: dict) -> None:
+    """Where dsxt's own move (autofocus, a 3D scan) left Z: the later studies' drift check starts from there
+    (2026-12-10: an image after a focus study warned "Z moved +136 um ... not by dsxt", the autofocus's own move)."""
+    if res.get("z_after") is not None:
+        run.expect["z"] = res["z_after"]
 
 
 def live_back_on(run: Run) -> None:
@@ -337,6 +345,7 @@ def scan_3d(run: Run, s: Study) -> None:
     res = run.call("acquire_3d", {"folder": str(s.dir), "timeout_s": run.scan_s, "stable_s": run.stable_s})
     live_back_on(run)
     s.result["efi"].update({k: res.get(k) for k in ("how", "to_file_s", "message", "z_before", "z_after")})
+    _z_left_at(run, res)
     s.result["expected_captures"] = 1
     s.result.setdefault("captures", []).append({"file": res.get("file"), "to_file_s": res.get("to_file_s"),
                                                 "dialogs": [{"text": res["message"]}] if res.get("message") else []})
