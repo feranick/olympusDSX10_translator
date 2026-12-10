@@ -36,7 +36,18 @@ from lab_translator.winsetup import Log, add_to_path, check_imports, path_add, p
 
 # ---------------------------------------------------------------- the steps: one small function each
 def check(log: Log) -> bool:
-    return check_imports(MODULES + (WINDOWS_MODULES if os.name == "nt" else ()), log, also=["dsx_translator.mcp_server"])
+    """Every package imports (labt's check_imports), then the MCP server loads: its line, "the MCP server loads", is
+    what the installer's test looks for in install.log (.github/workflows/installer.yml)."""
+    if not check_imports(MODULES + (WINDOWS_MODULES if os.name == "nt" else ()), log):
+        return False
+    try:
+        import importlib
+        importlib.import_module("dsx_translator.mcp_server")
+        log("the MCP server loads")
+        return True
+    except Exception as exc:  # noqa: BLE001 - a setup reports every failure
+        log(f"FAILED: {type(exc).__name__}: {exc}")
+        return False
 
 
 def tk(log: Log) -> None:

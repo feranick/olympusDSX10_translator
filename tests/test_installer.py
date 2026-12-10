@@ -35,7 +35,13 @@ def test_connect_entry_and_file(tmp_path):
 
 
 def test_check_finds_every_package():
-    assert winsetup.check(winsetup.Log(None))
+    lines = []
+
+    class Log(winsetup.Log):
+        def __call__(self, msg):
+            lines.append(msg)
+    assert winsetup.check(Log(None))
+    assert "the MCP server loads" in lines          # what the installer's test looks for in install.log
 
 
 def test_exit_request(tmp_path, monkeypatch):
