@@ -17,7 +17,6 @@ much smaller than the last full one (DSX-BSW busy, phase 0 round 2) is read agai
 """
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time

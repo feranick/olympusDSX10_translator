@@ -238,17 +238,18 @@ first (.33); the second (`move`, `efi`, `panorama`) needs the XY jogs, DSX-BSW's
 by probe round 8 (`jog`, `watch --round 8`). Kinds of the second group validate and say they cannot run yet
 (`study_format`: `not_yet`; `run_studies` refuses them).
 
-### 8.1 What dsxt computes itself (`analysis.py`): standard libraries
+### 8.1 What dsxt computes itself (`analysis.py`): numpy
 
-The libraries do the work (.33): numpy, scipy, scikit-image; the files through tifffile, the previews through
+numpy does the work (scipy and scikit-image until 2026.12.10.10: their algorithms written out in numpy, to keep
+the installer 60-80 MB smaller); the files through tifffile, the previews through
 Pillow (installed with dsxt, as the other translators' are). On a 1200 x 1200 image: drift 0.4 s, a period 4 ms,
 reading 1 ms, a PNG 40 ms.
 
 | Function | What |
 |---|---|
-| `gray(img, step)` | the green channel, block means (`skimage.transform.downscale_local_mean`) |
-| `drift(first, other)` | how far the features moved (+x right, +y down), to 1/20 pixel: `skimage.registration.phase_cross_correlation` on the Hann-windowed images, then again on their overlap at that move for the remainder (what left or entered the view no longer biases it toward zero); `match` = the correlation over the overlap. No limit on the move but the overlap |
-| `profile`, `period` | a grating's mean profile across `axis`; its strongest repeat from `scipy.signal.periodogram` (Hann, zero-padded 32 times, a parabola through the peak); `contrast` = the peak against the median of the octave around it (a micrometer ~10^4; noise up to ~20; a real sample's image ~120) |
+| `gray(img)` | the green channel |
+| `drift(first, other)` | how far the features moved (+x right, +y down), to 1/20 pixel: phase cross-correlation with Guizar-Sicairos's sub-pixel refinement (scikit-image's algorithm, in numpy; the Hann window separable where scikit-image's is round: compared on 600x800 images, the same to 1/20 pixel) on the Hann-windowed images, then again on their overlap at that move for the remainder (what left or entered the view no longer biases it toward zero); `match` = the correlation over the overlap. No limit on the move but the overlap |
+| `profile`, `period` | a grating's mean profile across `axis`; its strongest repeat from a periodogram (scipy's, in numpy: the same to 1e-10; Hann, zero-padded 32 times, a parabola through the peak); `contrast` = the peak against the median of the octave around it (a micrometer ~10^4; noise up to ~20; a real sample's image ~120) |
 | `to_um`, `distance`, `path`, `area` | points as fractions of the image -> um with the file's pixel size; segments, polygon area |
 
 ### 8.2 Kinds

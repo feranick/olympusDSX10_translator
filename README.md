@@ -26,7 +26,7 @@ and [planning.md](planning.md).
 
 **The installer** (from .34, as phnt's): `dsxt-setup-<version>.exe` from the repository's *Releases* page, run by an
 administrator on the DSX PC. It installs dsxt for every account in `C:\Program Files\dsxt` with its own Python and
-every package (numpy, scipy, scikit-image, tifffile, Pillow, comtypes, the MCP SDK, Tk), puts `dsxt` and `dsxt-mcp` on
+every package (numpy, tifffile, Pillow, comtypes, the MCP SDK, Tk), puts `dsxt` and `dsxt-mcp` on
 the machine's PATH (SSH logins too), adds **Start > dsxt > dsxt session** (the bridge in a window; if ticked, at log-in), and
 writes `connect.txt`, the Claude app's entry. An update ends dsxt's processes first (a running request stops between
 steps and puts DSX-BSW's set-up back) and the MCP server, not the Claude app: reconnect its dsxt connector after.
@@ -129,7 +129,7 @@ capture are the fast part. Autofocus needs live on (its button is greyed with li
 | `runner.py`, `steps.py`, `kinds.py` | The runner (a detached process per request): request steps, each kind's study steps, the undo list that restores the set-up |
 | `goahead.py`, `window.py` | The operator's go-ahead (question and answer files) and the windows at the PC (go-ahead, STOP) |
 | `checks.py` | One function per check, a table per kind; `reliable` and `unreliable_because` |
-| `analysis.py` | dsxt's own image analysis, with scikit-image and scipy: drift between two images (phase cross-correlation), a grating's period (periodogram), distances and areas |
+| `analysis.py` | dsxt's own image analysis, in numpy: drift between two images (phase cross-correlation, sub-pixel), a grating's period (periodogram), distances and areas |
 | `profile.py` | Defaults from phase 0, `propose` from a discovery, `import` (reviewed), `set` |
 | `format.py`, `plan.py` | The study format (validation and description from one schema), estimates from measured timings |
 | `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line (a command table), the MCP server |

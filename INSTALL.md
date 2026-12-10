@@ -7,7 +7,7 @@ computer (a Mac) and starts dsxt's MCP server on the instrument PC over SSH
 ## The installer (recommended)
 
 `dsxt-setup-<version>.exe` installs dsxt **for every account on the PC**. An administrator runs it. It needs no
-network: it carries its own Python with every package (numpy, scipy, scikit-image, tifffile, Pillow, comtypes, the
+network: it carries its own Python with every package (numpy, tifffile, Pillow, comtypes, the
 MCP SDK, Tk for the windows at the PC).
 
 1. **Get it** from the repository's *Releases* page (built for every version tag, see
@@ -40,7 +40,7 @@ app started over SSH, the windows at the PC); a dsxt started while the files are
 ran some of them with administrator rights (over SSH, for an administrator account), the setup offers to end them as
 an administrator. Then start dsxt session again, and in the Claude app reconnect the dsxt connector (its MCP server
 was ended; the app itself is not). This is why updates go through the setup and not pip: pip cannot replace files a
-running dsxt-mcp holds open (numpy's and scipy's compiled modules), and it cannot end that process.
+running dsxt-mcp holds open (numpy's compiled modules), and it cannot end that process.
 
 **Uninstalling**: *Settings > Apps*, or Start > dsxt > Uninstall dsxt. The program files, the Start menu, the PATH
 entry and the log-in shortcut go; every account's profile and results stay.
