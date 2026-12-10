@@ -79,7 +79,7 @@ def precompile(python: Path, log: Log) -> None:
     import re
     site = Path(python).parent / "Lib" / "site-packages"
     log(f"precompiling {site}")
-    compileall.compile_dir(str(site), quiet=1, rx=re.compile(r"[\\/](tests?|testing)[\\/]"), workers=1)
+    compileall.compile_dir(str(site), quiet=1, rx=re.compile(r"[\\/](tests?|testing)[\\/]"), workers=0)
 
 
 def add_path(bindir: Path, log: Log) -> None:

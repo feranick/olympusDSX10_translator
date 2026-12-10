@@ -73,14 +73,18 @@ def _answer(res_path: Path, verb: str) -> dict | None:
     return out
 
 
-def _wait_answer(res_path: Path, verb: str, until: float, poll: float, d: Path) -> dict | None:
-    """Poll for the answer until `until`; give up early if the bridge stops."""
+def _wait_answer(res_path: Path, verb: str, until: float, poll: float, d: Path, hb_every: float = 0.5) -> dict | None:
+    """Poll for the answer until `until`; give up early if the bridge stops (heartbeat checked every hb_every s)."""
+    next_hb = time.monotonic() + hb_every
     while time.time() < until:
         out = _answer(res_path, verb)
         if out is not None:
             return out
-        if not alive(heartbeat(d))[0]:
-            return None
+        now = time.monotonic()
+        if now >= next_hb:
+            if not alive(heartbeat(d))[0]:
+                return None
+            next_hb = now + hb_every
         time.sleep(poll)
     return None
 

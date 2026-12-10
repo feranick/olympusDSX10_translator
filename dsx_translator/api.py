@@ -148,7 +148,7 @@ def instrument(action: str = "status") -> dict:
                                         "status"]}
     try:
         if action == "status":
-            res = bridge_client.call("state", timeout_s=60)
+            res = bridge_client.call("state", {"light": True}, timeout_s=60)
         else:
             path = config.discovery_dir() / f"discovery_{time.strftime('%Y%m%d_%H%M%S')}.json"
             res = bridge_client.call("discover", {"save": str(path)}, timeout_s=120)

@@ -654,8 +654,10 @@ def _aid(ctx: Ctx, aid: str) -> int:
     return C.one(ctx.recs, aid, aid=aid, on_screen=False)
 
 
-def _built(ctx: Ctx, aid: str, timeout: float = 15) -> None:
+def _built(ctx: Ctx, aid: str, timeout: float = 15, need_read: bool = False) -> None:
     """Until a control DSX-BSW builds on demand is in the tree (the 3D pane, the Range tab's contents)."""
+    if not need_read and not ctx.partial and C.find(ctx.recs, aid=aid, on_screen=False):
+        return
     if not ctx.wait(lambda recs: bool(C.find(recs, aid=aid, on_screen=False)), timeout):
         raise C.ControlError(f"{aid} did not appear within {timeout:g} s")
 
@@ -663,13 +665,13 @@ def _built(ctx: Ctx, aid: str, timeout: float = 15) -> None:
 def _show_3d(ctx: Ctx) -> bool:
     """3D selected in the acquisition panel and its settings pane shown."""
     changed = _select(ctx, _aid(ctx, C.THREED["radio"]))
-    _built(ctx, C.MODE_3D["fine"])
+    _built(ctx, C.MODE_3D["fine"], need_read=changed)
     return changed
 
 
 def _range_tab(ctx: Ctx) -> bool:
     changed = _select(ctx, _aid(ctx, C.THREED["tab"]))
-    _built(ctx, C.PRESET_3D["manual"])
+    _built(ctx, C.PRESET_3D["manual"], need_read=changed)
     return changed
 
 
