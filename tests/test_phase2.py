@@ -235,6 +235,28 @@ def test_stale_lock_is_taken_over():
     assert ok and h["took_over_from"]["request"] == "old"
 
 
+def test_a_lock_left_by_a_log_off_is_taken_over_even_when_its_pid_lives_again():
+    """The Phenom, 2026-12-10: a process ended by a log-off left its record, and Windows gave its pid to another
+    process, so the record looked alive. A lock is judged by its pid AND its process's start time (labt's
+    procs.record_alive): this process's pid with another start time is not the lock's process."""
+    import os
+    import time
+    from lab_translator import procs
+    lock.path().parent.mkdir(parents=True, exist_ok=True)
+    me = {"request": "old", "pid": os.getpid(), "host": socket.gethostname()}
+    lock.path().write_text(json.dumps({**me, "pid_started": procs.started_at() - 3600}))   # a reused pid
+    assert not lock.alive(lock.holder())
+    ok, h = lock.acquire("new")
+    assert ok and h["took_over_from"]["request"] == "old"
+    assert lock.alive(lock.holder()) and lock.holder()["pid_started"]                     # ours: alive
+    lock.release("new")
+    lock.path().write_text(json.dumps({**me, "since_at": time.time() + 3600}))            # an older lock: kept
+    assert lock.alive(lock.holder())                                                       # (its process predates it)
+    lock.path().write_text(json.dumps({**me, "since_at": procs.started_at() - 3600}))     # taken before we started
+    assert not lock.alive(lock.holder())
+    lock.path().unlink()
+
+
 def test_later_kinds_are_refused_to_run(sim_bridge):
     r = api.run_studies({"m": {"kind": "move", "move": {"x_um": 100, "y_um": 0}}}, wait_s=1, inline=True)
     assert not r["ok"] and "cannot run yet" in " ".join(r["errors"])

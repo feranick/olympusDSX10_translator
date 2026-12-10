@@ -50,10 +50,22 @@ def pid_alive(pid) -> bool:
     return True
 
 
+def alive(h: dict | None) -> bool:
+    """The lock's process still runs: the same process, by the start time recorded with its pid (labt's
+    procs.record_alive, 2026-12-10): after a log-off Windows gives the pid to another process, which must not hold
+    the DSX (the Phenom, 10 Dec: a session ended by a log-off refused the next one). An older lock without it: not a
+    process started after the lock was taken."""
+    if not h or not h.get("pid"):
+        return False
+    from lab_translator import procs
+    return procs.record_alive(h, "since_at")
+
+
 def _mine(request: str) -> dict:
+    from lab_translator import procs
     from lab_translator.facility import current_user
-    return {"request": request, "pid": os.getpid(), "host": socket.gethostname(), "user": current_user(),
-            "since": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    return {"request": request, "pid": os.getpid(), "pid_started": procs.started_at(), "host": socket.gethostname(),
+            "user": current_user(), "since": time.strftime("%Y-%m-%dT%H:%M:%S"), "since_at": time.time()}
 
 
 def _create(h: dict) -> bool:
@@ -74,7 +86,7 @@ def acquire(request: str) -> tuple[bool, dict]:
     if _create(mine):
         return True, mine
     h = holder()
-    if h and h.get("host") == socket.gethostname() and pid_alive(h.get("pid")):
+    if h and h.get("host") == socket.gethostname() and alive(h):
         return False, h
     try:                                   # the holder's process is gone: take it over
         path().unlink()

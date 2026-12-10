@@ -44,7 +44,7 @@ def _log_tail(folder: Path, n: int = LOG_LINES) -> list[str]:
 def _request() -> dict:
     """The request holding the instrument, if one runs: its id, who, its stage and study."""
     h = lock.holder() or {}
-    if not h.get("request") or not lock.pid_alive(h.get("pid")):
+    if not h.get("request") or not lock.alive(h):
         return {}
     f = requests.find(h["request"])
     st = requests.state(f) if f else {}

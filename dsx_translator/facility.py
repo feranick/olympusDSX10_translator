@@ -41,7 +41,7 @@ LIMITS = [
 def _holder() -> dict | None:
     from . import lock
     h = lock.holder() or {}
-    if not h.get("request") or not lock.pid_alive(h.get("pid")):
+    if not h.get("request") or not lock.alive(h):
         return None
     return {"request": h["request"], "user": h.get("user"), "since": h.get("since"), "pid": h.get("pid")}
 

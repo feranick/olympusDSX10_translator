@@ -259,7 +259,7 @@ def run_studies(studies, wait_s: float = 40, by: str = "chat", inline: bool = Fa
     if not alive and not offline:           # no request folder for a request that cannot start
         return {"ok": False, "started": False, "errors": [why]}
     held = lock.holder()
-    if held and lock.pid_alive(held.get("pid")) and not offline:
+    if held and lock.alive(held) and not offline:
         return {"ok": False, "started": False, "errors": [f"the instrument is busy with request "
                                                           f"{held.get('request')}: wait, or cancel it"]}
     policy = _facility().policy_for_request() if fr["mode"] == "user" else None

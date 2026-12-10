@@ -278,7 +278,7 @@ def request_running() -> dict | None:
     DSX-BSW back through it before it lets the instrument go)."""
     from . import lock
     h = lock.holder() or {}
-    return h if h.get("request") and lock.pid_alive(h.get("pid")) else None
+    return h if h.get("request") and lock.alive(h) else None
 
 
 def wait_for_request(timeout: float = RESTORE_WAIT_S, poll: float = 0.5) -> bool:
