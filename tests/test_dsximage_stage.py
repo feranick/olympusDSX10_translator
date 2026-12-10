@@ -32,3 +32,22 @@ def test_a_2d_file_with_the_3d_panels_settings_is_not_3d(tmp_path):
     import numpy as np
     dsximage.write_test(h, {"ZSliceTotal": 5}, heights=np.zeros((8, 8), dtype=np.uint16))
     assert dsximage.is_3d(h) and not dsximage.is_3d(p)
+
+
+def test_every_field_is_read_from_its_last_record(tmp_path):
+    """2026-12-10 at the DSX: DigitalZoomMagnification recorded 0 then 1, so the zoom read x0.0 at x1.0 (1 x 0) and
+    the image was flagged. Every field recorded twice is read from its last record (the first kept when it differs),
+    as the records of the two files from that day were."""
+    xml1 = ("<?xml version='1.0'?><Image><OpiticalZoomMagnification>1</OpiticalZoomMagnification>"
+            "<DigitalZoomMagnification>0</DigitalZoomMagnification><ZoomMagnification>0</ZoomMagnification>"
+            "<ObjectiveLensMagnification>0</ObjectiveLensMagnification><AE>true</AE>"
+            "<ImageDataPerPixelX>5385028.8918317109</ImageDataPerPixelX></Image>")
+    xml2 = ("<?xml version='1.0'?><Lens><DigitalZoomMagnification>1</DigitalZoomMagnification>"
+            "<ZoomMagnification>1</ZoomMagnification><ObjectiveLensMagnification>3</ObjectiveLensMagnification>"
+            "<AE>true</AE><ImageDataPerPixelX>5385028.8918317109</ImageDataPerPixelX></Lens>")
+    f = tmp_path / "z.dsx"
+    f.write_bytes(b"II*\x00" + xml1.encode() + b"\x00junk" + xml2.encode() + b"\x00")
+    c = dsximage.conditions(f)
+    assert c["zoom"] == 1.0 and c["DigitalZoomMagnification"] == 1.0 and c["DigitalZoomMagnification_first"] == 0.0
+    assert c["ObjectiveLensMagnification"] == 3.0 and c["ObjectiveLensMagnification_first"] == 0.0
+    assert c["AE"] is True and "AE_first" not in c and abs(c["pixel_um"] - 5.385) < 1e-3

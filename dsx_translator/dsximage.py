@@ -53,13 +53,18 @@ def _value(v: str):
 
 
 def conditions(path: Path) -> dict:
-    """The conditions DSX-BSW recorded in the file (first occurrence of each field), with um conversions."""
+    """The conditions DSX-BSW recorded in the file, with um conversions. A field recorded twice is read from its LAST
+    record, the current one; the first, when it differs, is kept as <field>_first. Found field by field: the stage
+    position (E2, 2026-12-09), the objective after a swap (2026-12-09), the digital zoom (2026-12-10: its first record
+    0, so the zoom read x0.0 at x1.0 and the image was flagged)."""
     text = _xml_text(Path(path).read_bytes())
     out = {}
     for f in FIELDS:
-        m = re.search(rf"<{f}>([^<]*)</{f}>", text)
-        if m:
-            out[f] = _value(m.group(1))
+        vals = [_value(v) for v in re.findall(rf"<{f}>([^<]*)</{f}>", text)]
+        if vals:
+            out[f] = vals[-1]
+            if len(vals) > 1 and vals[0] != vals[-1]:
+                out[f + "_first"] = vals[0]
     if isinstance(out.get("ImageDataPerPixelX"), float):
         out["pixel_um"] = out["ImageDataPerPixelX"] / 1e6           # pm -> um
     # The file holds two StagePosition pairs; the LAST follows the stage (E2, 2026-12-09: three 100 um jogs moved it by
@@ -74,14 +79,6 @@ def conditions(path: Path) -> dict:
             out[key] = vals[-1] / 1000.0                       # nm -> um
             if len(vals) > 1 and vals[0] != vals[-1]:
                 out[key.replace("_um", "_um_first")] = vals[0] / 1000.0
-    # The objective too, after a swap (2026-12-09: 3X -> 10X -> 3X, a 3X image whose first ObjectiveLensMagnification
-    # said 10, so its pixel was checked against the 10X's table): the last, and the first when it differs.
-    for k in ("ObjectiveLensMagnification", "ObjectiveLensType"):
-        vals = [_value(v) for v in re.findall(rf"<{k}>([^<]*)</{k}>", text)]
-        if vals:
-            out[k] = vals[-1]
-            if len(vals) > 1 and vals[0] != vals[-1]:
-                out[k + "_first"] = vals[0]
     if isinstance(out.get("HeightDataPerPixelZ"), float):
         out["height_um_per_count"] = out["HeightDataPerPixelZ"] / 1e6     # pm -> um
     z = out.get("OpiticalZoomMagnification")
