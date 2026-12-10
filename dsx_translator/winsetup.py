@@ -20,95 +20,23 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import importlib
 import json
 import os
 import socket
 import sys
-import time
 from pathlib import Path
 
 MODULES = ("numpy", "scipy", "skimage", "tifffile", "PIL", "psutil", "mcp", "lab_translator", "cryptography", "segno",
            "dsx_translator")
 WINDOWS_MODULES = ("comtypes",)
-MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
-
-
-# ---------------------------------------------------------------- PATH (pure, then the registry)
-def _norm(p) -> str:
-    return os.path.normcase(os.path.normpath(str(p))).rstrip("\\/")
-
-
-def path_add(current: str, d: str) -> tuple[str, bool]:
-    """The PATH string with d appended (once). Returns (new, changed)."""
-    parts = [p for p in (current or "").split(";") if p]
-    if any(_norm(os.path.expandvars(p)) == _norm(d) for p in parts):
-        return current or "", False
-    return ";".join(parts + [str(d)]), True
-
-
-def path_remove(current: str, d: str) -> tuple[str, bool]:
-    parts = [p for p in (current or "").split(";") if p]
-    keep = [p for p in parts if _norm(os.path.expandvars(p)) != _norm(d)]
-    return ";".join(keep), len(keep) != len(parts)
-
-
-def _machine_path() -> tuple[str, int]:
-    import winreg
-    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, MACHINE_ENV) as k:
-        try:
-            return winreg.QueryValueEx(k, "Path")
-        except FileNotFoundError:
-            return "", winreg.REG_EXPAND_SZ
-
-
-def _set_machine_path(value: str, kind: int) -> None:
-    import ctypes
-    import winreg
-    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, MACHINE_ENV, 0, winreg.KEY_SET_VALUE) as k:
-        winreg.SetValueEx(k, "Path", 0, kind or winreg.REG_EXPAND_SZ, value)
-    res = ctypes.c_ulong()      # tell open programs (Explorer: new terminals) that the environment changed
-    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 5000, ctypes.byref(res))
-
-
-# ---------------------------------------------------------------- the log
-class Log:
-    def __init__(self, logfile: Path | None):
-        self.file = logfile
-        self.warnings: list[str] = []
-
-    def __call__(self, msg: str) -> None:
-        print(msg, flush=True)
-        if self.file:
-            try:
-                with open(self.file, "a", encoding="utf-8") as fh:
-                    fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
-            except OSError:
-                pass
-
-    def warn(self, msg: str) -> None:
-        self.warnings.append(msg)
-        self("WARNING: " + msg)
+# the PATH helpers, the log and the imports check are labt's (labt 2026.12.10.6: the same functions were in ls6t,
+# phnt and dsxt)
+from lab_translator.winsetup import Log, add_to_path, check_imports, path_add, path_remove, remove_from_path  # noqa: E402,F401
 
 
 # ---------------------------------------------------------------- the steps: one small function each
 def check(log: Log) -> bool:
-    ok = True
-    for mod in MODULES + (WINDOWS_MODULES if os.name == "nt" else ()):
-        try:
-            m = importlib.import_module(mod)
-            log(f"{mod} {getattr(m, '__version__', '')}".rstrip())
-        except Exception as exc:  # noqa: BLE001
-            log(f"FAILED: {mod}: {type(exc).__name__}: {exc}")
-            ok = False
-    if ok:
-        try:
-            importlib.import_module("dsx_translator.mcp_server")
-            log("the MCP server loads")
-        except Exception as exc:  # noqa: BLE001
-            log(f"FAILED: {type(exc).__name__}: {exc}")
-            ok = False
-    return ok
+    return check_imports(MODULES + (WINDOWS_MODULES if os.name == "nt" else ()), log, also=["dsx_translator.mcp_server"])
 
 
 def tk(log: Log) -> None:
@@ -144,16 +72,9 @@ def precompile(python: Path, log: Log) -> None:
 
 
 def add_path(bindir: Path, log: Log) -> None:
-    try:
-        cur, kind = _machine_path()
-        new, changed = path_add(cur, str(bindir))
-        if changed:
-            _set_machine_path(new, kind)
-            log(f"PATH (every account): added {bindir} (new terminals and SSH logins see it)")
-        else:
-            log(f"PATH: {bindir} already there")
-    except Exception as exc:  # noqa: BLE001
-        log.warn(f"PATH not changed ({exc}): use the Start menu's 'dsxt PowerShell'")
+    """<install>/bin on the machine's PATH (every account, and SSH logins)."""
+    if not add_to_path(bindir, machine=True, log=log) and log.warnings:
+        log("PATH: use the Start menu's 'dsxt PowerShell' meanwhile")
 
 
 def connect_entry(on_path: bool, python: Path) -> dict:
@@ -196,14 +117,7 @@ def install(python: Path, bindir: Path, on_path: bool, compile_: bool, log: Log)
 
 
 def uninstall(bindir: Path, log: Log) -> int:
-    try:
-        cur, kind = _machine_path()
-        new, changed = path_remove(cur, str(bindir))
-        if changed:
-            _set_machine_path(new, kind)
-            log(f"PATH (every account): removed {bindir}")
-    except Exception as exc:  # noqa: BLE001
-        log.warn(f"PATH not changed ({exc})")
+    remove_from_path(bindir, machine=True, log=log)
     log("kept: each account's profile, discoveries and results (~\\dsxt, ~\\dsxt_runs); remove the 'dsxt' entry "
         "from the Claude app on the other computer yourself")
     return 2 if log.warnings else 0

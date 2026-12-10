@@ -9,15 +9,14 @@ the request folder (question.json); the answer is its own file (answer.json), wr
   answer.
 
 The result records go_ahead {answer, answered_in, waited_s}. No answer within `operator.answer_wait_min`: the
-request ends without moving.
+request ends without moving. The protocol (the question's id, the answer checked against it, STOP and the time limit
+while waiting) is labt's goahead (labt 2026.12.10.6); what is asked, and when, is dsxt's.
 """
 from __future__ import annotations
 
-import secrets
-import time
 from pathlib import Path
 
-from . import requests, store
+from lab_translator import goahead as _G
 
 WHERE = {"window": "the window at the PC", "cli": "dsxt confirm", "chat": "the chat (confirm)"}
 
@@ -47,51 +46,16 @@ def what_moves(studies: dict, names: list[str]) -> str:
 
 
 def pending(f: Path) -> dict | None:
-    q = store.read_json(f / "question.json")
-    a = store.read_json(f / "answer.json")
-    return q if q and a.get("id") != q.get("id") and not requests.cancelled(f) else None
+    return _G.pending(f)
 
 
 def answer(f: Path, question_id: str | None, said: str, where: str) -> dict:
-    q = pending(f)
-    if not q:
-        return {"ok": False, "error": "no question is waiting in this request"}
-    if question_id and question_id != q["id"]:
-        return {"ok": False, "error": f"question {question_id} is not the one waiting ({q['id']})"}
-    yes = str(said).strip().lower() in ("yes", "y", "ok", "go", "true")
-    no = str(said).strip().lower() in ("no", "n", "stop", "false")
-    if not (yes or no):
-        return {"ok": False, "error": "answer yes or no"}
-    a = {"id": q["id"], "answer": "yes" if yes else "no", "answered_in": WHERE.get(where, where),
-         "time": time.time()}
-    store.write_json(f / "answer.json", a)
-    return {"ok": True, **a}
-
-
-def _wait(f: Path, qid: str, wait_s: float, poll: float) -> dict:
-    t0 = time.time()
-    while time.time() - t0 < wait_s:
-        a = store.read_json(f / "answer.json")
-        if a.get("id") == qid:
-            return a
-        if requests.cancelled(f):
-            return {"answer": "stopped"}
-        time.sleep(poll)
-    return {"answer": "none"}
+    return _G.answer(f, question_id, said, WHERE.get(where, where))
 
 
 def ask(f: Path, text: str, wait_s: float, show_window=None, poll: float = 0.2) -> dict:
-    """Ask, wait for the answer, STOP or the time limit; the question is withdrawn after. show_window(folder) opens
-    the window at the PC."""
-    q = {"id": secrets.token_hex(3), "text": text, "asked": time.time()}
-    store.write_json(f / "question.json", q)
-    shown = show_window(f) if show_window else {"shown": False}
-    try:
-        a = _wait(f, q["id"], wait_s, poll)
-    finally:
-        try:
-            (f / "question.json").unlink()
-        except OSError:
-            pass
-    shown = {k: v for k, v in (shown or {}).items() if k in ("shown", "why", "pid")}
-    return {**a, "question": text, "waited_s": round(time.time() - q["asked"], 1), "window": shown}
+    """Ask, wait for the answer, STOP or the time limit; the question is withdrawn after (labt's goahead).
+    show_window(folder) opens the window at the PC; what it said is the result's 'window'."""
+    a = _G.ask(f, text, wait_s, show=show_window, poll_s=poll)
+    a["window"] = a.pop("shown", None) or {"shown": False}
+    return a

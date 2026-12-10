@@ -7,7 +7,6 @@ then its result.json. STOP (cancel.json) is looked for between every two steps.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import time
 import traceback
@@ -234,23 +233,7 @@ def run(folder: Path, call=None) -> dict:
 # ================================================================ starting one
 def spawn(folder: Path) -> str:
     """The runner in its own process, detached, so it outlives the MCP server's call and an SSH session when
-    Windows allows (phnt's way, api._spawn)."""
-    cmd = [sys.executable, "-m", "dsx_translator.cli", "run-request", str(folder)]
-    log = open(Path(folder) / "runner.log", "ab")
-    env = dict(os.environ)
-    here = str(Path(__file__).resolve().parents[1])
-    env["PYTHONPATH"] = here + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    kw = dict(stdin=subprocess.DEVNULL, stdout=log, stderr=log, close_fds=True, cwd=str(folder), env=env)
-    try:
-        if os.name == "nt":
-            detached, group, breakaway, nowin = 0x00000008, 0x00000200, 0x01000000, 0x08000000
-            try:
-                subprocess.Popen(cmd, creationflags=detached | group | breakaway, **kw)
-                return "detached (outside the session's job)"
-            except OSError:
-                subprocess.Popen(cmd, creationflags=detached | group | nowin, **kw)
-                return "detached, inside the session's job: it ends if the app's connection ends"
-        subprocess.Popen(cmd, start_new_session=True, **kw)
-        return "detached (own session)"
-    finally:
-        log.close()
+    Windows allows (labt's procs.spawn_detached, 2026.12.10.6)."""
+    from lab_translator import procs
+    return procs.spawn_detached([sys.executable, "-m", "dsx_translator.cli", "run-request", str(folder)], folder,
+                                pythonpath=Path(__file__).resolve().parents[1])

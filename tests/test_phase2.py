@@ -237,8 +237,8 @@ def test_stale_lock_is_taken_over():
 
 def test_a_lock_left_by_a_log_off_is_taken_over_even_when_its_pid_lives_again():
     """The Phenom, 2026-12-10: a process ended by a log-off left its record, and Windows gave its pid to another
-    process, so the record looked alive. A lock is judged by its pid AND its process's start time (labt's
-    procs.record_alive): this process's pid with another start time is not the lock's process."""
+    process, so the record looked alive. With labt's lock a record is a holder only while its process holds the
+    operating-system lock: this process's pid in a record it never took is no holder."""
     import os
     import time
     from lab_translator import procs
@@ -250,9 +250,11 @@ def test_a_lock_left_by_a_log_off_is_taken_over_even_when_its_pid_lives_again():
     assert ok and h["took_over_from"]["request"] == "old"
     assert lock.alive(lock.holder()) and lock.holder()["pid_started"]                     # ours: alive
     lock.release("new")
-    lock.path().write_text(json.dumps({**me, "since_at": time.time() + 3600}))            # an older lock: kept
-    assert lock.alive(lock.holder())                                                       # (its process predates it)
-    lock.path().write_text(json.dumps({**me, "since_at": procs.started_at() - 3600}))     # taken before we started
+    # labt's lock (2026.12.10.6): only a process holding the operating-system lock is a holder, whatever its record
+    # says; a record no process holds that lock for is never one, even with a living pid and a plausible start time
+    lock.path().write_text(json.dumps({**me, "since_at": time.time() + 3600}))
+    assert not lock.alive(lock.holder())
+    lock.path().write_text(json.dumps({**me, "since_at": procs.started_at() - 3600}))
     assert not lock.alive(lock.holder())
     lock.path().unlink()
 
