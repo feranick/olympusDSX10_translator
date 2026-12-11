@@ -98,11 +98,12 @@ def wait_cap(limit: float) -> float:
 
 
 @tool
-def study_format() -> dict:
+def study_format(kind: str = "") -> dict:
     """The study format (kinds with the phase that runs them, blocks with types and help, conventions, an
     example), this instrument's choices and limits from its profile, and dsxt's status (version, phase, mode,
-    profile reviewed, the bridge alive)."""
-    return api.study_format()
+    profile reviewed, the bridge alive). Optional kind (e.g. 'image' or 'image,efi') returns only those kinds
+    and their blocks."""
+    return api.study_format(kind=kind or None)
 
 
 @tool
@@ -113,12 +114,12 @@ def validate_studies(studies: dict) -> dict:
 
 
 @tool
-def instrument(action: str = "status") -> dict:
+def instrument(action: str = "status", verbose: bool = False) -> dict:
     """status: the instrument as DSX-BSW shows it, read only (objective, stage XY and Z, view, zoom, method,
-    brightness, exposure, AUTO, ISO, live, Auto save, busy), a one-line summary, summary.can_image and warnings.
-    discover: the same plus every control saved and a profile proposal for a person to review (it does not change
-    the profile in use)."""
-    return api.instrument(action)
+    brightness, exposure, AUTO, ISO, live, Auto save, busy), a one-line summary, summary.can_image and warnings
+    (verbose: true includes raw UIA control maps). discover: the same plus every control saved and a profile
+    proposal for a person to review (it does not change the profile in use)."""
+    return api.instrument(action, verbose=verbose)
 
 
 @tool

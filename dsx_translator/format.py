@@ -91,18 +91,38 @@ EXAMPLE = {
 }
 
 
-def describe(prof: dict) -> dict:
-    """The format with this instrument's choices: what study_format returns."""
+def describe(prof: dict, kind: str | None = None, allowed_kinds=None) -> dict:
+    """The format with this instrument's choices: what study_format returns.
+    Optional kind (single or comma-separated) and allowed_kinds filter kinds/blocks to save LLM context."""
     def b(name):
         return {k: {"type": t.replace("enum:methods", "enum:" + ",".join(prof["methods"])), "help": h}
                 for k, (t, h) in BLOCKS[name].items()}
+    avail = [k for k in KINDS if allowed_kinds is None or k in allowed_kinds]
+    extra: dict = {}
+    if kind:
+        req = [x.strip() for x in re.split(r"[,\s]+", str(kind)) if x.strip()]
+        picked = [k for k in req if k in avail]
+        unknown = [k for k in req if k not in avail]
+        kinds_sel = picked
+        used_blocks = {blk for k in picked for blk in KINDS[k]["blocks"] if blk in BLOCKS}
+        extra["all_kinds"] = avail
+        if unknown:
+            extra["unknown_kinds"] = unknown
+        example_out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in picked}
+    else:
+        kinds_sel = avail
+        # omit block schemas for unrunnable kinds (move, panorama) unless explicitly requested via kind=
+        used_blocks = {blk for k in avail if not KINDS[k].get("needs") for blk in KINDS[k]["blocks"] if blk in BLOCKS}
+        example_out = ({n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in avail}
+                       if allowed_kinds is not None else EXAMPLE)
     return {
         "request": "{name: study}; names of letters, digits, _ and - (1-64); studies run in the order of their "
                    "names (numbers as numbers), or of `order` when given",
-        "kinds": {k: {"phase": v["phase"], "what": v["what"], "blocks": v["blocks"],
-                      **({"not_yet": "waits for " + v["needs"]} if v.get("needs") else {})}
-                  for k, v in KINDS.items()},
-        "blocks": {k: b(k) for k in BLOCKS},
+        "kinds": {k: {"phase": KINDS[k]["phase"], "what": KINDS[k]["what"], "blocks": KINDS[k]["blocks"],
+                      **({"not_yet": "waits for " + KINDS[k]["needs"]} if KINDS[k].get("needs") else {})}
+                  for k in kinds_sel},
+        **extra,
+        "blocks": {k: b(k) for k in BLOCKS if k in used_blocks},
         "expect": "[{quantity: a dotted result path, value, tol}]: checked after the run",
         "images": "true: PNG previews (results images.<name>.path)",
         "conventions": "Units in key names (um, ms, s). Positions are offsets from where the operator left the "
@@ -121,7 +141,7 @@ def describe(prof: dict) -> dict:
                             "exposure_slider": prof["exposure"]["slider"],
                             "exposure_ms": list(optics.ms_range(prof["exposure"]["table"])),
                             "limits": prof["limits"]},
-        "example": EXAMPLE,
+        "example": example_out,
     }
 
 

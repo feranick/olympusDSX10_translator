@@ -83,7 +83,16 @@ class _LazyTools:
         return self._t
 
     def list(self) -> list:
-        return self._get().list()
+        out = []
+        for t in self._get().list():
+            if t.get("name") == "instrument":
+                desc = ("status: the instrument as DSX-BSW shows it, read only (objective, stage XY and Z, view, "
+                        "zoom, method, brightness, exposure, AUTO, ISO, live, Auto save, busy), a one-line summary, "
+                        "summary.can_image and warnings. In a facility session only action 'status' answers.")
+                out.append({**t, "description": desc})
+                continue
+            out.append(t)
+        return out
 
     def call(self, name: str, args: dict) -> dict:
         return self._get().call(name, args)

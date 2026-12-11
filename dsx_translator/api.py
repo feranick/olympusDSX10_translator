@@ -42,9 +42,10 @@ def _labt_version() -> str:
     return v
 
 
-def study_format() -> dict:
-    prof = _facility().for_request({})["profile"]       # a facility user's: the account's limits
-    return {"format": fmt.describe(prof), "status": status()}
+def study_format(kind: str | None = None) -> dict:
+    fr = _facility().for_request({})                    # a facility user's: the account's limits & allowed kinds
+    allowed = (fr.get("effective") or {}).get("kinds") if fr.get("mode") == "user" else None
+    return {"format": fmt.describe(fr["profile"], kind=kind, allowed_kinds=allowed), "status": status()}
 
 
 def validate(studies, prof: dict | None = None) -> dict:
@@ -139,7 +140,10 @@ def _warnings(res: dict, prof: dict) -> list[str]:
     return out
 
 
-def instrument(action: str = "status") -> dict:
+_RAW_STATE_KEYS = ("selected", "toggles", "labels", "combos", "sliders", "status_bar")
+
+
+def instrument(action: str = "status", verbose: bool = False) -> dict:
     prof = profile.load()
     if action not in ("status", "discover"):
         return {"ok": False, "errors": [f"action {action!r}: status or discover"]}
@@ -167,7 +171,8 @@ def instrument(action: str = "status") -> dict:
     can_image = bool(dsx.get("reachable") and not dsx.get("minimized") and not res.get("minimized")
                      and not res.get("partial")
                      and not st.get("tutorial_mode") and not st.get("cancel_buttons_on_screen"))
-    out = {"ok": True, "line": res.get("line"), "state": st, "dsx": dsx,
+    st_out = st if (verbose or action != "status") else {k: v for k, v in st.items() if k not in _RAW_STATE_KEYS}
+    out = {"ok": True, "line": res.get("line"), "state": st_out, "dsx": dsx,
            "summary": {"can_image": can_image, "live": st.get("live"),
                        "autosave": st.get("autosave") or {"on": None, "why": "unknown: DSX-BSW builds its Auto save "
                                                           "panel only when it is first opened (after a restart it "

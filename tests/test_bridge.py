@@ -129,3 +129,39 @@ def test_answers_are_json_files_removed_after_reading(sim_bridge):
             break
         time.sleep(0.1)
     assert json.loads((config.bridge_dir() / "heartbeat.json").read_text())["handled"] >= 1
+
+
+def test_window_count_ignores_a_reused_pid():
+    """2026.12.10.14: a cached DSX-BSW pid counts only while its start time is the one tasklist saw; a pid reused by
+    another program after a restart sends window_count back to tasklist."""
+    from dsx_translator.bridge import UIABackend
+    running = {100: 1000.0}                 # every process: pid -> start time
+    dsx = {100}                             # which of them are DSX-BSW (tasklist's filter on the image name)
+    calls = {"tasklist": 0}
+
+    class W:
+        safe = staticmethod(lambda fn, default=None: fn())
+
+        @staticmethod
+        def start_time(pid):
+            return running.get(pid)
+
+        @staticmethod
+        def dsx_processes():
+            calls["tasklist"] += 1
+            return [{"pid": p, "start_time": running[p]} for p in sorted(dsx)]
+
+        @staticmethod
+        def top_windows(pids):
+            return [f"w{p}" for p in pids], None
+
+    b = UIABackend.__new__(UIABackend)
+    b.w, b._uia, b._procs = W, None, []
+    assert b.window_count() == 1 and calls["tasklist"] == 1        # nothing cached yet: tasklist
+    assert b.window_count() == 1 and calls["tasklist"] == 1        # cached, same start time: no tasklist
+    running[100] = 2000.0                                          # DSX-BSW restarted as pid 200; Windows gave
+    dsx.clear(); dsx.add(200)                                      # pid 100 to another program
+    running[200] = 1500.0
+    assert b.window_count() == 1 and calls["tasklist"] == 2        # 100 not trusted (start time changed): tasklist
+    assert b._procs == [(200, 1500.0)]
+    assert b.window_count() == 1 and calls["tasklist"] == 2        # and 200 is cached from then on

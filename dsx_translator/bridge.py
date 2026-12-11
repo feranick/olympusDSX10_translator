@@ -39,17 +39,19 @@ class UIABackend:
         from . import winutil
         self.w = winutil
         self._uia = None
-        self._pids: list[int] = []
+        self._procs: list[tuple[int, float]] = []      # DSX-BSW's (pid, start time) at the last tasklist
 
     def _procs_wins(self):
         procs = self.w.dsx_processes()
-        self._pids = [p["pid"] for p in procs]
-        wins, _ = self.w.top_windows(self._pids)
+        self._procs = [(p["pid"], p["start_time"]) for p in procs if p.get("start_time") is not None]
+        wins, _ = self.w.top_windows([p["pid"] for p in procs])
         return procs, wins
 
     def window_count(self) -> int:
-        """Visible DSX-BSW windows without spawning tasklist.exe on every poll."""
-        alive = [pid for pid in self._pids if self.w.safe(lambda p=pid: self.w.start_time(p)) is not None]
+        """Visible DSX-BSW windows without spawning tasklist.exe on every poll: the processes of the last tasklist that
+        still run, each judged by its pid AND its start time (a pid Windows gave to another program after DSX-BSW
+        restarted is not DSX-BSW's: 2026.12.10.14); none left: tasklist again."""
+        alive = [pid for pid, st in self._procs if self.w.safe(lambda p=pid: self.w.start_time(p)) == st]
         if alive:
             wins, _ = self.w.top_windows(alive)
             return len(wins)
