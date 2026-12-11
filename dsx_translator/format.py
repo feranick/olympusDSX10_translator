@@ -91,11 +91,14 @@ EXAMPLE = {
 }
 
 
-def _example_for(kinds) -> dict:
-    """The examples of these kinds; never empty (a format without an example leaves a model guessing the shape of a
-    study)."""
+EXAMPLE_FALLBACK_NOTE = "no example of the kinds shown: these show a study's shape; use a kind listed in kinds"
+
+
+def _example_for(kinds) -> tuple[dict, bool]:
+    """The examples of these kinds, plus whether the full EXAMPLE was used as a fallback (never empty: a format
+    without an example leaves a model guessing the shape of a study)."""
     out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in kinds}
-    return out or dict(EXAMPLE)
+    return (out, False) if out else (dict(EXAMPLE), True)
 
 
 def describe(prof: dict, kind: str | None = None, allowed_kinds=None) -> dict:
@@ -106,6 +109,7 @@ def describe(prof: dict, kind: str | None = None, allowed_kinds=None) -> dict:
                 for k, (t, h) in BLOCKS[name].items()}
     avail = [k for k in KINDS if allowed_kinds is None or k in allowed_kinds]
     extra: dict = {}
+    example_fallback = False
     if kind:
         req = [x.strip() for x in re.split(r"[,\s]+", str(kind)) if x.strip()]
         picked = [k for k in req if k in avail]
@@ -115,12 +119,15 @@ def describe(prof: dict, kind: str | None = None, allowed_kinds=None) -> dict:
         extra["all_kinds"] = avail
         if unknown:
             extra["unknown_kinds"] = unknown
-        example_out = _example_for(picked)
+        example_out, example_fallback = _example_for(picked)
     else:
         kinds_sel = avail
         # omit block schemas for unrunnable kinds (move, panorama) unless explicitly requested via kind=
         used_blocks = {blk for k in avail if not KINDS[k].get("needs") for blk in KINDS[k]["blocks"] if blk in BLOCKS}
-        example_out = _example_for(avail) if allowed_kinds is not None else dict(EXAMPLE)
+        if allowed_kinds is not None:
+            example_out, example_fallback = _example_for(avail)
+        else:
+            example_out = dict(EXAMPLE)
     return {
         "request": "{name: study}; names of letters, digits, _ and - (1-64); studies run in the order of their "
                    "names (numbers as numbers), or of `order` when given",
@@ -148,6 +155,7 @@ def describe(prof: dict, kind: str | None = None, allowed_kinds=None) -> dict:
                             "exposure_ms": list(optics.ms_range(prof["exposure"]["table"])),
                             "limits": prof["limits"]},
         "example": example_out,
+        **({"example_note": EXAMPLE_FALLBACK_NOTE} if example_fallback else {}),
     }
 
 

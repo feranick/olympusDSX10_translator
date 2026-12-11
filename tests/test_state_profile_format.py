@@ -150,12 +150,16 @@ def test_autosave_unknown_is_not_off():
 
 
 def test_describe_filtered_always_has_example(prof):
-    """A filtered study_format (by kind= or facility allowed_kinds) never returns an empty example."""
+    """A filtered study_format (by kind= or facility allowed_kinds) never returns an empty example, and flags fallback."""
     for k in fmt.KINDS:
         d = fmt.describe(prof, kind=k)
         assert d["example"], f"empty example for kind={k!r}"
-    assert set(fmt.describe(prof, kind="image")["example"]) == {"1_overview"}
-    assert set(fmt.describe(prof, kind="focus")["example"]) == {"2_focus"}
-    assert fmt.describe(prof, kind="efi")["example"] == fmt.EXAMPLE
+    img = fmt.describe(prof, kind="image")
+    assert set(img["example"]) == {"1_overview"} and "example_note" not in img
+    foc = fmt.describe(prof, kind="focus")
+    assert set(foc["example"]) == {"2_focus"} and "example_note" not in foc
+    efi = fmt.describe(prof, kind="efi")
+    assert efi["example"] == fmt.EXAMPLE and efi["example_note"] == fmt.EXAMPLE_FALLBACK_NOTE
     restricted = fmt.describe(prof, allowed_kinds=("efi", "series"))
-    assert restricted["example"] == fmt.EXAMPLE
+    assert restricted["example"] == fmt.EXAMPLE and restricted["example_note"] == fmt.EXAMPLE_FALLBACK_NOTE
+    assert "example_note" not in fmt.describe(prof)
