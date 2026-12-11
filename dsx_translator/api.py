@@ -291,9 +291,12 @@ def _file_summary(f: dict) -> dict:
     statistics, and its height map's (efi)."""
     c = f["conditions"]
     three_d = bool(f.get("height"))
-    if not three_d and c.get("ZSliceTotal") is not None:
-        from . import dsximage
-        three_d = dsximage.is_3d(f["file"])
+    if not three_d:
+        if "is_3d" in f:
+            three_d = bool(f["is_3d"])
+        elif c.get("ZSliceTotal") is not None:
+            from . import dsximage
+            three_d = dsximage.is_3d(f["file"])
     keys = FILE_KEYS + (FILE_KEYS_3D if three_d else ())      # a 2D file carries the 3D panel's last settings too
     out = {"file": f["file"], "png": (f.get("png") or {}).get("path"), "conditions": {k: c.get(k) for k in keys},
            "image": f.get("image")}
@@ -336,8 +339,8 @@ def study_status(request: str, wait_s: float = 0) -> dict:
                                         "answer_in": [w for w in where if w]}
     if st.get("state") in requests.FINISHED:
         out.update({k: st.get(k) for k in ("restored", "go_ahead", "stopped_from", "seconds")})
-        out["results"] = {n: _summary(requests.result(f, n)) for n in requests.request(f).get("order", [])
-                          if requests.result(f, n)}
+        out["results"] = {n: _summary(res) for n in requests.request(f).get("order", [])
+                          if (res := requests.result(f, n))}
     return out
 
 

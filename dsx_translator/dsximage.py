@@ -52,15 +52,53 @@ def _value(v: str):
         return v
 
 
+_FIELD_RE = re.compile(r"<(" + "|".join(FIELDS) + r")>([^<]*)</\1>")
+
+
+def _read_metadata_bytes(path: Path) -> bytes:
+    """File bytes excluding large TIFF pixel strips so reading XML never pulls multi-MB image buffers."""
+    p = Path(path)
+    try:
+        with tifffile.TiffFile(p) as tf:
+            skip = sorted((off, off + cnt) for pg in tf.pages
+                          for off, cnt in zip(pg.dataoffsets, pg.databytecounts) if cnt >= 4096)
+    except Exception:  # noqa: BLE001 - non-TIFF test fixtures fall back to full read
+        return p.read_bytes()
+    if not skip:
+        return p.read_bytes()
+    merged: list[tuple[int, int]] = []
+    for lo, hi in skip:
+        if merged and lo <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    chunks: list[bytes] = []
+    pos = 0
+    with p.open("rb") as fh:
+        for lo, hi in merged:
+            if lo > pos:
+                fh.seek(pos)
+                chunks.append(fh.read(lo - pos))
+            pos = max(pos, hi)
+        fh.seek(pos)
+        tail = fh.read()
+        if tail:
+            chunks.append(tail)
+    return b"".join(chunks)
+
+
 def conditions(path: Path) -> dict:
     """The conditions DSX-BSW recorded in the file, with um conversions. A field recorded twice is read from its LAST
     record, the current one; the first, when it differs, is kept as <field>_first. Found field by field: the stage
     position (E2, 2026-12-09), the objective after a swap (2026-12-09), the digital zoom (2026-12-10: its first record
     0, so the zoom read x0.0 at x1.0 and the image was flagged)."""
-    text = _xml_text(Path(path).read_bytes())
+    text = _xml_text(_read_metadata_bytes(path))
+    found: dict[str, list] = {}
+    for m in _FIELD_RE.finditer(text):
+        found.setdefault(m.group(1), []).append(_value(m.group(2)))
     out = {}
     for f in FIELDS:
-        vals = [_value(v) for v in re.findall(rf"<{f}>([^<]*)</{f}>", text)]
+        vals = found.get(f)
         if vals:
             out[f] = vals[-1]
             if len(vals) > 1 and vals[0] != vals[-1]:
@@ -71,8 +109,7 @@ def conditions(path: Path) -> dict:
     # exactly 100.000 um while the first stayed at 5130.313 / -3324.688 um in every file). stage_x_um is the last;
     # stage_x_um_first the first, when it differs.
     for k in ("StagePositionX", "StagePositionY"):
-        vals = [_value(v) for v in re.findall(rf"<{k}>([^<]*)</{k}>", text)]
-        vals = [v for v in vals if isinstance(v, float)]
+        vals = [v for v in found.get(k, ()) if isinstance(v, float)]
         if vals:
             out[k] = vals[-1]
             key = k.replace("StagePosition", "stage_").lower() + "_um"
@@ -89,13 +126,19 @@ def conditions(path: Path) -> dict:
 
 
 # ---------------------------------------------------------------- pixels (tifffile, numpy, Pillow)
-def pixels(path: Path) -> np.ndarray:
-    """IFD 0's image as an (h, w, 3) uint8 array (tifffile reads whatever layout DSX-BSW writes)."""
+def read_pixels(path: Path) -> tuple[np.ndarray, bool]:
+    """IFD 0's RGB uint8 image and whether the file carries a HEIGHT page, in one TIFF open."""
     with tifffile.TiffFile(Path(path)) as tf:
         img = tf.pages[0].asarray()
+        has_height = height_page(tf) is not None
     if img.ndim != 3 or img.shape[2] < 3:
         raise ValueError(f"not an RGB image: shape {img.shape}")
-    return img[:, :, :3]
+    return img[:, :, :3], has_height
+
+
+def pixels(path: Path) -> np.ndarray:
+    """IFD 0's image as an (h, w, 3) uint8 array (tifffile reads whatever layout DSX-BSW writes)."""
+    return read_pixels(path)[0]
 
 
 def size(path: Path) -> tuple[int, int]:
@@ -109,14 +152,16 @@ def stats(img: np.ndarray) -> dict:
     """Saturated (any channel >= 254) and dark (mean < 13) fractions of the pixels, and the mean level (0..1)."""
     if not img.size:
         return {"pixels": 0}
-    m = img.mean(axis=2)
-    return {"pixels": int(m.size), "sampled": int(m.size), "saturated": round(float((img.max(axis=2) >= 254).mean()), 5),
-            "dark": round(float((m < 13).mean()), 5), "mean": round(float(m.mean()) / 255, 4)}
+    s = img[..., 0].astype(np.uint16)
+    s += img[..., 1]
+    s += img[..., 2]
+    return {"pixels": int(s.size), "sampled": int(s.size), "saturated": round(float((img.max(axis=2) >= 254).mean()), 5),
+            "dark": round(float((s < 39).mean()), 5), "mean": round(float(s.mean()) / (3 * 255), 4)}
 
 
-def preview(path: Path, png: Path, max_px: int = 600) -> dict:
+def preview(path: Path, png: Path, max_px: int = 600, img: np.ndarray | None = None) -> dict:
     """A PNG of the image, reduced by a whole factor (block means) to at most max_px on a side."""
-    im = Image.fromarray(pixels(path))
+    im = Image.fromarray(pixels(path) if img is None else img)
     step = max(1, -(-max(im.size) // max_px))
     if step > 1:
         im = im.reduce(step)

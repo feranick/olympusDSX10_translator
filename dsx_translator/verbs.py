@@ -619,7 +619,8 @@ def v_autofocus(ctx, a):
 
 def _window_count(ctx: Ctx) -> int:
     """DSX-BSW's windows (a message is a window of its own): cheap, no read of the tree."""
-    return int(ctx.b.info().get("windows") or 0)
+    fn = getattr(ctx.b, "window_count", None)
+    return int(fn()) if callable(fn) else int(ctx.b.info().get("windows") or 0)
 
 
 def _af_wait(ctx: Ctx, i: int, base: int, timeout: float) -> str:

@@ -79,7 +79,15 @@ def session_info():
     return info
 
 
+_VER_CACHE: dict[tuple[str, int, int], dict] = {}
+_PROC_CACHE: dict[tuple[int, float | None], tuple[str | None, dict]] = {}
+
+
 def file_version(path):
+    st = safe(lambda: os.stat(path))
+    ckey = (path, st.st_mtime_ns, st.st_size) if st else None
+    if ckey and ckey in _VER_CACHE:
+        return dict(_VER_CACHE[ckey])
     res = {}
     size = ver32.GetFileVersionInfoSizeW(path, None)
     if not size:
@@ -99,6 +107,8 @@ def file_version(path):
             sub = "\\StringFileInfo\\%04x%04x\\%s" % (lang, cp, key)
             if ver32.VerQueryValueW(buf, sub, ctypes.byref(p), ctypes.byref(n)) and n.value:
                 res[key] = ctypes.wstring_at(p.value, n.value).rstrip("\x00")
+    if ckey:
+        _VER_CACHE[ckey] = dict(res)
     return res
 
 
@@ -139,11 +149,19 @@ def dsx_processes(name=PROC_NAME):
     for r in csv.reader(out.splitlines()):
         if len(r) >= 4 and r[0].lower() == name.lower():
             pid = int(r[1])
+            st = safe(lambda: start_time(pid))
+            cached = _PROC_CACHE.get((pid, st)) if st is not None else None
+            if cached is None:
+                exe = safe(lambda: exe_path(pid))
+                ver = safe(lambda: file_version(exe), {}) if exe else {}
+                if st is not None:
+                    if len(_PROC_CACHE) > 32:
+                        _PROC_CACHE.clear()
+                    _PROC_CACHE[(pid, st)] = (exe, ver)
+            else:
+                exe, ver = cached
             p = {"pid": pid, "session_name": r[2], "session": safe(lambda: int(r[3])),
-                 "memory": r[4] if len(r) > 4 else None, "exe": safe(lambda: exe_path(pid))}
-            if p["exe"]:
-                p.update(safe(lambda: file_version(p["exe"]), {}))
-            p["start_time"] = safe(lambda: start_time(pid))
+                 "memory": r[4] if len(r) > 4 else None, "exe": exe, **ver, "start_time": st}
             procs.append(p)
     return procs
 

@@ -39,11 +39,22 @@ class UIABackend:
         from . import winutil
         self.w = winutil
         self._uia = None
+        self._pids: list[int] = []
 
     def _procs_wins(self):
         procs = self.w.dsx_processes()
-        wins, _ = self.w.top_windows([p["pid"] for p in procs])
+        self._pids = [p["pid"] for p in procs]
+        wins, _ = self.w.top_windows(self._pids)
         return procs, wins
+
+    def window_count(self) -> int:
+        """Visible DSX-BSW windows without spawning tasklist.exe on every poll."""
+        alive = [pid for pid in self._pids if self.w.safe(lambda p=pid: self.w.start_time(p)) is not None]
+        if alive:
+            wins, _ = self.w.top_windows(alive)
+            return len(wins)
+        _, wins = self._procs_wins()
+        return len(wins)
 
     def session(self) -> dict:
         s = self.w.session_info()

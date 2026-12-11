@@ -188,7 +188,7 @@ def saved_images(res: dict) -> int:
     return max(sum(1 for c in res.get("captures") or [] if c.get("file")), len(res.get("files") or []))
 
 
-def usage(run: Run, outcome: str) -> None:
+def usage(run: Run, outcome: str, results: dict[str, dict] | None = None) -> None:
     """The facility's usage line (labt; nothing without a facility folder; a failure never stops a request)."""
     try:
         from .facility import FAC
@@ -196,8 +196,9 @@ def usage(run: Run, outcome: str) -> None:
             return
         req = {**run.req, "studies": run.studies,
                "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(run.req.get("created") or time.time()))}
+        vals = results.values() if results is not None else (requests.result(run.f, n) for n in run.order)
         FAC.record_usage(FAC.request_usage(run.f, req, outcome, acquisition_s=time.time() - run.t0,
-                                           images=sum(saved_images(requests.result(run.f, n)) for n in run.order),
+                                           images=sum(saved_images(res) for res in vals),
                                            **({"session": run.req["session"]["id"]} if run.req.get("session") else {})))
     except Exception:  # noqa: BLE001 - a record only
         pass
@@ -222,9 +223,10 @@ def run(folder: Path, call=None) -> dict:
                 step(r)
             except Exception as ex:  # noqa: BLE001
                 error = (error or "") + f"; {step.__name__}: {ex}"
-    summary = {n: {k: requests.result(r.f, n).get(k) for k in ("complete", "reliable", "skipped")}
-               for n in r.order if requests.result(r.f, n)}
-    usage(r, outcome)
+    results = {n: res for n in r.order if (res := requests.result(r.f, n))}
+    summary = {n: {k: res.get(k) for k in ("complete", "reliable", "skipped")}
+               for n, res in results.items()}
+    usage(r, outcome, results=results)
     return r.progress(state=outcome, error=error, stopped_from=stopped, restored=r.restored, studies_done=summary,
                       go_ahead=r.go_ahead, finished=time.time(), seconds=round(time.time() - r.t0, 1),
                       stage="done")

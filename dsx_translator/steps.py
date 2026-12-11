@@ -401,9 +401,13 @@ def series_analysis(run: Run, s: Study) -> None:
     first = dsximage.pixels(Path(files[0]["file"]))
     px = files[0]["conditions"].get("pixel_um") or 0
     rows = []
-    for cap, f in zip(s.result.get("captures", []), files):
+    for k, (cap, f) in enumerate(zip(s.result.get("captures", []), files)):
         run.check_stop()
-        d = analysis.drift(first, dsximage.pixels(Path(f["file"])))
+        if k == 0:
+            g0 = analysis.gray(first)
+            d = {"dx_px": 0.0, "dy_px": 0.0, "match": 1.0 if g0.size > 16 and g0.std() else 0.0}
+        else:
+            d = analysis.drift(first, dsximage.pixels(Path(f["file"])))
         rows.append({"t_s": cap.get("t_s"), "dx_um": round(d["dx_px"] * px, 2), "dy_um": round(d["dy_px"] * px, 2),
                      "match": d["match"], "mean": (f.get("image") or {}).get("mean")})
     s.result["series"] = {"rows": rows, "pixel_um": px}
@@ -449,13 +453,14 @@ def measure_compute(run: Run, s: Study) -> None:
     src = requests.find(b["request"])
     if not src:
         raise StepFailed(f"request {b['request']} not found")
-    files = requests.result(src, b["study"]).get("files") or []
+    res = requests.result(src, b["study"])
+    files = res.get("files") or []
     k = int(b.get("index", 0))
     if k >= len(files):
         raise StepFailed(f"{b['request']}/{b['study']} has no image {k} ({len(files)} images)")
     f = files[k]
     s.result["source"] = {"request": b["request"], "study": b["study"], "index": k,
-                          "reliable": requests.result(src, b["study"]).get("reliable")}
+                          "reliable": res.get("reliable")}
     px = f["conditions"].get("pixel_um")
     if not px:
         raise StepFailed("the image's file has no pixel size")
@@ -477,9 +482,11 @@ def read_files(run: Run, s: Study) -> None:
         p = Path(cap["file"])
         rec = {"file": str(p), "conditions": dsximage.conditions(p)}
         try:
-            rec["image"] = dsximage.stats(dsximage.pixels(p))
+            img, has_height = dsximage.read_pixels(p)
+            rec["is_3d"] = has_height
+            rec["image"] = dsximage.stats(img)
             if s.spec.get("images"):
-                rec["png"] = dsximage.preview(p, p.with_suffix(".png"))
+                rec["png"] = dsximage.preview(p, p.with_suffix(".png"), img=img)
         except ValueError as ex:
             rec["image_error"] = str(ex)
         s.result.setdefault("files", []).append(rec)
