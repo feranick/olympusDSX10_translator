@@ -468,7 +468,12 @@ class SimBackend:
             self.m.live = not self.m.live
             self.m.review = not self.m.live and self.m.just_captured
             if self.m.live:
-                self.m.just_captured = self.m.review = False
+                self.m.review = False
+                if not self.faults.get("review_after_live_on"):
+                    self.m.just_captured = False
+                # 2026-12-10 (fault review_after_live_on): at the DSX over Remote Desktop, a request after one that had
+                # captured turned live off at its start and DSX-BSW held the zoom at x1.0: live turned off shows the
+                # last captured image even after live was on in between
 
     def _op_select(self, r, v):
         a = r.get("automation_id")

@@ -362,6 +362,22 @@ def test_live_off_after_a_capture_greys_the_sliders(b, tmp_path):
     assert call(b, "set_zoom", position=3)["reached"]
 
 
+def test_a_setting_after_live_off_turns_live_on_first(sim_bridge):
+    """2026-12-10 at the DSX, over Remote Desktop: a request after one that had captured turned live off at its start
+    and DSX-BSW held the zoom at x1.0 (twice; with Remote Desktop disconnected, live left on, x10 held). The set-up
+    now turns live on first."""
+    p = profile.load()
+    p["operator"]["live_off"] = "always"
+    profile.save(p)
+    sim_bridge.b.fault("review_after_live_on", True)
+    r = api.run_studies({"a": {"kind": "image"}}, wait_s=20, inline=True)              # captures; live back on
+    assert api.study_status(r["request"], wait_s=30)["results"]["a"]["reliable"]
+    r = api.run_studies({"b": {"kind": "image", "setup": {"zoom": 2.5}}}, wait_s=20, inline=True)
+    s = api.study_status(r["request"], wait_s=30)
+    assert s["results"]["b"]["reliable"], s["results"]["b"]
+    assert s["results"]["b"]["setup"]["zoom"]["reached"]
+
+
 def test_a_capture_turning_live_on_is_not_someone_elses_change(sim_bridge):
     """2026-12-08 (t1): live off by hand, the capture turned it on: expected, not a failed check."""
     sim_bridge.b.m.live = False

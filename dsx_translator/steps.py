@@ -195,10 +195,16 @@ SETUP_ORDER = ["method", "zoom", "zoom_position", "brightness", "exposure", "exp
 
 # ================================================================ study steps
 def apply_setup(run: Run, s: Study) -> None:
-    for key in SETUP_ORDER:
-        if key in s.setup:
-            run.check_stop()
-            SETTERS[key](run, s, s.setup[key])
+    """The study's set-up, with live on: DSX-BSW holds or greys its zoom and light controls while live is off and it
+    shows a captured image (D1, 2026-12-08; 2026-12-10 at the DSX over Remote Desktop: two requests in a row asked for
+    x10, the zoom went back to x1.0 each time; with Remote Desktop disconnected, so live left on, x10 held). Live off
+    for faster reads (live_for_reads) lasts until the first setting, as it did until the first capture."""
+    keys = [k for k in SETUP_ORDER if k in s.setup]
+    if keys:
+        live_on_first(run)
+    for key in keys:
+        run.check_stop()
+        SETTERS[key](run, s, s.setup[key])
 
 
 def _autofocus(run: Run, s: Study) -> None:
@@ -226,7 +232,8 @@ def live_back_on(run: Run) -> None:
 
 
 def live_on_first(run: Run) -> None:
-    """Autofocus needs live on (D2, 2026-12-08: the AF button is greyed with live off); the capture does not."""
+    """Autofocus needs live on (D2, 2026-12-08: the AF button is greyed with live off), and so do the zoom and light
+    settings (apply_setup, 2026-12-10); the capture does not."""
     if run.live_off:
         run.call("set_live", {"on": True})
         live_back_on(run)
