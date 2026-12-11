@@ -120,8 +120,11 @@ if ($folders.Count -gt 0) {
 }
 
 # ---- 2. every process of this installation's Python that this account can see
-Start-Sleep -Seconds 3                     # step 0's processes end by themselves within ~2 s
 $procs = @(Get-DsxtProcesses)
+if ($procs.Count -gt 0) {
+    Start-Sleep -Seconds 3                 # step 0's processes end by themselves within ~2 s
+    $procs = @(Get-DsxtProcesses)
+}
 if ($procs.Count -eq 0) {
     Say "no dsxt process this account can see is running from $InstDir"
     if (Wait-Free 10) { Say "python.exe is free"; exit 0 }
