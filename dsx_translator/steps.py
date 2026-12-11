@@ -114,10 +114,12 @@ class Run:
 
 
 # ================================================================ set-up: one setter per key
-def _record(s: Study, key: str, asked, res: dict) -> dict:
+def _record(s: Study, key: str, asked, res: dict, live: str | None = None) -> dict:
     rec = {"asked": asked, "reached": bool(res.get("reached")), "changed": res.get("changed"),
            "read": {k: res.get(k) for k in ("after", "zoom", "view", "label", "ms", "method", "suffix")
                     if res.get(k) is not None}}
+    if live:
+        rec["live"] = live          # how the setting was made: "turned on first" (it was off) or "on"
     s.result.setdefault("setup", {})[key] = rec
     return rec
 
@@ -129,10 +131,23 @@ def _push(run: Run, res: dict, verb: str, args: dict, what: str) -> None:
         run.undo.append((verb, args, what))
 
 
+def _live_for_setting(run: Run) -> str:
+    """Live on before a zoom or light setting: DSX-BSW holds or greys those controls while live is off and it shows a
+    captured image (D1, 2026-12-08; 2026-12-10 at the DSX over Remote Desktop: x10 asked twice in requests after a
+    capture, the zoom went back to x1.0 each time; with Remote Desktop disconnected, so live left on, x10 held; .19:
+    x10 held with Remote Desktop connected). Said in the setting's record (.20). Live off for faster reads
+    (runner.live_for_reads) lasts until the first setting or capture."""
+    if run.live_off:
+        live_on_first(run)
+        return "turned on first"
+    return "on"
+
+
 def set_method(run: Run, s: Study, method: str) -> None:
+    live = _live_for_setting(run)
     res = run.call("set_method", {"method": method})
     _push(run, res, "set_method", {"method": res.get("before") or run.expect.get("method")}, "method")
-    _record(s, "method", method, res)
+    _record(s, "method", method, res, live)
     if res.get("changed"):      # the new method's own light: not known until read
         for k in ("brightness", "exposure_position", "auto_exposure"):
             run.expect.pop(k, None)
@@ -140,9 +155,10 @@ def set_method(run: Run, s: Study, method: str) -> None:
 
 
 def _set_zoom(run: Run, s: Study, key: str, asked, position: int) -> None:
+    live = _live_for_setting(run)          # a calibration's zoom positions too, not only a set-up's zoom
     res = run.call("set_zoom", {"position": position})
     _push(run, res, "set_zoom", {"position": res.get("before")}, "zoom")
-    _record(s, key, asked, res)
+    _record(s, key, asked, res, live)
     run.expect["zoom_position"] = float(position)
 
 
@@ -155,30 +171,33 @@ def set_zoom_position(run: Run, s: Study, position: int) -> None:
 
 
 def set_brightness(run: Run, s: Study, value: float) -> None:
+    live = _live_for_setting(run)
     res = run.call("set_brightness", {"value": value})
     _push(run, res, "set_brightness", {"value": res.get("before")}, "brightness")
-    _record(s, "brightness", value, res)
+    _record(s, "brightness", value, res, live)
     run.expect["brightness"] = float(value)
 
 
 def _exposure_position(run: Run, s: Study, key: str, asked, position: int) -> None:
+    live = _live_for_setting(run)
     res = run.call("set_exposure", {"position": position})
     auto = res.get("auto") or {}
     if auto.get("changed"):
         run.undo.append(("auto_exposure", {"on": True}, "AUTO exposure"))
     else:
         _push(run, res, "set_exposure", {"position": res.get("before")}, "exposure")
-    _record(s, key, asked, res)
+    _record(s, key, asked, res, live)
     run.expect.update(exposure_position=float(position), auto_exposure=False)
 
 
 def set_exposure(run: Run, s: Study, value) -> None:
     if value != "auto":
         return _exposure_position(run, s, "exposure", value, int(value))
+    live = _live_for_setting(run)
     before = (run.call("state", {"light": True}).get("imaging") or {}).get("exposure_position")
     res = run.call("auto_exposure", {"on": True})
     _push(run, res, "set_exposure", {"position": before}, "exposure (AUTO was off)")
-    _record(s, "exposure", "auto", res)
+    _record(s, "exposure", "auto", res, live)
     run.expect["auto_exposure"] = True
     run.expect.pop("exposure_position", None)
 
@@ -195,16 +214,11 @@ SETUP_ORDER = ["method", "zoom", "zoom_position", "brightness", "exposure", "exp
 
 # ================================================================ study steps
 def apply_setup(run: Run, s: Study) -> None:
-    """The study's set-up, with live on: DSX-BSW holds or greys its zoom and light controls while live is off and it
-    shows a captured image (D1, 2026-12-08; 2026-12-10 at the DSX over Remote Desktop: two requests in a row asked for
-    x10, the zoom went back to x1.0 each time; with Remote Desktop disconnected, so live left on, x10 held). Live off
-    for faster reads (live_for_reads) lasts until the first setting, as it did until the first capture."""
-    keys = [k for k in SETUP_ORDER if k in s.setup]
-    if keys:
-        live_on_first(run)
-    for key in keys:
-        run.check_stop()
-        SETTERS[key](run, s, s.setup[key])
+    """The study's set-up, each setting with live on (_live_for_setting)."""
+    for key in SETUP_ORDER:
+        if key in s.setup:
+            run.check_stop()
+            SETTERS[key](run, s, s.setup[key])
 
 
 def _autofocus(run: Run, s: Study) -> None:

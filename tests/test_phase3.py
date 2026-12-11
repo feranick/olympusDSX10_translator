@@ -145,6 +145,23 @@ def test_calibration_over_zoom_positions(sim_bridge):
     assert sim_bridge.b.m.zoom == m0 and len([u for u in s["restored"] if u["what"] == "zoom"]) == 1
 
 
+def test_calibration_zoom_positions_with_live_off_after_a_capture(sim_bridge):
+    """2026-12-10 (dsxt .19): a calibration sets its zoom positions itself, outside the set-up: its first position,
+    with live off after an earlier request's capture, is set with live on first too (.20)."""
+    p = profile.load()
+    p["operator"]["live_off"] = "always"
+    profile.save(p)
+    sim_bridge.b.fault("review_after_live_on", True)
+    r = api.run_studies({"a": {"kind": "image"}}, wait_s=1, inline=True)
+    assert _finished(r["request"])["results"]["a"]["reliable"]
+    sim_bridge.b.fault("grating", 50)
+    st = {"kind": "calibration", "calibration": {"target": "micrometer", "pitch_um": 50, "zoom_positions": [5, 9]}}
+    r = api.run_studies({"c": st}, wait_s=1, inline=True)
+    res = _finished(r["request"])["results"]["c"]
+    assert res["reliable"], res
+    assert res["setup"]["zoom_position[0]"]["live"] == "turned on first" and res["setup"]["zoom_position[1]"]["live"] == "on"
+
+
 def test_calibration_without_lines_is_unreliable(sim_bridge):
     sim_bridge.b.fault("grating", 100)                 # lines across x, asked along y
     st = {"kind": "calibration", "calibration": {"target": "micrometer", "pitch_um": 100, "axis": "y"}}

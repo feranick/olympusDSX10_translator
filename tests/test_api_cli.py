@@ -11,6 +11,8 @@ def test_status_without_bridge():
 def test_instrument_status(sim_bridge):
     r = api.instrument("status")
     assert r["ok"] and r["summary"]["can_image"] and r["warnings"] == []
+    from dsx_translator import __version__
+    assert r["dsxt"] == __version__                    # dsxt's own version, beside the DSX's (.20)
     assert r["state"]["objective"] == "DSX10-SXLOB3X" and r["read"]["controls"] == 164
 
 

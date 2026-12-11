@@ -172,7 +172,7 @@ def instrument(action: str = "status", verbose: bool = False) -> dict:
                      and not res.get("partial")
                      and not st.get("tutorial_mode") and not st.get("cancel_buttons_on_screen"))
     st_out = st if (verbose or action != "status") else {k: v for k, v in st.items() if k not in _RAW_STATE_KEYS}
-    out = {"ok": True, "line": res.get("line"), "state": st_out, "dsx": dsx,
+    out = {"ok": True, "dsxt": __version__, "line": res.get("line"), "state": st_out, "dsx": dsx,
            "summary": {"can_image": can_image, "live": st.get("live"),
                        "autosave": st.get("autosave") or {"on": None, "why": "unknown: DSX-BSW builds its Auto save "
                                                           "panel only when it is first opened (after a restart it "

@@ -376,6 +376,10 @@ def test_a_setting_after_live_off_turns_live_on_first(sim_bridge):
     s = api.study_status(r["request"], wait_s=30)
     assert s["results"]["b"]["reliable"], s["results"]["b"]
     assert s["results"]["b"]["setup"]["zoom"]["reached"]
+    assert s["results"]["b"]["setup"]["zoom"]["live"] == "turned on first"     # said in the result (.20)
+    r = api.run_studies({"c": {"kind": "image", "setup": {"zoom": 1.0, "method": "BF"}}}, wait_s=20, inline=True)
+    setup = api.study_status(r["request"], wait_s=30)["results"]["c"]["setup"]
+    assert setup["method"]["live"] == "turned on first" and setup["zoom"]["live"] == "on"   # once per request
 
 
 def test_a_capture_turning_live_on_is_not_someone_elses_change(sim_bridge):
