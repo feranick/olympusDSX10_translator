@@ -91,6 +91,13 @@ EXAMPLE = {
 }
 
 
+def _example_for(kinds) -> dict:
+    """The examples of these kinds; never empty (a format without an example leaves a model guessing the shape of a
+    study)."""
+    out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in kinds}
+    return out or dict(EXAMPLE)
+
+
 def describe(prof: dict, kind: str | None = None, allowed_kinds=None) -> dict:
     """The format with this instrument's choices: what study_format returns.
     Optional kind (single or comma-separated) and allowed_kinds filter kinds/blocks to save LLM context."""
@@ -108,13 +115,12 @@ def describe(prof: dict, kind: str | None = None, allowed_kinds=None) -> dict:
         extra["all_kinds"] = avail
         if unknown:
             extra["unknown_kinds"] = unknown
-        example_out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in picked}
+        example_out = _example_for(picked)
     else:
         kinds_sel = avail
         # omit block schemas for unrunnable kinds (move, panorama) unless explicitly requested via kind=
         used_blocks = {blk for k in avail if not KINDS[k].get("needs") for blk in KINDS[k]["blocks"] if blk in BLOCKS}
-        example_out = ({n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in avail}
-                       if allowed_kinds is not None else EXAMPLE)
+        example_out = _example_for(avail) if allowed_kinds is not None else dict(EXAMPLE)
     return {
         "request": "{name: study}; names of letters, digits, _ and - (1-64); studies run in the order of their "
                    "names (numbers as numbers), or of `order` when given",

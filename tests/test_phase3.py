@@ -8,7 +8,7 @@ import pytest
 from dsx_translator import analysis, api, dsximage, format as fmt, kinds, optics, profile, requests, sim
 
 
-# ---------------------------------------------------------------- analysis (scikit-image, scipy)
+# ---------------------------------------------------------------- analysis (numpy)
 def _tex(x, y, seed=3):
     """A sample that is not periodic: twelve plane waves of random direction and length."""
     rnd = random.Random(seed)

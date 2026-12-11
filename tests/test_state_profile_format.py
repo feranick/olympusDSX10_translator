@@ -147,3 +147,15 @@ def test_autosave_unknown_is_not_off():
     st = uia.extract_state(TREE)
     st["autosave"]["on"] = False
     assert uia.state_line(st).endswith("autosave off")
+
+
+def test_describe_filtered_always_has_example(prof):
+    """A filtered study_format (by kind= or facility allowed_kinds) never returns an empty example."""
+    for k in fmt.KINDS:
+        d = fmt.describe(prof, kind=k)
+        assert d["example"], f"empty example for kind={k!r}"
+    assert set(fmt.describe(prof, kind="image")["example"]) == {"1_overview"}
+    assert set(fmt.describe(prof, kind="focus")["example"]) == {"2_focus"}
+    assert fmt.describe(prof, kind="efi")["example"] == fmt.EXAMPLE
+    restricted = fmt.describe(prof, allowed_kinds=("efi", "series"))
+    assert restricted["example"] == fmt.EXAMPLE

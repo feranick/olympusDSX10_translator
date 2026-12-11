@@ -116,3 +116,14 @@ def test_dsx_version_reads_product_version(monkeypatch):
     monkeypatch.setattr(winutil, "dsx_processes", lambda: [{"pid": 42, "ProductVersion": "1.2.5.46"}])
     winsetup.dsx_bsw(Log(None))
     assert any("DSX-BSW 1.2.5.46 running (pid 42)" in ln and "not a tested version" not in ln for ln in lines), lines
+
+
+def test_doc_links_to_repo():
+    """Unshipped .md links (e.g. planning.md in README) point to this version's tag on GitHub."""
+    sys.path.insert(0, str(ROOT / "installer"))
+    import build_installer as b
+    html = '<a href="INSTALL.html">i</a> <a href="planning.md#s">p</a> <a href="https://example.com/a.md">x</a>'
+    out = b.doc_links_to_repo(html, ver="2026.12.10.17")
+    assert 'href="INSTALL.html"' in out
+    assert f'href="{b.REPO}/blob/2026.12.10.17/planning.md#s"' in out
+    assert 'href="https://example.com/a.md"' in out
