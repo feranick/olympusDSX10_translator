@@ -1,9 +1,15 @@
 [
  {
   "name": "study_format",
-  "description": "The study format (kinds with the phase that runs them, blocks with types and help, conventions, an\nexample), this instrument's choices and limits from its profile, and dsxt's status (version, phase, mode,\nprofile reviewed, the bridge alive).",
+  "description": "The study format (kinds with the phase that runs them, blocks with types and help, conventions, an\nexample), this instrument's choices and limits from its profile, and dsxt's status (version, phase, mode,\nprofile reviewed, the bridge alive). Optional kind (e.g. 'image' or 'image,efi') returns only those kinds\nand their blocks.",
   "inputSchema": {
-   "properties": {},
+   "properties": {
+    "kind": {
+     "default": "",
+     "title": "Kind",
+     "type": "string"
+    }
+   },
    "title": "study_formatArguments",
    "type": "object"
   }
@@ -28,13 +34,18 @@
  },
  {
   "name": "instrument",
-  "description": "status: the instrument as DSX-BSW shows it, read only (objective, stage XY and Z, view, zoom, method,\nbrightness, exposure, AUTO, ISO, live, Auto save, busy), a one-line summary, summary.can_image and warnings.\ndiscover: the same plus every control saved and a profile proposal for a person to review (it does not change\nthe profile in use).",
+  "description": "status: the instrument as DSX-BSW shows it, read only (objective, stage XY and Z, view, zoom, method, brightness, exposure, AUTO, ISO, live, Auto save, busy), a one-line summary, summary.can_image and warnings. In a facility session only action 'status' answers.",
   "inputSchema": {
    "properties": {
     "action": {
      "default": "status",
      "title": "Action",
      "type": "string"
+    },
+    "verbose": {
+     "default": false,
+     "title": "Verbose",
+     "type": "boolean"
     }
    },
    "title": "instrumentArguments",
