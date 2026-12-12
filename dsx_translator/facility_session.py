@@ -70,7 +70,7 @@ def main(sim: bool | None = None, minimized: bool = False) -> int:
     with_instructions()
     rc = 1
     try:
-        rc = sessionui.main(lambda: sessions.Session(FAC), Panel(bs))
+        rc = sessionui.main(lambda: sessions.Session(FAC), Panel(bs), minimized=minimized)
     finally:
         if bridge.request_running():                    # ended with a request running: it runs on, then the bridge
             try:                                        # stops (dsxt's window: the request and STOP)
