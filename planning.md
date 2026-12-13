@@ -123,6 +123,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 | 2 | `image` and `focus`: the runner (a process per request), the go-ahead, STOP, restore at the end, tier 1-2 verbs, the checker on the `.dsx`, the windows at the PC | **passed** at the instrument (TESTING C1-C11, 2026-12-08, .17-.26) |
 | 3 | `efi`, `series`, `move`, `panorama`, `calibration`, `measure`; learned scales | values against standards. First group (`series`, `calibration`, `measure`, .33): on the simulator; TESTING E1-E6. Second group (`move`, `efi`, `panorama`): after probe round 8 |
 | 4-7 | facility, sessions and clients, installers and CI, user-mode acceptance (as the white paper) | as the white paper. The installer and its CI came early (.34, phnt's adapted: per machine, no facility yet); TESTING F1-F6 |
+| 8 | **Onto labt's bridge** (section 9, planned 2026-12-13): dsxt's own `bridge.py` and `bridge_client.py` replaced by `lab_translator.bridge`, dsxt's verbs kept | phase 2's tests at the DSX (TESTING C1-C11) pass again on it, with the bridge rows (B) |
 
 ## 6. Open items
 
@@ -291,3 +292,49 @@ the distance (focus in and out), bring DSX-BSW to the front, click the arrow (th
 (X,Y) readout to settle plus a margin, check the step, retry a missed click once; only with a drawn desktop
 (refused otherwise), and with the operator's go-ahead.
 
+## 9. Onto labt's bridge (planned, 2026-12-13)
+
+**Why.** labt's bridge (`lab_translator.bridge`) was made from dsxt's (labt 2026.12.10.21, 2026-12-11) for ftirt and
+instront, and has grown since from what they found at their instruments; dsxt still runs its own copy. Two copies of
+the same code drift, and dsxt misses what labt's gained:
+
+- **monotonic deadlines** (labt 2026.12.12.4): dsxt's `Bridge.handle` takes a verb's deadline from `time.time()`, which
+  Windows' time sync can move (ftirt and instront met it);
+- **the bridge in the session window** (`bridge.Host`): `end_when_free` after a running request has put the set-up
+  back, `on_end`, a second session bringing the running window to the front, the same alive rule (`Client.alive`) and
+  late answers (`late_s`, which came from dsxt's own C1) as every other translator;
+- **the watcher** (`watch=`, `every_s`) and `ctx.publish`: the session window shows DSX-BSW live, with `as_of`, without
+  calling it;
+- **`dialogs=`**: set and move verbs refused while DSX-BSW shows a modal dialog, naming it. dsxt's `verbs.guard` already
+  refuses them from its own tree read before every tier 1-2 verb; it stays (it also checks reach, the tested
+  version, a minimized window and Tutorial mode). labt's check is a cheap first one, from the window list;
+- one bridge to fix for all translators, and labt's tests on it.
+
+**What stays dsxt's.** `verbs.py` (the verbs, `guard`, `Ctx` with its tree read and the partial-read retry), `uia.py`,
+`controls.py`, the UI Automation and simulator backends, and what the heartbeat says of DSX-BSW (process, start time,
+version, windows, Remote Desktop).
+
+**Steps.**
+
+1. Pin labt 2026.12.12.7 or later in `pyproject.toml` (the release's client job follows the pin: client-v1).
+2. Verbs: `verbs.TABLE` becomes labt `bridge.Verb(fn, allowance_s, tier)`s; labt's `context=` builds dsxt's `verbs.Ctx`
+   (so `reads_first` and `guard` run as now), its deadline on `time.monotonic()`; `tiers=PHASE_TIERS`.
+3. `info()`: the backend's DSX-BSW info (today at the heartbeat's top level, `dsx`), now the heartbeat's `instrument`.
+   Every reader follows: `api.status`, `facility.py`, `session.py`'s DSX-BSW line, `cli` (`bridge status`).
+4. `dialogs()`: DSX-BSW's modal windows (`UiMessageDialog` and the like) from the window list, not a tree read.
+5. `watch()`: off at first. A light read costs 1.6 s disconnected and 7.6 s with Remote Desktop connected (P1.14), so
+   a watch every 5 s would keep DSX-BSW busy; to decide at the DSX (every 15-30 s, or `publish` from the verbs only).
+6. `bridge_client.py` goes: `api`, `cli`, `facility`, `runner` use labt's `bridge.Client` (and its `BridgeError`), with
+   `start_hint` "Start > dsxt > dsxt session, at the PC".
+7. `session.py` and `facility_session.py` serve it with `bridge.Host(..., holding=<the request lock's holder>,
+   on_end=...)`, as the template's do. COM: comtypes needs `CoInitialize` on the thread that runs the verbs, and
+   `Host` serves on a thread of its own: initialise it in the `context`, once per thread.
+8. The protocol stays 1 and the folder stays `config.bridge_dir()`; the heartbeat's fields change, so the bridge and
+   its callers update together (one installer; a mismatch already says "update on both sides").
+9. Tests: dsxt's bridge tests on labt's bridge, the template's `tests/test_bridge.py` as a guide; the guard that no
+   bridge verb calls the bridge (`connect()` from a verb).
+10. At the DSX: the bridge rows (ping, state over SSH, start at log-on and from SSH through the scheduled task), then
+    phase 2's C1-C11 (a capture, autofocus, STOP between steps, restore, ending the session during a request).
+
+**Open.** Whether `watch` is worth its cost on DSX-BSW (step 5); whether `on_end` has anything to close (UI Automation
+holds no connection: probably the COM uninitialise only).
