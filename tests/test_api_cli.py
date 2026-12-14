@@ -23,7 +23,7 @@ def test_instrument_without_bridge():
 
 def test_minimized_is_warned(sim_bridge):
     sim_bridge.b.fault("minimized")
-    sim_bridge.dsx = {}                     # the heartbeat's next read of DSX-BSW
+    sim_bridge.forget_dsx()                 # the heartbeat's next read of DSX-BSW
     r = api.instrument("status")
     assert r["ok"] and not r["summary"]["can_image"] and any("minimized" in w for w in r["warnings"])
     assert r["read"]["reads"] == 1                                   # B7: not read 4 times for nothing

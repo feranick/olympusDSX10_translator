@@ -59,7 +59,7 @@ def _reach() -> dict:
     alive, why = bridge_client.alive(hb)
     if not alive:
         return {"ok": False, "error": why, "note": "The bridge is not serving DSX-BSW"}
-    d = (hb or {}).get("dsx") or {}
+    d = bridge_client.dsx_of(hb)
     if d and not d.get("running"):
         return {"ok": False, "error": d.get("why") or "DSX-BSW is not running", "note": "Start DSX-BSW"}
     return {"ok": True}

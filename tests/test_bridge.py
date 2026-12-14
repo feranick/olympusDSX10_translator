@@ -20,9 +20,12 @@ def test_ping_state_discover(sim_bridge):
 
 
 def test_heartbeat_says_dsx_and_state(sim_bridge):
+    """DSX-BSW in labt's `instrument` (2026.12.13.2: dsxt on labt's bridge); `dsx_of` reads an older bridge's too."""
     hb = bc.heartbeat()
-    assert hb["present"] and hb["state"] in ("idle", "busy") and hb["protocol"] == PROTOCOL
-    assert hb["dsx"]["reachable"] and hb["dsx"]["version"] == "1.2.5.46" and hb["dsx"]["start_time"]
+    assert hb["present"] and hb["state"] in ("idle", "busy") and hb["protocol"] == PROTOCOL and hb["tool"] == "dsxt"
+    d = hb["instrument"]
+    assert d["reachable"] and d["version"] == "1.2.5.46" and d["start_time"]
+    assert bc.dsx_of(hb) == d and bc.dsx_of({"dsx": {"version": "x"}}) == {"version": "x"}
 
 
 def test_partial_read_is_read_again(sim_bridge):
@@ -165,3 +168,48 @@ def test_window_count_ignores_a_reused_pid():
     assert b.window_count() == 1 and calls["tasklist"] == 2        # 100 not trusted (start time changed): tasklist
     assert b._procs == [(200, 1500.0)]
     assert b.window_count() == 1 and calls["tasklist"] == 2        # and 200 is cached from then on
+
+
+def test_the_bridge_is_labt_s_with_dsxt_s_verbs(sim_bridge):
+    """2026.12.13.2 (planning.md section 9): labt's bridge, dsxt's verbs as labt Verbs with their tiers and
+    allowances. labt's `dialogs=` is off: it would refuse `dismiss`, the verb that closes DSX-BSW's message window
+    (verbs.guard refuses the others while one shows: test_phase2)."""
+    from lab_translator import bridge as B
+    from dsx_translator import verbs
+    assert isinstance(sim_bridge, B.Bridge) and sim_bridge.tool == "dsxt" and sim_bridge.dialogs is None
+    assert {n: (v.tier, v.allowance_s) for n, v in sim_bridge.verbs.items()} == \
+        {n: (v.tier, v.allowance_s) for n, v in verbs.TABLE.items()}
+    assert sim_bridge.tiers == bridge.PHASE_TIERS
+
+
+def test_a_verb_s_time_is_monotonic(monkeypatch):
+    """labt 2026.12.12.4: Windows' time sync moved the wall clock and cut waits short or stretched them; a verb's
+    deadline and its waits are on time.monotonic() now (they were on time.time())."""
+    b = bridge.make_bridge(sim=True)
+    ctx = b._context(b, {}, time.monotonic() + 10)
+    real = time.time
+    for jump in (3600, -3600):
+        monkeypatch.setattr(time, "time", lambda j=jump: real() + j)
+        assert 9 < ctx.left() <= 10
+    ctx.read()
+    t = time.monotonic()
+    assert not ctx.wait_one(0, lambda r: False, 0.3) and 0.25 <= time.monotonic() - t < 3
+
+
+def test_ending_a_session_waits_for_the_request_to_put_dsx_bsw_back():
+    """The session window's End and the setup's request to end, through labt's Host: a running request is stopped
+    and puts DSX-BSW back through the bridge, then the bridge stops (H7, 2026-12-09)."""
+    from dsx_translator import api, session
+    s = session.Session(sim=True)
+    assert s.start(10)
+    r = api.run_studies({"s": {"kind": "series", "series": {"count": 5, "interval_s": 3}}}, wait_s=0, inline=False)
+    for _ in range(200):
+        if bridge.request_running():
+            break
+        time.sleep(0.05)
+    time.sleep(1.5)                                  # a first capture, Auto save turned on
+    api.cancel(r["request"])
+    assert s.stop_when_free(60)                      # free before the bridge stopped
+    assert store.read_json(config.bridge_dir() / "heartbeat.json")["state"] == "stopped"
+    st = api.study_status(r["request"], wait_s=5)
+    assert st["state"] == "stopped" and st.get("restored")

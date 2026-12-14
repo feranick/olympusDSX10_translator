@@ -148,7 +148,7 @@ def cmd_profile(a):
 def _bridge_status(folder):
     from . import bridge_client
     hb = bridge_client.heartbeat(folder)
-    ok, why = bridge_client.alive(hb)
+    ok, why = bridge_client.alive(hb, folder)
     _out({"alive": ok, "why": why, "heartbeat": hb})
     return 0 if ok else 1
 

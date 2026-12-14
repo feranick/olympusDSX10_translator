@@ -1,7 +1,8 @@
 """session.py: `dsxt session`, the bridge in a window at the PC (Start > dsxt > dsxt session, or at log-in).
 
 The bridge must run in the desktop session where DSX-BSW runs; a console window (`dsxt bridge` in PowerShell) did
-that until 2026.12.09.7. A session runs the same bridge in a thread of a small window that shows what it does:
+that until 2026.12.09.7. A session runs the same bridge (labt's, served by its `Host`: 2026.12.13.2) in a thread of
+a small window that shows what it does:
 
   - the bridge: idle, or the verb it is answering; how many it has answered;
   - DSX-BSW: found or not, its version, minimized, over Remote Desktop;
@@ -24,10 +25,12 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, bridge, config, controls, lifecycle, lock, requests, store
+from lab_translator import bridge as B
+
+from . import __version__, bridge, bridge_client, config, controls, lifecycle, lock, requests, store
 
 POLL_MS = 1000
-RAISE = "session_raise"          # a second `dsxt session` writes it: the running one comes to the front
+RAISE = B.RAISE                  # a second `dsxt session` writes it: the running one comes to the front
 PREFS = "session_window.json"    # the window's own choices (Always on top), kept for the next session
 LOG_LINES = 6
 
@@ -85,66 +88,57 @@ def lines(snap: dict) -> list[tuple[str, str]]:
         if hb.get("started") else ""
     req = (f"{rq['request']} by {rq.get('user') or '?'}: {rq.get('state')}, "
            f"{rq.get('stage') or ''} {rq.get('study') or ''}".strip()) if rq else "none"
-    return [("Bridge", bridge_text), ("DSX-BSW", _dsx_line(hb.get("dsx") or {})), ("Request", req)]
+    return [("Bridge", bridge_text), ("DSX-BSW", _dsx_line(bridge_client.dsx_of(hb))), ("Request", req)]
 
 
 # ---------------------------------------------------------------- the bridge in a thread
 class Session:
-    """The bridge, served in a thread of this process (the window keeps the main thread)."""
+    """The bridge, served by labt's `bridge.Host` in a thread of this process (the window keeps the main thread).
+    Ending it waits for a running request to put DSX-BSW back (`bridge.request_running`) before the bridge stops."""
 
     def __init__(self, sim: bool | None = None, folder: Path | None = None):
         self.sim = config.simulated() if sim is None else sim
         self.folder = Path(folder or config.bridge_dir())
         self.bridge: bridge.Bridge | None = None
-        self.ready = threading.Event()
+        self.host: B.Host | None = None
         self.error: str | None = None
-        self.thread: threading.Thread | None = None
+        try:
+            self.bridge = bridge.make_bridge(self.sim, self.folder, kind="session")
+            self.host = B.Host(self.bridge, holding=bridge.request_running)
+        except Exception as ex:  # noqa: BLE001  (the backend could not be made: said when the session starts)
+            self.error = f"{type(ex).__name__}: {ex}"
+
+    @property
+    def thread(self) -> threading.Thread | None:
+        return self.host.thread if self.host else None
 
     def other(self) -> dict | None:
-        """A live bridge or session already serving this folder."""
+        """A live bridge or session already serving this folder (its heartbeat: pid, kind)."""
+        if self.host is not None:
+            return self.host.other()
         hb = store.read_json(self.folder / "heartbeat.json")
         if hb and hb.get("state") != "stopped" and time.time() - float(hb.get("time") or 0) < 5 * bridge.HEARTBEAT_S \
                 and lock.pid_alive(hb.get("pid")) and hb.get("pid") != os.getpid():
             return hb
         return None
 
-    def _serve(self) -> None:
-        try:
-            if os.name == "nt" and not self.sim:
-                import comtypes                  # UI Automation is COM: this thread needs it initialised
-                comtypes.CoInitializeEx()
-            self.bridge = bridge.Bridge(bridge.make_backend(self.sim), self.folder, kind="session")
-            self.bridge.heartbeat()
-        except Exception as ex:  # noqa: BLE001
-            self.error = f"{type(ex).__name__}: {ex}"
-            self.ready.set()
-            return
-        self.ready.set()
-        self.bridge.serve()
-
     def start(self, timeout: float = 30) -> bool:
-        self.thread = threading.Thread(target=self._serve, name="dsxt-bridge", daemon=True)
-        self.thread.start()
-        self.ready.wait(timeout)
-        return self.bridge is not None and self.error is None
+        if self.host is None:
+            return False
+        if not self.host.start():
+            self.error = self.host.error
+            return False
+        return True
 
     def stop(self, timeout: float = 5) -> bool:
-        return self.bridge.stop_and_wait(timeout) if self.bridge else True
+        return self.host.stop(timeout) if self.host else True
 
     def stop_when_free(self, timeout: float = bridge.RESTORE_WAIT_S) -> bool:
         """The installer's request to end: a running request (it took that as STOP) puts DSX-BSW back first."""
-        bridge.wait_for_request(timeout)
-        return self.stop()
+        return self.host.end_when_free(timeout) if self.host else True
 
     def raise_asked(self) -> bool:
-        p = self.folder / RAISE
-        if p.exists():
-            try:
-                p.unlink()
-            except OSError:
-                pass
-            return True
-        return False
+        return self.host.raise_asked() if self.host else False
 
     def on_top(self) -> bool:
         """Always on top: on unless the person turned it off (DSX-BSW fills the screen and would hide the window and
@@ -155,7 +149,7 @@ class Session:
         store.write_json(self.folder / PREFS, {"on_top": bool(on)})
 
     def ask_other_to_raise(self) -> None:
-        store.write_json(self.folder / RAISE, {"pid": os.getpid(), "time": time.time()})
+        store.write_json(self.folder / B.RAISE, {"pid": os.getpid(), "time": time.time()})
 
 
 # ---------------------------------------------------------------- the window (Tk)

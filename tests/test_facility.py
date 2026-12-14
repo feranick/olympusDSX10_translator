@@ -152,8 +152,7 @@ def test_a_session_serves_dsxts_tools_with_the_users_limits(fac, sim_bridge, mon
 def test_the_session_windows_dsxt_part(fac, sim_bridge):
     """labt's window shows dsxt's rows, the request with its go-ahead (Yes / No) and STOP (facility_session.Panel)."""
     from dsx_translator import facility_session, goahead, session
-    bs = session.Session(sim=True)
-    bs.thread = None
+    bs = session.Session(sim=True)                  # not started: its rows come from sim_bridge's files
     p = facility_session.Panel(bs)
     v = p.view()
     assert [r[0] for r in v["rows"]] == ["Bridge", "DSX-BSW"] and v["request"] == {}

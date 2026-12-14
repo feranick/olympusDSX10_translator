@@ -1,34 +1,41 @@
-"""bridge.py: the only process that touches DSX-BSW.
+"""bridge.py: the only process that touches DSX-BSW: labt's bridge, with dsxt's verbs and DSX-BSW's tree reading.
 
 It runs in the desktop session where DSX-BSW runs (UI Automation cannot cross sessions: phase 0 found an SSH
-command in session 0 cannot reach it), started at logon or with `dsxt bridge`. Everything else (CLI, MCP server,
-runner; over SSH too) talks to it through files in its folder (config.bridge_dir()):
+command in session 0 cannot reach it), started at logon, in `dsxt session`'s window, or with `dsxt bridge`.
+Everything else (CLI, MCP server, runner; over SSH too) talks to it through files in its folder
+(config.bridge_dir()), with labt's `bridge.Client` (bridge_client.py):
 
   cmd_<seq>.json   {"protocol", "seq", "verb", "args", "timeout_s", "sent", "from"}   written atomically by the caller
   res_<seq>.json   {"protocol", "seq", "verb", "ok", "result" | "error", "seconds", "late"}   the bridge's answer
-  heartbeat.json   rewritten about once a second: the bridge (pid, version, protocol, mode, session), its state
-                   (idle / busy, the verb, since when, how long it may stay silent), and DSX-BSW (running,
-                   reachable, drawn, pid, start time, version)
+  heartbeat.json   rewritten about once a second: the bridge (pid, version, protocol, mode, kind), its state (idle /
+                   busy, the verb, since when, its allowance; stopped), and DSX-BSW in `instrument` (running,
+                   reachable, pid, start time, version, windows, minimized)
   bridge.log       one line per command
 
-It acts only on the verbs in verbs.TABLE, each with its tier (0 reads, 1 sets, 2 moves); handle() is the shim
-that checks and dispatches, each verb is a small function in verbs.py. A read that comes back
-much smaller than the last full one (DSX-BSW busy, phase 0 round 2) is read again, then reported as partial.
+The bridge itself is labt's (`lab_translator.bridge`, from 2026.12.13.2; labt's was made from this one in
+2026-12-11 and has grown since: planning.md section 9). dsxt gives it the verbs in verbs.TABLE as labt `Verb`s, each
+with its tier (0 reads, 1 sets, 2 moves) and allowance; a context that builds dsxt's `verbs.Ctx` (its deadline on the
+monotonic clock), on the serving thread with COM initialised; and DSX-BSW's process and windows as `info`. labt's
+`dialogs=` is not used: it would refuse `dismiss` too, the verb that closes DSX-BSW's message window, and
+`verbs.guard` already refuses tier 1-2 verbs while one shows (from the tree, with its text). Nor its watcher yet (a
+light read costs 1.6-7.6 s: planning.md 9, step 5). A read that comes back much smaller than the last full one
+(DSX-BSW busy, phase 0 round 2) is read again, then reported as partial (`read_tree`).
 """
 from __future__ import annotations
 
 import os
 import threading
 import time
-import traceback
 from pathlib import Path
 
-from . import PROTOCOL, __version__, actions, config, store, uia, verbs
+from lab_translator import bridge as B
+
+from . import PROTOCOL, __version__, actions, config, uia, verbs
 
 PHASE_TIERS = {0, 1, 2}     # tiers this phase's bridge acts on (verbs.TABLE has each verb's tier)
-HEARTBEAT_S = 1.0
-INFO_EVERY_S = 5.0          # how often the heartbeat re-reads DSX-BSW's process and windows
+HEARTBEAT_S = B.HEARTBEAT_S
 PARTIAL = 0.6               # a read under 60 % of the last full one is partial
+RESTORE_WAIT_S = B.END_WAIT_S   # the setup's end script gives running requests 60 s
 
 
 class UIABackend:
@@ -102,50 +109,47 @@ class UIABackend:
         return True
 
 
-class Bridge:
+def _verbs() -> dict:
+    """verbs.TABLE as labt Verbs: each runs through verbs.run (guard for tier 1-2, the tree read first)."""
+    return {name: B.Verb(fn=lambda ctx, n=name: verbs.run(ctx, n), allowance_s=v.allowance_s, tier=v.tier)
+            for name, v in verbs.TABLE.items()}
+
+
+class Bridge(B.Bridge):
+    """labt's bridge with dsxt's verbs; `b` is the backend (UI Automation or the simulator)."""
+
     def __init__(self, backend, folder: Path | None = None, kind: str = "console"):
         self.b = backend
-        self.kind = kind                     # console (`dsxt bridge`) or session (`dsxt session`, a window)
-        self.dir = Path(folder or config.bridge_dir())
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self.started = time.time()
-        self.instance = f"{os.getpid()}-{time.time_ns()}"   # pid alone is not enough: tests run two in one process
-        self.state, self.verb, self.seq, self.since, self.allowance = "idle", None, None, None, None
         self.last_full = 0          # controls in the last full read
         self.last_recs: list[dict] = []
-        self.dsx: dict = {}
-        self._dsx_at = 0.0
-        self._stop = threading.Event()
-        self.stopped = threading.Event()     # set once the heartbeat says stopped
-        self._lock = threading.Lock()
-        self.handled = 0
+        self._com = threading.local()
+        super().__init__("dsxt", _verbs(), folder or config.bridge_dir(), version=__version__, protocol=PROTOCOL,
+                         info=backend.info, mode=backend.mode, kind=kind, tiers=PHASE_TIERS, context=self._context)
 
-    # ---------------------------------------------------------------- heartbeat
-    def heartbeat(self) -> dict:
-        now = time.time()
-        if now - self._dsx_at >= INFO_EVERY_S or not self.dsx:
-            try:
-                self.dsx = self.b.info()
-            except Exception as ex:  # noqa: BLE001
-                self.dsx = {"running": None, "reachable": False, "why": f"could not read: {ex}"[:200]}
-            self._dsx_at = now
-        with self._lock:
-            hb = {"protocol": PROTOCOL, "version": __version__, "mode": self.b.mode, "pid": os.getpid(),
-                  "kind": self.kind,
-                  "instance": self.instance,
-                  "started": round(self.started, 3), "time": round(now, 3), "state": self.state,
-                  "verb": self.verb, "seq": self.seq, "since": self.since, "allowance_s": self.allowance,
-                  "handled": self.handled, "dsx": self.dsx}
-        store.write_json(self.dir / "heartbeat.json", hb)
-        return hb
+    @property
+    def dsx(self) -> dict:
+        """DSX-BSW as the heartbeat last read it (the translator's `info`)."""
+        return self._info
 
-    def _beat(self):
-        while not self._stop.is_set():
-            try:
-                self.heartbeat()
-            except Exception:  # noqa: BLE001  (a heartbeat that failed once is written again next time)
-                pass
-            self._stop.wait(HEARTBEAT_S)
+    def forget_dsx(self) -> None:
+        """The next heartbeat reads DSX-BSW again (tests)."""
+        self._info, self._info_at = {}, 0.0
+
+    def _context(self, bridge, args: dict, deadline: float, seq=None) -> "verbs.Ctx":
+        self._com_init()
+        return verbs.Ctx(self, args, deadline=deadline)
+
+    def _com_init(self) -> None:
+        """UI Automation is COM: the thread that runs the verbs needs it initialised, once (labt serves on a thread of
+        its own in a session window; comtypes initialises only the thread that imports it)."""
+        if os.name != "nt" or self.b.mode != "instrument" or getattr(self._com, "done", False):
+            return
+        try:
+            import comtypes
+            comtypes.CoInitializeEx()
+        except OSError:
+            pass                    # already initialised on this thread, in another mode: it works as it is
+        self._com.done = True
 
     # ---------------------------------------------------------------- reading
     def read_tree(self, light: bool = False) -> tuple[list[dict], list, bool, int]:
@@ -162,129 +166,10 @@ class Bridge:
             time.sleep(1.0 * float(getattr(self.b, "settle_scale", 1.0)))
         return recs, handles, True, attempt + 1
 
-    # ---------------------------------------------------------------- commands
-    def handle(self, cmd: dict) -> dict:
-        """The shim: protocol, verb and tier checked here; the verb itself is verbs.TABLE[verb].fn."""
-        seq, verb = cmd.get("seq"), cmd.get("verb")
-        t0 = time.time()
-        res = {"protocol": PROTOCOL, "seq": seq, "verb": verb}
-        refused = self.refuse(cmd)
-        if refused:
-            return {**res, "ok": False, "error": refused}
-        v = verbs.TABLE[verb]
-        timeout = float(cmd.get("timeout_s") or v.allowance_s)
-        ctx = verbs.Ctx(self, dict(cmd.get("args") or {}), deadline=t0 + 0.95 * timeout)
-        self._busy(verb, seq, t0, v.allowance_s)
-        try:
-            res.update(ok=True, result=verbs.run(ctx, verb))
-        except Exception as ex:  # noqa: BLE001
-            res.update(ok=False, error=f"{type(ex).__name__}: {ex}"[:1000], did=ctx.done,
-                       trace=traceback.format_exc()[-2000:])
-        finally:
-            self._busy(None, None, None, None)
-        dt = time.time() - t0
-        res["seconds"] = round(dt, 3)
-        res["late"] = dt > 0.95 * timeout
-        return res
-
-    def refuse(self, cmd: dict) -> str | None:
-        verb = cmd.get("verb")
-        if cmd.get("protocol") != PROTOCOL:
-            return f"protocol {cmd.get('protocol')} (this bridge speaks {PROTOCOL}): update dsxt on both sides"
-        if verb not in verbs.TABLE:
-            return f"unknown verb {verb!r}: this bridge does {', '.join(verbs.TABLE)}"
-        if verbs.TABLE[verb].tier not in PHASE_TIERS:
-            return f"{verb} is tier {verbs.TABLE[verb].tier}: not in this phase's bridge"
-        return None
-
-    def _busy(self, verb, seq, since, allowance) -> None:
-        with self._lock:
-            if verb is None:
-                self.handled += 1
-            self.state = "busy" if verb else "idle"
-            self.verb, self.seq, self.allowance = verb, seq, allowance
-            self.since = round(since, 3) if since else None
-
-    def pending(self) -> list[Path]:
-        try:
-            names = [e.name for e in os.scandir(self.dir) if e.name.startswith("cmd_") and e.name.endswith(".json")]
-        except OSError:
-            return []
-        return [self.dir / n for n in sorted(names)]
-
-    def serve_once(self) -> int:
-        """Answer every waiting command. Nothing a command does or sends stops the bridge: an error is its answer."""
-        n = 0
-        for p in self.pending():
-            cmd, ok = store.read_json_checked(p)
-            if not ok or not cmd:
-                continue                    # being written: the next pass reads it
-            try:
-                p.unlink()
-            except OSError:
-                continue
-            t0 = time.time()
-            try:
-                res = self.handle(cmd)
-            except Exception as ex:  # noqa: BLE001
-                res = {"protocol": PROTOCOL, "seq": cmd.get("seq"), "verb": cmd.get("verb"), "ok": False,
-                       "error": f"bridge error: {type(ex).__name__}: {ex}"[:1000]}
-            res.setdefault("seconds", round(time.time() - t0, 3))
-            res.setdefault("late", False)
-            try:
-                store.write_json(self.dir / f"res_{cmd.get('seq')}.json", res)
-                with open(self.dir / "bridge.log", "a", encoding="utf-8") as f:
-                    f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {cmd.get('seq')} {cmd.get('verb')} "
-                            f"{'ok' if res.get('ok') else 'FAILED ' + str(res.get('error'))[:120]} "
-                            f"{res['seconds']:.2f}s from {cmd.get('from', '?')}\n")
-            except OSError:
-                pass
-            n += 1
-        return n
-
-    def other_bridge(self) -> dict | None:
-        """A live bridge already serving this folder (another process): two would answer the same commands."""
-        hb = store.read_json(self.dir / "heartbeat.json")
-        if hb and hb.get("instance") != self.instance and hb.get("state") != "stopped" \
-                and time.time() - float(hb.get("time") or 0) < 5 * HEARTBEAT_S:
-            return hb
-        return None
-
-    def serve(self, poll: float = 0.1, stop: threading.Event | None = None) -> None:
-        if stop is not None:
-            self._stop = stop
-        beat = threading.Thread(target=self._beat, daemon=True)
-        beat.start()
-        try:
-            while not self._stop.is_set():
-                try:
-                    busy = self.serve_once()
-                except Exception:  # noqa: BLE001  (the folder unreadable for a moment: try again)
-                    busy = 0
-                if not busy:
-                    self._stop.wait(poll)
-        finally:
-            self._stop.set()
-            beat.join(timeout=2)
-            with self._lock:
-                self.state = "stopped"
-            store.write_json(self.dir / "heartbeat.json", {**store.read_json(self.dir / "heartbeat.json"),
-                                                           "state": "stopped", "time": round(time.time(), 3)})
-            self.stopped.set()
-
-    def stop_and_wait(self, timeout: float = 5.0) -> bool:
-        """Stop serving and wait until the heartbeat says stopped (the setup's request to end: lifecycle ends the
-        process right after this returns; 2026.12.09.2's run on GitHub found the heartbeat still 'idle')."""
-        self._stop.set()
-        return self.stopped.wait(timeout)
-
-
-RESTORE_WAIT_S = 50.0           # the setup's end script gives running requests 60 s
-
 
 def request_running() -> dict | None:
     """The request holding the instrument, its runner alive: it still needs the bridge (a stopped request puts
-    DSX-BSW back through it before it lets the instrument go)."""
+    DSX-BSW back through it before it lets the instrument go). labt's `holding`."""
     from . import lock
     h = lock.holder() or {}
     return h if h.get("request") and lock.alive(h) else None
@@ -294,19 +179,16 @@ def wait_for_request(timeout: float = RESTORE_WAIT_S, poll: float = 0.5) -> bool
     """Wait while a request holds the instrument (True: none any more). Before the bridge stops for the setup or
     for End session: H7, 2026-12-09, ended the bridge right after STOP and the request could not put Auto save
     and live view back."""
-    t0 = time.time()
-    while time.time() - t0 < timeout:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
         if not request_running():
             return True
         time.sleep(poll)
     return not request_running()
 
 
-def end_when_free(b: "Bridge", timeout: float = RESTORE_WAIT_S) -> None:
-    """The setup's request to end (lifecycle): a running request sees it as STOP and puts DSX-BSW back through
-    this bridge first; then the bridge stops (its heartbeat says stopped)."""
-    wait_for_request(timeout)
-    b.stop_and_wait()
+def make_bridge(sim: bool | None = None, folder: Path | None = None, kind: str = "console") -> Bridge:
+    return Bridge(make_backend(sim), folder, kind=kind)
 
 
 def make_backend(sim: bool | None = None):
@@ -319,20 +201,7 @@ def make_backend(sim: bool | None = None):
 
 
 def main_serve(sim: bool | None = None, folder: Path | None = None) -> int:
-    b = Bridge(make_backend(sim), folder)
-    other = b.other_bridge()
-    if other:
-        where = "A dsxt session window" if other.get("kind") == "session" else "Another dsxt bridge"
-        print(f"{where} (pid {other.get('pid')}) is serving {b.dir}: stop it first.")
-        return 1
-    hb = b.heartbeat()
-    print(f"dsxt bridge {__version__} ({b.b.mode}) serving {b.dir}")
-    print(f"DSX-BSW: {hb['dsx'].get('why')}")
-    print("Ctrl+C stops it.")
+    """`dsxt bridge`: labt's main_serve, in this console (tests, diagnosis); `dsxt session` is the usual way."""
     from . import lifecycle
-    lifecycle.watch_exit(on_exit=lambda: end_when_free(b))   # after a running request put DSX-BSW back
-    try:
-        b.serve()
-    except KeyboardInterrupt:
-        print("stopped")
-    return 0
+    return B.main_serve(make_bridge(sim, folder), lifecycle=lifecycle.LIFE, holding=request_running,
+                        start_hint="dsxt session (Start > dsxt > dsxt session) is the usual way.")

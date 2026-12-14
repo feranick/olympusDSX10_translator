@@ -89,6 +89,22 @@ Before: the installer workflow for 2026.12.09.7 passed and `dsxt-setup-2026.12.0
 | H7 (.8: asked first and stopped, but the bridge ended before the put-back: Auto save left on; **passed .10**: the session ended only after the put-back) | End session with a request running | asks first; Yes: "stopping: DSX-BSW is being put back"; the study stopped with every put-back ok (`restored`); then the window closes and `dsxt bridge status` says stopped |
 | H8 (passed) | Quit the Claude app on the Mac; ~10 s later at the PC: `Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='dsxt-mcp.exe'" \| Select ProcessId, CommandLine` | no dsxt-mcp left (before .8 each connection left one) |
 
+## On labt's bridge (2026.12.13.2)
+
+Install 2026.12.13.2 (the setup) at the DSX, DSX-BSW open in its normal mode. What changed is the bridge underneath
+(labt's, planning.md section 9); what a person sees should not have, apart from the heartbeat's field names.
+
+| Test | Steps | Expected |
+|---|---|---|
+| R1 | Start > dsxt > dsxt session; in dsxt PowerShell, `dsxt bridge status` | the window: Bridge idle, "answered since", DSX-BSW 1.2.5.46 reachable, Request none; the status alive, `heartbeat.tool` dsxt, `kind` session, DSX-BSW under `heartbeat.instrument` (version, start time) |
+| R2 | From the Mac: `ssh -T -x <user>@<pc> "dsxt instrument status --line"`, then `dsxt bridge ping` and `dsxt bridge timing` the same way | the line matches DSX-BSW's screen (as B4); ping answers `pong`; timing's reads as before (P1.14) |
+| R3 | Start > dsxt > dsxt session again | no second window: the first comes to the front (H3) |
+| R4 | The Claude app: an `image` study with autofocus at x2.5, then a series of 3 images (interval 20 s) | as C1-C3 and H4: the `.dsx` files, every check, the set-up put back (`restored`); the window shows the request and the last steps |
+| R5 | At x1 with nothing in focus: a `focus` study (autofocus) | "Focus point was not found." closed by dsxt (`dismissed`), as C5: labt's bridge does not refuse `dismiss` |
+| R6 | Leave DSX-BSW's message window open (its own autofocus with nothing in focus, OK not pressed), then an `image` study | refused, naming DSX-BSW's message; press OK, the study runs |
+| R7 | A series of 5 images (interval 20 s); End session while it runs | asks first; Yes: the request stops, DSX-BSW is put back (`restored` all ok), then the window closes and `dsxt bridge status` says stopped (H7) |
+| R8 | Log off and on (the session at log-in); then the setup again over the running session | the window opens at log-in and the bridge is alive (R1); the setup closes the window, its heartbeat stopped (H6), and the session starts again after it |
+
 ## The installer (2026.12.08.34)
 
 The GitHub workflow tests a silent install on a clean Windows; these are what it cannot (the real PC, a person).

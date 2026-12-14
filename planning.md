@@ -123,7 +123,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 | 2 | `image` and `focus`: the runner (a process per request), the go-ahead, STOP, restore at the end, tier 1-2 verbs, the checker on the `.dsx`, the windows at the PC | **passed** at the instrument (TESTING C1-C11, 2026-12-08, .17-.26) |
 | 3 | `efi`, `series`, `move`, `panorama`, `calibration`, `measure`; learned scales | values against standards. First group (`series`, `calibration`, `measure`, .33): on the simulator; TESTING E1-E6. Second group (`move`, `efi`, `panorama`): after probe round 8 |
 | 4-7 | facility, sessions and clients, installers and CI, user-mode acceptance (as the white paper) | as the white paper. The installer and its CI came early (.34, phnt's adapted: per machine, no facility yet); TESTING F1-F6 |
-| 8 | **Onto labt's bridge** (section 9, planned 2026-12-13): dsxt's own `bridge.py` and `bridge_client.py` replaced by `lab_translator.bridge`, dsxt's verbs kept | phase 2's tests at the DSX (TESTING C1-C11) pass again on it, with the bridge rows (B) |
+| 8 | **Onto labt's bridge** (section 9, planned 2026-12-13; **built 2026.12.13.2**, on the simulator, 197 tests): dsxt's own `bridge.py` and `bridge_client.py` replaced by `lab_translator.bridge`, dsxt's verbs kept | at the DSX: TESTING R1-R8 | phase 2's tests at the DSX (TESTING C1-C11) pass again on it, with the bridge rows (B) |
 
 ## 6. Open items
 
@@ -292,7 +292,15 @@ the distance (focus in and out), bring DSX-BSW to the front, click the arrow (th
 (X,Y) readout to settle plus a margin, check the step, retry a missed click once; only with a drawn desktop
 (refused otherwise), and with the operator's go-ahead.
 
-## 9. Onto labt's bridge (planned, 2026-12-13)
+## 9. Onto labt's bridge (planned, 2026-12-13; built 2026.12.13.2)
+
+**Built in 2026.12.13.2** on labt 2026.12.12.7, as planned below, with these differences: `bridge_client.py` stays as
+a few lines over labt's `Client` (its callers keep `call(verb, args, timeout_s, d=folder)`), with `dsx_of(hb)` for
+DSX-BSW in a heartbeat (`instrument`, or an older bridge's `dsx`); **labt's `dialogs=` is not used**: it refuses every
+tier 1-2 verb while a dialog shows, `dismiss` too, the verb that closes DSX-BSW's message window, and `verbs.guard`
+already refuses the others from the tree, with the message's text (step 4 dropped); the watcher stays off (step 5).
+`verbs.py`'s clock is monotonic throughout (its deadlines, waits and durations). A second session or bridge in the
+same process now counts as another (labt compares instances, not pids). Left for the DSX: TESTING R1-R8.
 
 **Why.** labt's bridge (`lab_translator.bridge`) was made from dsxt's (labt 2026.12.10.21, 2026-12-11) for ftirt and
 instront, and has grown since from what they found at their instruments; dsxt still runs its own copy. Two copies of

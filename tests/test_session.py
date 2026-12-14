@@ -1,7 +1,6 @@
 """dsxt session: the bridge in a thread of a window (2026.12.09.7). The window is Tk; what it shows comes from
 plain functions, tested here without a display, and the bridge part runs on the simulator."""
-import subprocess
-import sys
+import os
 import time
 
 from dsx_translator import api, bridge, session, store
@@ -21,17 +20,15 @@ def test_one_at_a_time_and_the_second_raises_the_first(tmp_path):
     a = session.Session(sim=True, folder=tmp_path / "b")
     assert a.start(10)
     b = session.Session(sim=True, folder=tmp_path / "b")
-    assert b.other() is None            # the same process (a test): across processes the pid differs
+    assert b.other()["pid"] == os.getpid()          # labt's bridge: another Bridge counts, in this process too
+    assert not b.start() and "already serves" in b.error
     a.stop(5)
+    assert b.other() is None                        # stopped
     hb = store.read_json(a.folder / "heartbeat.json")
-    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-    try:                                # a live heartbeat of another live process: one is running
-        store.write_json(a.folder / "heartbeat.json", {**hb, "state": "idle", "time": time.time(), "pid": alive.pid})
-        assert b.other()["pid"] == alive.pid
-    finally:
-        alive.kill()
-        alive.wait()
-    assert b.other() is None            # that process ended: its heartbeat is stale
+    store.write_json(a.folder / "heartbeat.json", {**hb, "state": "idle", "time": time.time(), "instance": "x"})
+    assert b.other()["instance"] == "x"             # a live heartbeat of another bridge: one is running
+    store.write_json(a.folder / "heartbeat.json", {**hb, "state": "idle", "time": time.time() - 10, "instance": "x"})
+    assert b.other() is None                        # its heartbeat is stale: it ended
     b.ask_other_to_raise()
     assert a.raise_asked() and not a.raise_asked()
 

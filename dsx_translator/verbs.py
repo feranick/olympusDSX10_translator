@@ -1,6 +1,6 @@
 """verbs.py: what the bridge does, one small function per verb, found through TABLE.
 
-Bridge.handle() (bridge.py) is the shim: it checks the protocol and the tier, builds a Ctx and calls
+labt's bridge (bridge.py) checks the protocol and the tier, builds a Ctx (bridge.Bridge._context) and calls
 `run(ctx, verb)`. Every verb is the same few moves, each its own helper:
 
     find (controls.py)  ->  ctx.act(index, op, value)  ->  ctx.wait(predicate)  ->  read back
@@ -23,22 +23,22 @@ from . import PROTOCOL, __version__, controls as C, store, uia
 # ================================================================ the context of one command
 class Ctx:
     def __init__(self, bridge, args: dict, deadline: float):
-        self.br, self.b, self.args, self.deadline = bridge, bridge.b, args, deadline
+        self.br, self.b, self.args, self.deadline = bridge, bridge.b, args, deadline     # deadline: time.monotonic()
         self.recs: list[dict] = []
         self.handles: list = []
         self.partial = False
         self.done: list[str] = []
-        self.t0 = time.time()
+        self.t0 = time.monotonic()
         self.every = float(getattr(self.b, "every_s", 0.3))
         self.count = {"reads": 0, "read_s": 0.0, "refreshes": 0, "refresh_s": 0.0}
         self.settle_scale = float(getattr(self.b, "settle_scale", 1.0))
 
     def read(self) -> list[dict]:
         """The whole tree, light (only what the verbs use)."""
-        t = time.time()
+        t = time.monotonic()
         self.recs, self.handles, self.partial, _ = self.br.read_tree(light=True)
         self.count["reads"] += 1
-        self.count["read_s"] += time.time() - t
+        self.count["read_s"] += time.monotonic() - t
         return self.recs
 
     def page(self) -> set[int]:
@@ -49,19 +49,19 @@ class Ctx:
 
     def refresh(self, i: int) -> dict:
         """Control i as it is now, without reading the tree again."""
-        t = time.time()
+        t = time.monotonic()
         self.recs[i] = {**self.recs[i], **self.b.refresh(self.handles[i])}
         self.count["refreshes"] += 1
-        self.count["refresh_s"] += time.time() - t
+        self.count["refresh_s"] += time.monotonic() - t
         return self.recs[i]
 
     def wait_one(self, i: int, pred: Callable[[dict], bool], timeout: float) -> bool:
         """Watch one control until pred(its record) holds, timeout or the command's deadline."""
-        end = min(time.time() + timeout, self.deadline)
+        end = min(time.monotonic() + timeout, self.deadline)
         while True:
             if pred(self.refresh(i)):
                 return True
-            if time.time() >= end:
+            if time.monotonic() >= end:
                 return False
             time.sleep(0.2 if self.every else 0.0)
 
@@ -71,21 +71,21 @@ class Ctx:
     def act(self, i: int, op: str, value=None) -> None:
         self.b.act(self.handles[i], op, value)
         r = self.recs[i]
-        self.done.append(f"{time.time() - self.t0:.1f}s {op} {r.get('automation_id') or r.get('name')}"
+        self.done.append(f"{time.monotonic() - self.t0:.1f}s {op} {r.get('automation_id') or r.get('name')}"
                          + ("" if value is None else f" = {value}"))
 
     def left(self) -> float:
-        return self.deadline - time.time()
+        return self.deadline - time.monotonic()
 
     def wait(self, pred: Callable[[list[dict]], bool], timeout: float) -> bool:
         """Read the tree until pred(records) holds (partial reads never count): for what only the whole tree shows
         (a panel built, a message window); one control is watched with wait_one."""
-        end = min(time.time() + timeout, self.deadline)
+        end = min(time.monotonic() + timeout, self.deadline)
         while True:
             recs = self.read()
             if not self.partial and pred(recs):
                 return True
-            if time.time() >= end:
+            if time.monotonic() >= end:
                 return False
             time.sleep(self.every)
 
@@ -105,7 +105,7 @@ class Ctx:
 
 
 def _result(ctx: Ctx, **out) -> dict:
-    return {**out, "did": ctx.done, "seconds": round(time.time() - ctx.t0, 2),
+    return {**out, "did": ctx.done, "seconds": round(time.monotonic() - ctx.t0, 2),
             "reads": {k: round(v, 2) for k, v in ctx.count.items()}}
 
 
@@ -140,11 +140,11 @@ def v_ping(ctx, a):
 
 def v_state(ctx, a):
     """The state; light: true reads only what dsxt uses (C2: 7.5 s instead of 24 s; no ISO list)."""
-    t = time.time()
+    t = time.monotonic()
     recs, _, partial, reads = ctx.br.read_tree(light=bool(a.get("light")))
     st = uia.extract_state(recs)
     return {"state": st, "line": uia.state_line(st), "controls": len(recs), "partial": partial,
-            "minimized": uia.minimized(recs), "reads": reads, "read_s": round(time.time() - t, 2),
+            "minimized": uia.minimized(recs), "reads": reads, "read_s": round(time.monotonic() - t, 2),
             "imaging": C.imaging(recs, st), "dialogs": C.dialogs(recs), "windows": C.windows(recs),
             "dsx": ctx.b.info()}
 
@@ -188,15 +188,15 @@ def v_timing(ctx, a):
     """How long DSX-BSW takes to answer: a full read, a light read, one control refreshed (x5)."""
     out = {}
     for name, light in (("full", False), ("light", True)):
-        t = time.time()
+        t = time.monotonic()
         recs, handles, _, _ = ctx.br.read_tree(light=light)
-        out[f"{name}_read_s"] = round(time.time() - t, 2)
+        out[f"{name}_read_s"] = round(time.monotonic() - t, 2)
         out["controls"] = len(recs)
     i = C.find(recs, aid="sldOverall") or [0]
-    t = time.time()
+    t = time.monotonic()
     for _ in range(5):
         ctx.b.refresh(handles[i[0]])
-    out["refresh_s"] = round((time.time() - t) / 5, 3)
+    out["refresh_s"] = round((time.monotonic() - t) / 5, 3)
     out["dsx"] = ctx.b.info()
     return out
 
@@ -534,15 +534,15 @@ def dsx_files(folder: Path) -> dict[str, int]:
 
 def wait_new_file(ctx: Ctx, folder: Path, before: dict, timeout: float, stable_s: float) -> str | None:
     """A new .dsx in the folder whose size has stopped changing for stable_s."""
-    end = min(time.time() + timeout, ctx.deadline)
+    end = min(time.monotonic() + timeout, ctx.deadline)
     seen: dict[str, tuple[int, float]] = {}
-    while time.time() < end:
+    while time.monotonic() < end:
         for n, size in dsx_files(folder).items():
             if n in before and before[n] == size:
                 continue
             if seen.get(n, (None,))[0] != size:
-                seen[n] = (size, time.time())
-            elif size > 0 and time.time() - seen[n][1] >= stable_s:
+                seen[n] = (size, time.monotonic())
+            elif size > 0 and time.monotonic() - seen[n][1] >= stable_s:
                 return n
         time.sleep(0.1)
     return None
@@ -557,9 +557,9 @@ def v_snap(ctx, a):
     before, base = dsx_files(folder), _window_count(ctx)
     i = C.one(ctx.recs, "2D capture", aid="btnAcquisitionSnapStart", pattern="Invoke")
     ctx.act(i, "invoke")
-    t = time.time()
+    t = time.monotonic()
     name = wait_new_file(ctx, folder, before, float(a.get("timeout_s", 90)), float(a.get("stable_s", 2.0)))
-    secs = round(time.time() - t, 2)
+    secs = round(time.monotonic() - t, 2)
     new_windows, dialogs = windows_since(ctx, base)
     return _result(ctx, file=str(folder / name) if name else None, to_file_s=secs, new_windows=new_windows,
                    dialogs=dialogs)
@@ -581,7 +581,7 @@ def _af_done(seen: dict):
     def pred(r):
         if not r.get("enabled"):
             seen["disabled"] = True
-        return bool(r.get("enabled")) and (seen.get("disabled") or time.time() - seen["t"] > seen["min_s"])
+        return bool(r.get("enabled")) and (seen.get("disabled") or time.monotonic() - seen["t"] > seen["min_s"])
     return pred
 
 
@@ -626,16 +626,16 @@ def _window_count(ctx: Ctx) -> int:
 def _af_wait(ctx: Ctx, i: int, base: int, timeout: float) -> str:
     """Until AF ends ("ended"), DSX-BSW opens a window ("message": C5, the AF button stays greyed while
     "Focus point was not found." is open, so watching the button alone waited the full minute) or timeout."""
-    done = _af_done({"t": time.time(), "min_s": 3.0 * ctx.settle_scale})
-    end, last = min(time.time() + timeout, ctx.deadline), 0.0
+    done = _af_done({"t": time.monotonic(), "min_s": 3.0 * ctx.settle_scale})
+    end, last = min(time.monotonic() + timeout, ctx.deadline), 0.0
     while True:
         if done(ctx.refresh(i)):
             return "ended"
-        if time.time() - last >= 1.0 * ctx.settle_scale:
-            last = time.time()
+        if time.monotonic() - last >= 1.0 * ctx.settle_scale:
+            last = time.monotonic()
             if _window_count(ctx) > base:
                 return "message"
-        if time.time() >= end:
+        if time.monotonic() >= end:
             return "timeout"
         time.sleep(0.2 if ctx.every else 0.0)
 
@@ -816,18 +816,18 @@ def v_set_3d(ctx, a):
 
 def _wait_3d(ctx: Ctx, folder: Path, before: dict, base: int, timeout: float, stable_s: float) -> tuple[str, str]:
     """Until the scan's file is written ("file"), DSX-BSW opens a window ("message"), or timeout."""
-    end, last = min(time.time() + timeout, ctx.deadline), 0.0
+    end, last = min(time.monotonic() + timeout, ctx.deadline), 0.0
     seen: dict[str, tuple[int, float]] = {}
-    while time.time() < end:
+    while time.monotonic() < end:
         for n, size in dsx_files(folder).items():
             if n in before and before[n] == size:
                 continue
             if seen.get(n, (None,))[0] != size:
-                seen[n] = (size, time.time())
-            elif size > 0 and time.time() - seen[n][1] >= stable_s:
+                seen[n] = (size, time.monotonic())
+            elif size > 0 and time.monotonic() - seen[n][1] >= stable_s:
                 return "file", n
-        if time.time() - last >= 1.0 * ctx.settle_scale:
-            last = time.time()
+        if time.monotonic() - last >= 1.0 * ctx.settle_scale:
+            last = time.monotonic()
             if _window_count(ctx) > base:
                 return "message", ""
         time.sleep(0.2 if ctx.every else 0.0)
@@ -845,9 +845,9 @@ def v_acquire_3d(ctx, a):
     folder, z0 = Path(a["folder"]), ctx.state().get("z")
     before, base = dsx_files(folder), _window_count(ctx)
     ctx.act(C.main_panel_only(ctx.recs, C.THREED["start"]), "invoke")
-    t = time.time()
+    t = time.monotonic()
     how, name = _wait_3d(ctx, folder, before, base, float(a.get("timeout_s", 600)), float(a.get("stable_s", 2.0)))
-    secs = round(time.time() - t, 2)
+    secs = round(time.monotonic() - t, 2)
     dlg = C.dialogs(ctx.read())
     msg = dlg[0]["text"] if dlg else None
     closed = dismiss(ctx) if dlg else None

@@ -115,11 +115,11 @@ capture are the fast part. Autofocus needs live on (its button is greyed with li
 
 | Module | What it does |
 |---|---|
-| `bridge.py` | The only process that touches DSX-BSW: answers `cmd_<seq>.json` with `res_<seq>.json`, heartbeat about once a second; `handle()` is a shim that checks the protocol and tier and dispatches to `verbs.TABLE`; a read much smaller than the last is read again (DSX-BSW busy); nothing a command sends stops it |
+| `bridge.py` | The only process that touches DSX-BSW: labt's bridge (`lab_translator.bridge`, from 2026.12.13.2) with dsxt's verbs as labt `Verb`s, DSX-BSW's process and windows in the heartbeat's `instrument`, COM initialised on the thread that runs the verbs. Before 2026.12.13.2 its own: answers `cmd_<seq>.json` with `res_<seq>.json`, heartbeat about once a second; `handle()` is a shim that checks the protocol and tier and dispatches to `verbs.TABLE`; a read much smaller than the last is read again (DSX-BSW busy); nothing a command sends stops it |
 | `verbs.py` | One small function per verb (tier 0 reads; 1 sets zoom, method, brightness, exposure, AUTO, live, Auto save, captures; 2 autofocus), each find -> act -> wait -> read back; the guard for tier 1-2 (tested version, not minimized, not Tutorial mode, no message open) |
 | `controls.py` | Which control, from a read (pure): exactly one enabled on screen; the method's light suffix; DSX-BSW's message windows; the lazy panels |
 | `actions.py` | The UI Automation primitives behind the backend's one access call, `act(handle, op, value)` |
-| `bridge_client.py` | Commands and answers through the folder; alive = a fresh heartbeat or a busy one within its verb's allowance; a stale heartbeat is history |
+| `bridge_client.py` | labt's `bridge.Client` with dsxt's start hint (from 2026.12.13.2): commands and answers through the folder; alive = a fresh heartbeat or a busy one within its verb's allowance; a stale heartbeat is history; `dsx_of` reads DSX-BSW from a heartbeat |
 | `uia.py` | UI Automation through comtypes: one cached read of a whole window's tree; the state as the UI shows it |
 | `winutil.py` | This process's session, DSX-BSW's processes (pid, session, version, start time), windows, screen captures |
 | `sim.py`, `sim_tree.json` | The simulator: a real DSX-BSW tree (round 6) driven by a small model of the settings (rounds 1-7: method suffixes, tables, lazy panels, the file name's focus, Save As, captures, autofocus and its message), faults on demand |
