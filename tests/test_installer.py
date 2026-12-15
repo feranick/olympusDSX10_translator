@@ -127,3 +127,14 @@ def test_doc_links_to_repo():
     assert 'href="INSTALL.html"' in out
     assert f'href="{b.REPO}/blob/2026.12.10.17/planning.md#s"' in out
     assert 'href="https://example.com/a.md"' in out
+
+
+def test_the_session_is_on_every_account_s_desktop():
+    """2026.12.15.1 (Nicola, 2026-12-15): dsxt session on the common desktop (Public Desktop), so every account that
+    logs on sees it; the uninstaller removes it."""
+    nsi = (Path(__file__).resolve().parents[1] / "installer" / "dsxt.nsi").read_text()
+    assert 'CreateShortcut "$DESKTOP\\dsxt session.lnk"' in nsi and 'Delete "$DESKTOP\\dsxt session.lnk"' in nsi
+    init = nsi[nsi.index("Function .onInit"):]
+    assert "SetShellVarContext all" in init[:init.index("FunctionEnd")]        # $DESKTOP: the common desktop
+    sec = nsi[nsi.index('Section "Session on every account\'s desktop"'):]
+    assert not sec.startswith('Section /o')                                    # on by default

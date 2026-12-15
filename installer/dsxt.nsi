@@ -271,6 +271,13 @@ Section "Start menu for every account" SecMenu
   !insertmacro AdminsOnly "$SMPROGRAMS\dsxt\Uninstall dsxt.lnk"
 SectionEnd
 
+; The session on the common desktop (Public Desktop: SetShellVarContext all, in .onInit), so every account that logs
+; on finds it there (Nicola, 2026-12-15; as labt 2026.12.15.4's template). The uninstaller removes it.
+Section "Session on every account's desktop" SecDesktop
+  CreateShortcut "$DESKTOP\dsxt session.lnk" "$INSTDIR\python\pythonw.exe" "-m dsx_translator.cli session" \
+    "$INSTDIR\python\pythonw.exe" 0
+SectionEnd
+
 ; Unticked by default: the session then starts at every log-in of every account, minimized, in that account's desktop
 ; session (where DSX-BSW runs); its bridge waits for DSX-BSW if it is not running yet.
 Section /o "Start the session at log-in (every account)" SecLogin
@@ -311,6 +318,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "dsxt and dsxt-mcp for every account, also over SSH (the Claude app's entry is then simply dsxt-mcp)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Every account: dsxt session, dsxt PowerShell, the guides, Connect from another computer. Administrators only: Uninstall."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "A facility PC (dsxt admin init): the firewall lets users' chats reach dsxt session on TCP 8873 (domain and private networks). Off: no one else can pair."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "dsxt session on the common desktop: every account that logs on to this PC sees it."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecLogin} "dsxt session starts minimized at every log-in, in the desktop where DSX-BSW runs. Off: start it from the Start menu when needed."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -339,6 +347,7 @@ Section "Uninstall"
     Pop $0
   ${EndIf}
   RMDir /r "$SMPROGRAMS\dsxt"
+  Delete "$DESKTOP\dsxt session.lnk"
   Delete "$SMSTARTUP\dsxt bridge.lnk"
   Delete "$SMSTARTUP\dsxt session.lnk"
   RMDir /r "$INSTDIR\python"

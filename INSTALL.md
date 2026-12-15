@@ -20,6 +20,8 @@ MCP SDK, Tk for the windows at the PC).
    - *Add dsxt to every account's PATH*: `dsxt` and `dsxt-mcp` in every terminal and over SSH;
    - *Start menu for every account*: **dsxt session**, **dsxt PowerShell**, the guides, *Connect from another
      computer*; *Uninstall* for administrators only;
+   - *Session on every account's desktop*: **dsxt session** on the common desktop, so every account that logs on
+     sees it;
    - *Start the session at log-in (every account)*: off by default. On, dsxt session starts minimized at each
      log-in, in the desktop session where DSX-BSW runs.
 5. **At the end** it checks that every package loads, that the MCP server starts and that Tk works, precompiles,
