@@ -118,6 +118,28 @@ The GitHub workflow tests a silent install on a clean Windows; these are what it
 | F5 | The setup again, with the bridge running and a C7 request (3 captures) running | the request stops between steps and restores; the bridge's window closes (heartbeat stopped); the update finishes; start the bridge again |
 | F6 | Uninstall from Settings > Apps | the program, the Start menu and the PATH entry gone; ~\dsxt and ~\dsxt_runs kept |
 
+## Round 9: Z, for a focus stack (2026.12.17.2; planning.md section 11)
+
+**One visit, in this order.** First R1-R8 (labt's bridge, above: still open), with the setup at the PC. Then the
+probe (`tools\probe_dsx.py` from the repository, as earlier rounds: Python with comtypes), DSX-BSW in its normal mode,
+live on, Remote Desktop connected is fine (the mouse method needs a drawn desktop). Something with texture in focus
+(a coin's edge, a printed letter), BF, x2.5; then raise Z a few hundred um with the knob, so every first press goes
+away from the sample with room. Each probe asks for a typed word before anything moves, and writes a zip under
+`~\dsx_probe`: send them back.
+
+| Test | Steps | Expected |
+|---|---|---|
+| Z1 | `python probe_dsx.py zcontrols` | the Z controls listed (the four `btn...SampleDetailMove` / `RoughMove`, `btnContinuousMove...`, any Z box), each on or off screen, its patterns; the ones that take a typed value said |
+| Z2 | `python probe_dsx.py watch --round 9`: the steps by hand, Enter after each | the log: the readout's step per knob detent; where the fine buttons are; a Z box or not; whether the image scales or shifts with Z (your note); an option in the 3D settings to save every slice, or none |
+| Z3 | `python probe_dsx.py zstep --steps far_fine --repeat 3` | 3 fine steps away, 3 back; each step's size and sign in the readout and its settling time; Z back where it began. If nothing moved (as round 6's coarse Invoke): Z4 |
+| Z4 | Z3 with `--method legacy` | as Z3; if nothing moved: Z5 |
+| Z5 | Z3 with `--method mouse` (the fine buttons on screen first, from Z2) | as Z3, the pointer moving by itself; if this is the only way: B needs a drawn desktop, as `move` |
+| Z6 | `python probe_dsx.py zstep --steps far_coarse --repeat 2 --method <Z3-Z5's>` | the coarse step's size; Z back |
+| Z7 | `python probe_dsx.py dsxfile <an efi file of G1's kind, taken with any slice option Z2 found on>` | the slices in the file (more IFDs), or still none |
+
+Then, open from earlier and worth doing on the same visit: L5, L6 (the facility, with `labuser`), E4, E5 (the stage
+micrometer).
+
 ## Phase 3: efi, DSX-BSW's 3D acquisition (2026.12.09.4)
 
 Before: `git pull` (or the installer), the bridge restarted; `limits.z_travel_um` set (3000); something with relief

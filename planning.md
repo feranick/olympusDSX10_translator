@@ -125,6 +125,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 | 4-7 | facility, sessions and clients, installers and CI, user-mode acceptance (as the white paper) | as the white paper. The installer and its CI came early (.34, phnt's adapted: per machine, no facility yet); TESTING F1-F6 |
 | 8 | **Onto labt's bridge** (section 9, planned 2026-12-13; **built 2026.12.13.2**, on the simulator, 197 tests): dsxt's own `bridge.py` and `bridge_client.py` replaced by `lab_translator.bridge`, dsxt's verbs kept | at the DSX: TESTING R1-R8 | phase 2's tests at the DSX (TESTING C1-C11) pass again on it, with the bridge rows (B) |
 | 9 | **1-D results as plot pages** (section 10, planned 2026-12-17): the profiles and curves dsxt computes (a grating's profile and periodogram, a height profile across an `efi` map, a series' drift) as labt's interactive plot pages, `get_file` for the chat; the view window if a live 1-D view is wanted | the pages parse and are offered and shown unchanged in a new chat; at the DSX, a calibration and an `efi` profile |
+| 10 | **3D from a focus stack** (section 11, planned 2026-12-17): round 9 (Z) with the open tests at the DSX; then pages for `efi` (A), dsxt's own stack (B), the reconstruction (C) | round 9: Z driven and measured, or the slices saved by DSX-BSW; then the reconstruction against DSX-BSW's own height map on the same field |
 
 ## 6. Open items
 
@@ -132,7 +133,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 |---|---|---|
 | P1.1 | ~~Reading with Remote Desktop minimized, disconnected, the screen locked~~: **works** (B9). Still: the bridge at logon; pressing and setting while disconnected (phase 2); screen captures are black then | TESTING B9; phase 2 |
 | P1.2 | ~~`set_method` by `SelectionItemPattern.Select`~~: **works** (round 7: BF, DF, MIX, OBQ, BF each in ~1 s). Each method shows its own light controls, by suffix: BF `UprightHighMagBFCoaxial`, MIX `...MIXCoaxial`, OBQ `...PBFCoaxial`, DF `UprightHighMagDF` (exposure only; DF's light is `grpbIlluminationUprightHighMagDF`, a segment ring, no brightness slider) | done |
-| P1.3 | Z toward the sample: step sizes, the limit (`ZLowerLimitPosition` -25250 µm), what 50500 µm is | probe, with the operator |
+| P1.3 | Z toward the sample: step sizes, the limit (`ZLowerLimitPosition` -25250 µm), what 50500 µm is. Round 6: `btnFarSampleRoughMove` (Invoke) did nothing at 50500 (the top, it seems); the fine buttons were off screen | **round 9** (2026.12.17.2: `probe_dsx.py zcontrols`, `zstep`, `watch --round 9`; TESTING Z1-Z7): the gate of section 11 |
 | P1.4 | XY moves: the jog buttons (`cmdUp` ...), the distance box, the map | probe, with the operator |
 | P1.5 | Stopping. A 2D capture with Auto save writes its file 3.5 s after the press and its Cancel never showed (round 7): nothing to stop. Autofocus has no Stop on screen (round 7: only the exposure slider's buttons and the end dialog appeared); it lasts ~7 s. STOP therefore acts between steps, never inside one (said in the go-ahead) | done |
 | P1.6 | ~~The Auto save file name~~: **holds with focus in, SetValue, focus out** (round 7); **the folder too** (C1 with .18: set alone, it went back). "Do not transfer images" (`lblIsTransferToOLS`) and "Do not display analysis software on the front" (`lblIsMakeOLSTop`) toggle and hold. "Enable the Save as Dialog box" is **greyed while Auto save is on** (round 7: toggling it then failed, UIA_E_ELEMENTNOTENABLED); with Auto save on the capture wrote its file with no dialog. dsxt turns it off before Auto save when it can, and checks after every capture that no new window appeared | done; TESTING C3 confirms no dialog |
@@ -392,3 +393,66 @@ Autofocus gives no curve: DSX-BSW reports only where Z ended (P1.13).
 6. At the DSX: a calibration and an `efi` profile; the page offered in a new chat and shown unchanged.
 
 **Open.** Which results first; whether a height profile is a new kind or a key of `measure`.
+
+## 11. 3D from a focus stack (planned 2026-12-17, Nicola's request)
+
+**Goal.** DSX-BSW builds a 3D map from a stack of images at different Z (`efi`, section 8.4). dsxt does the same
+itself: a study collects the stack, dsxt reconstructs the height map and the all-in-focus image from it, and gives
+both as a picture (PNG) and an interactive page to show in the chat. As phnt does with EDS over SEM (its phase 7): the
+study collects, the translator processes without the instrument, the outputs say what they are not, and a command
+computes again from the saved data.
+
+**What dsxt has.** `efi` drives DSX-BSW's 3D scan (G1-G6 passed): its `.dsx` holds the all-in-focus image and a
+16-bit height map, not the slices. dsxt cannot move Z by itself yet (P1.3): Z moves only with autofocus and DSX-BSW's
+scan. `analysis.drift` (sub-pixel phase correlation), the `.dsx` reader, numpy.
+
+**Decided (2026-12-17).** The order: round 9 first, at the DSX, with the tests still open there (TESTING: R1-R8 on
+labt's bridge, then Z1-Z7); then A, B, C. Start with numpy for the reconstruction (dsxt's choice, 2026-12-10); after
+the first real stacks, add OpenCV (headless, ~40 MB) only if their quality or speed asks for it. The 3D page: phnt's
+`relief.page`, made general, moved into labt for dsxt, phnt and others (a labt change when A gets there).
+
+**Round 9: Z (the gate).** `probe_dsx.py zcontrols` (every Z control, on screen or not, which take a typed value),
+`watch --round 9` (by hand: the knob, the fine and coarse buttons, a Z box, the image's magnification with Z, a
+3D option to save every slice), `zstep` (each Z button away from the sample and back, by Invoke, LegacyIAccessible or
+a real click, each step measured: size, sign in the readout, settling time). Its answers decide B:
+
+- Z steps by a known amount from dsxt (any of the three ways) -> B as below;
+- DSX-BSW can save its 3D scan's slices -> B can use `efi`'s own Z motion and read the slices;
+- neither -> A alone (and DSX-BSW's own height map).
+
+**A. Pages for what `efi` gives (no new acquisition).** For every `efi` result: the height map as a PNG (viridis, a
+colour bar, a scale bar) and hill-shaded; an interactive page: labt's map page (`plotpage.write_map`, labt
+2026.12.17.8: hover x, y and height in um, contours as height lines, the colour scale's range), and the 3D page (the
+all-in-focus image draped over the heights) once labt has it. In the result as `plot_file` (and the 3D page's), for
+`get_file`. Sizes: the map page with heights on 256 x 256 fits the chat (512 KB); the 3D page's texture is reduced
+to fit, the full one stays a file on the PC.
+
+**B. dsxt's own stack: a kind `stack`.** `{"stack": {"range_um", "step_um" | "slices", "base": "center" |
+"current"}}`; the go-ahead names the Z travel, within `limits.z_travel_um` (as `efi`); a 2D capture at each step,
+its Z read back; Z put back at the end; every slice kept in the study's folder. The estimate from round 9's step
+time and the capture's (~3.5 s a file).
+
+**C. The reconstruction (no instrument).**
+1. Align the slices to the first (`analysis.drift`); if round 9 shows the image scaling with Z, a scale too.
+2. A focus measure per pixel and slice: a local measure of sharpness (a modified Laplacian, or the local variance)
+   over a small window, on the green channel; which one and the window, chosen on real stacks.
+3. The height: the slice where the measure peaks, refined between slices by a parabola through the peak and its
+   neighbours; a confidence from the peak's height and sharpness; low confidence (no texture) left without a height,
+   never invented (grey on the map page).
+4. Optional: an edge-keeping smoothing; the sample's tilt removed (a plane fitted and subtracted).
+5. The all-in-focus image: each pixel from its sharpest slice (or a pyramid blend, fewer seams).
+6. Outputs as in A; the result: the height's range and percentiles in um, the coverage (pixels with a height), the
+   slices and their Z; and, on the same field, against DSX-BSW's own `efi` height map (the median difference and
+   its spread).
+7. `dsxt reconstruct <request>/<study>` and an MCP tool: again from the saved stack with other settings, no new
+   acquisition (phnt's `overlay`, ls6t's `reanalyse`).
+
+**Limits to say in the outputs.** Heights only where there is texture; the depth resolution set by the step and the
+depth of field at that zoom; relative heights (the sample's tilt in them unless removed).
+
+**Tests.** On the simulator: a stack made from a known surface (each pixel blurred by its distance from the slice's
+focus); the reconstruction finds that surface within a stated tolerance. At the DSX: round 9; then a coin's edge or a
+printed letter; DSX-BSW's `efi` of the same field to compare; a step-height standard if one is at hand.
+
+**Open.** What agreement with DSX-BSW's height map counts as success, and the time a stack may take (about 30
+slices at a few seconds each, then the processing): to set after round 9.

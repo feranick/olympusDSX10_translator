@@ -47,6 +47,15 @@ writes the results. Results go to ~/dsx_probe/<time>_<command>/, zipped beside i
                              STAGE MOVES in XY and back), measuring each move from the status bar.
   watch --round 8            The guided watch with the phase 3 checklist: 3D acquisition and stitching,
                              done by hand.
+  zcontrols                  Every control that may move or show Z (the Z buttons, a Z position box, the
+                             focus and 3D slice settings): id, name, type, on screen, patterns, value, whether
+                             the value can be typed. Read only. A few seconds.
+  zstep [--steps far_fine,far_coarse] [--repeat N] [--method invoke|legacy|mouse]
+                             Presses each Z button N times AWAY from the sample, then its opposite N times
+                             back (Z MOVES), measuring each step from the Z readout: the step size, its sign
+                             in the readout, and how long it takes to settle (P1.3).
+  watch --round 9            The guided watch with the Z checklist (the knob, the buttons, a Z box, the
+                             3D settings' slices), done by hand.
 
 Round 7 at the DSX PC (DSX-BSW in its normal mode, not minimized, live on; each asks for a typed word,
 puts back what it changes; send back the zips):
@@ -65,6 +74,16 @@ Round 8 (phase 3), DSX-BSW in its normal mode, live on, something flat under the
   R8.6  python probe_dsx.py jog 100 --dirs right --method mouse    (a real click; the pointer moves by itself)
   R8.3  python probe_dsx.py watch --round 8           (3D acquisition and stitching, by hand, guided)
   R8.4  python probe_dsx.py dsxfile <the 3D file R8.3 saved>
+Round 9 (Z for a focus stack; planning.md section 11), DSX-BSW in its normal mode, live on, something with
+texture in focus (a coin's edge), x2.5, then Z raised a few hundred um above focus by hand (the knob) so that every
+first press goes AWAY from the sample with room to spare:
+  R9.1  python probe_dsx.py zcontrols                (read only)
+  R9.2  python probe_dsx.py watch --round 9          (by hand, guided: the knob, the buttons, a Z box, 3D slices)
+  R9.3  python probe_dsx.py zstep --steps far_fine --repeat 3                  (Invoke)
+  R9.4  python probe_dsx.py zstep --steps far_fine --repeat 3 --method legacy  (if R9.3 did not move Z)
+  R9.5  python probe_dsx.py zstep --steps far_fine --repeat 3 --method mouse   (if neither did; needs the
+                                                                                buttons on screen)
+  R9.6  python probe_dsx.py zstep --steps far_coarse --repeat 2 --method <the one that worked>
 Earlier rounds: session (also over SSH), read, discover --reveal, watch (guided), action live|snap|af|zfar_coarse,
 set brightness|zoom|exposure, autosave.
 """
@@ -88,7 +107,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = "2026.12.09.2"
+VERSION = "2026.12.17.2"
 PROC_NAME = "DSX-BSW-APP.exe"
 IS_WIN = sys.platform == "win32"
 
@@ -148,6 +167,20 @@ CHECKLIST_R8 = [
     "Stitching: open the Stitching menu (left) and look at its choices; close it WITHOUT starting",
     "Motorized stitching: if a settings panel can be opened (area, overlap), open it, look, close it WITHOUT "
     "starting",
+]
+
+CHECKLIST_R9 = [
+    "Z: note the Z readout. Turn the instrument's focus knob a little AWAY from the sample (up), then back",
+    "Z: find DSX-BSW's FINE Z buttons (they were off screen in round 3: a Z or focus pane, a hidden strip, the "
+    "live image's edge); press 'away from the sample' once, then 'toward' once",
+    "Z: the COARSE Z buttons, from well above the sample: 'away' once, then 'toward' once",
+    "Z: the continuous Z buttons (up / down), if there are any: hold each briefly",
+    "Z: if DSX-BSW has a box to TYPE a Z position, or a 'move to' for Z, open it and look; do not move with it",
+    "Z: while turning the knob, watch a feature near the live image's edge: does the image grow or shrink with Z "
+    "(magnification), or shift sideways? Note it",
+    "3D: open the 3D settings and look for a way to SAVE EVERY SLICE (all images, each layer, raw data, a check box "
+    "in the saving options); open it if present and note its name; start nothing",
+    "3D: close the 3D settings, back to 2D",
 ]
 
 try:
@@ -1324,9 +1357,12 @@ def run_watch(c, w, seconds, every, stop=None, beat=10.0):
 
 def cmd_watch(args):
     global CHECKLIST
-    if getattr(args, "round", None) == 8:
+    rnd = getattr(args, "round", None)
+    if rnd == 8:
         CHECKLIST = CHECKLIST_R8
-    c = Ctx(args, "watch" if getattr(args, "round", None) != 8 else "watch_r8")
+    elif rnd == 9:
+        CHECKLIST = CHECKLIST_R9
+    c = Ctx(args, "watch_r%d" % rnd if rnd in (8, 9) else "watch")
     if not c.uia:
         return c.finish()
     with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
@@ -2098,6 +2134,140 @@ def _press_mouse(c, el, main_hwnd):
 PRESS = {"invoke": _press_invoke, "legacy": _press_legacy, "mouse": _press_mouse}
 
 
+# ---- round 9: Z for a focus stack (P1.3; planning.md section 11) ------------------------------------------
+# "far" is away from the sample (DSX-BSW's own word: btnFarSample...), "near" toward it. Every zstep presses
+# "far" first and then comes back by as many "near" presses, so Z ends where it began and the first move gives
+# room. Round 6: btnFarSampleRoughMove (Invoke) did nothing at Z 50500 um (the top of the travel, it seems):
+# start lower (the knob), with the sample in focus and then a few hundred um above it.
+ZSTEPS = {"far_fine": "btnFarSampleDetailMove", "near_fine": "btnNearSampleDetailMove",
+          "far_coarse": "btnFarSampleRoughMove", "near_coarse": "btnNearSampleRoughMove"}
+ZBACK = {"far_fine": "near_fine", "far_coarse": "near_coarse"}
+ZWORDS = re.compile(r"(^|[^a-z])z($|[^a-z])|zpos|zstart|zend|zrange|zpitch|sample(rough|detail)?move|"
+                    r"continuousmove|focus|height|layer|slice|pitch|lowerlimit|upperlimit|allimage|eachimage",
+                    re.I)
+
+
+def cmd_zcontrols(args):
+    """Every control whose id or name speaks of Z (and not of zoom): what it is, whether it is on screen, its
+    patterns, its value, whether a value can be typed. Read only (P1.3)."""
+    c = Ctx(args, "zcontrols")
+    if not c.uia:
+        return c.finish()
+    recs, _ = c.snap()
+    write_tree(c.out, "tree", recs)
+    c.say("Z now: " + state_line(extract_state(recs)))
+    hits = []
+    for r in recs:
+        text = "%s %s" % (r.get("automation_id") or "", r.get("name") or "")
+        if "zoom" in text.lower() or not ZWORDS.search(text):
+            continue
+        row = {k: r.get(k) for k in ("automation_id", "name", "type", "enabled", "offscreen", "rect", "patterns",
+                                     "value", "value_readonly", "range", "toggle", "path")}
+        hits.append(row)
+        c.say("  %-38s %-28s %-10s %s %s %s%s" % (
+            (row["automation_id"] or "-")[:38], (row["name"] or "")[:28], row["type"] or "",
+            "on" if not row["offscreen"] else "OFF-screen", "enabled" if row["enabled"] else "disabled",
+            " ".join(row["patterns"] or []),
+            (" value=%r%s" % (row["value"], " (typed)" if row["value_readonly"] is False else ""))
+            if row["value"] is not None else ""))
+    typed = [h for h in hits if h["value_readonly"] is False]
+    c.say("%d Z controls; %d take a typed value%s" % (len(hits), len(typed), (": " + ", ".join(
+        h["automation_id"] or h["name"] or "?" for h in typed)) if typed else ""))
+    write_json(c.out / "zcontrols.json", {"z": extract_state(recs).get("z"), "controls": hits})
+    c.finish()
+
+
+def _settled_z(c, w, z0, seconds, every, still_s=5.0):
+    """Read until Z has moved from z0 and reads the same twice; or until still_s with no move (the press did
+    nothing); or until `seconds`."""
+    last, t0, moved = None, time.time(), False
+    while time.time() - t0 < seconds:
+        run_watch(c, w, 0.1, every, beat=99)
+        z = extract_state(list(w.prev.values())).get("z")
+        moved = moved or (z is not None and z != z0)
+        if moved and z == last:
+            return z, round(time.time() - t0, 1)
+        if not moved and time.time() - t0 > still_s:
+            return z, round(time.time() - t0, 1)
+        last = z
+    return last, round(time.time() - t0, 1)
+
+
+def cmd_zstep(args):
+    """Each Z button pressed `repeat` times away from the sample, then its opposite as many times back toward it,
+    each step measured from the Z readout (size, sign, settling time). Z MOVES (P1.3)."""
+    c = Ctx(args, "zstep")
+    if not c.uia:
+        return c.finish()
+    recs, elems = c.snap()
+    write_tree(c.out, "before", recs)
+    c.say("before: " + state_line(extract_state(recs)))
+    steps = [s for s in args.steps.split(",") if s in ZBACK]
+    if not steps:
+        c.say("REFUSED: --steps takes far_fine and/or far_coarse (each comes back with its near_ twin)")
+        return c.finish()
+    btn = {}
+    for s in steps + [ZBACK[s] for s in steps]:
+        inst = [(e, r) for e, r in zip(elems, recs) if r.get("automation_id") == ZSTEPS[s]]
+        for _, r in inst:
+            c.say("  %s (%s): enabled %s, offscreen %s, rect %s, patterns %s" % (
+                s, ZSTEPS[s], r.get("enabled"), r.get("offscreen"), r.get("rect"), " ".join(r.get("patterns", []))))
+        usable = [(e, r) for e, r in inst if r.get("enabled")]
+        if args.method == "mouse":
+            usable = [(e, r) for e, r in usable if not r.get("offscreen")]
+        if len(usable) != 1:
+            c.say("REFUSED: %s: %d usable instance(s) for --method %s (exactly one is needed)%s" % (
+                ZSTEPS[s], len(usable), args.method,
+                "; a mouse click needs it on screen" if args.method == "mouse" else ""))
+            return c.finish()
+        btn[s] = usable[0]
+    if not confirm("About to press %s, %d time(s) each AWAY from the sample, then the same number back TOWARD it "
+                   "(%s). Z MOVES. Start with the objective well above the sample (focus, then raise Z a few "
+                   "hundred um with the knob).%s" % (
+                       ", ".join(ZSTEPS[s] for s in steps), args.repeat, args.method,
+                       " The mouse pointer will move by itself: do not touch the mouse." if args.method == "mouse"
+                       else ""), "move", args.yes):
+        c.say("not confirmed: nothing changed")
+        return c.finish()
+    main_hwnd = c.wins[0]["hwnd"] if getattr(c, "wins", None) else None
+    rows = []
+    with open(c.out / "watch.log", "w", encoding="utf-8") as logf:
+        w = Watcher(c, logf, time.time())
+        w.baseline()
+        start = extract_state(list(w.prev.values())).get("z")
+        c.say("start Z: %s" % start)
+        try:
+            for s in steps:
+                for press in [s] * args.repeat + [ZBACK[s]] * args.repeat:
+                    z0 = extract_state(list(w.prev.values())).get("z")
+                    t0 = time.time()
+                    try:
+                        PRESS[args.method](c, btn[press][0], main_hwnd)
+                        err = None
+                    except Exception as ex:
+                        err = str(ex)[:150]
+                    z1, secs = _settled_z(c, w, z0, args.seconds, args.every)
+                    dz = round(z1 - z0, 3) if z0 is not None and z1 is not None else None
+                    rows.append({"press": press, "button": ZSTEPS[press], "from": z0, "to": z1, "dz_um": dz,
+                                 "seconds": round(time.time() - t0, 1), "settle_s": secs, "error": err})
+                    c.say("%-11s Z %s -> %s: %s um in %.1f s%s" % (press, z0, z1, dz, rows[-1]["seconds"],
+                                                                     (" ERROR " + err) if err else ""))
+        except KeyboardInterrupt:
+            c.say("stopped with Ctrl+C")
+        end = extract_state(list(w.prev.values())).get("z")
+        c.say("end Z: %s (start %s)" % (end, start))
+    summary = {}
+    for press in sorted({r["press"] for r in rows}):
+        d = [r["dz_um"] for r in rows if r["press"] == press and r["dz_um"]]
+        summary[press] = {"presses": sum(1 for r in rows if r["press"] == press), "moved": len(d),
+                          "dz_um": d, "mean_um": round(sum(d) / len(d), 3) if d else None}
+        c.say("%-11s moved %d of %d presses; mean step %s um" % (press, len(d), summary[press]["presses"],
+                                                                  summary[press]["mean_um"]))
+    write_json(c.out / "zstep.json", {"method": args.method, "start": start, "end": end, "steps": rows,
+                                      "summary": summary})
+    c.finish()
+
+
 def cmd_jog(args):
     """Jogs the stage once each way with DSX-BSW's arrows (moves XY), measuring each move from the status bar;
     then the opposite way, back to the start (P1.4)."""
@@ -2271,7 +2441,17 @@ def main(argv=None):
                                          "(read only)"))
     p.add_argument("--seconds", type=float, default=1800, help="longest watch (default 30 min)")
     p.add_argument("--free", action="store_true", help="no steps: just watch for --seconds")
-    p.add_argument("--round", type=int, default=7, help="8: the phase 3 checklist (3D, stitching)")
+    p.add_argument("--round", type=int, default=7, help="8: the phase 3 checklist (3D, stitching); 9: Z")
+    p = common(sub.add_parser("zcontrols", help="every control that may move or show Z (read only)"))
+    p = common(sub.add_parser("zstep", help="press Z buttons away from the sample and back, measuring each step "
+                                           "(moves Z)"))
+    p.add_argument("--steps", default="far_fine", help="far_fine, far_coarse (each pressed N times, then its "
+                                                       "opposite N times: back to the start)")
+    p.add_argument("--repeat", type=int, default=3, help="presses each way (default 3)")
+    p.add_argument("--seconds", type=float, default=20, help="longest wait for a step to settle")
+    p.add_argument("--method", choices=sorted(PRESS), default="invoke",
+                   help="invoke (UI Automation), legacy (LegacyIAccessible DoDefaultAction), mouse (a real click; "
+                        "the pointer moves; the button must be on screen; needs a drawn desktop)")
     p = common(sub.add_parser("jog", help="jog the stage once each way and back, measuring each move (moves XY)"))
     p.add_argument("distance", type=float, help="um per jog (the distance box)")
     p.add_argument("--dirs", default="right,up", help="right, left, up, down (each followed by its opposite)")
@@ -2315,7 +2495,7 @@ def main(argv=None):
     try:
         {"session": cmd_session, "read": cmd_read, "discover": cmd_discover, "watch": cmd_watch,
          "action": cmd_action, "set": cmd_set, "autosave": cmd_autosave, "lights": cmd_lights,
-         "curve": cmd_curve, "stop": cmd_stop, "jog": cmd_jog,
+         "curve": cmd_curve, "stop": cmd_stop, "jog": cmd_jog, "zcontrols": cmd_zcontrols, "zstep": cmd_zstep,
          "dsxfile": cmd_dsxfile}[args.cmd](args)
     except KeyboardInterrupt:
         if CURRENT and not CURRENT[-1].finished:
