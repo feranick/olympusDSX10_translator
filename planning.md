@@ -124,6 +124,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 | 3 | `efi`, `series`, `move`, `panorama`, `calibration`, `measure`; learned scales | values against standards. First group (`series`, `calibration`, `measure`, .33): on the simulator; TESTING E1-E6. Second group (`move`, `efi`, `panorama`): after probe round 8 |
 | 4-7 | facility, sessions and clients, installers and CI, user-mode acceptance (as the white paper) | as the white paper. The installer and its CI came early (.34, phnt's adapted: per machine, no facility yet); TESTING F1-F6 |
 | 8 | **Onto labt's bridge** (section 9, planned 2026-12-13; **built 2026.12.13.2**, on the simulator, 197 tests): dsxt's own `bridge.py` and `bridge_client.py` replaced by `lab_translator.bridge`, dsxt's verbs kept | at the DSX: TESTING R1-R8 | phase 2's tests at the DSX (TESTING C1-C11) pass again on it, with the bridge rows (B) |
+| 9 | **1-D results as plot pages** (section 10, planned 2026-12-17): the profiles and curves dsxt computes (a grating's profile and periodogram, a height profile across an `efi` map, a series' drift) as labt's interactive plot pages, `get_file` for the chat; the view window if a live 1-D view is wanted | the pages parse and are offered and shown unchanged in a new chat; at the DSX, a calibration and an `efi` profile |
 
 ## 6. Open items
 
@@ -346,3 +347,48 @@ version, windows, Remote Desktop).
 
 **Open.** Whether `watch` is worth its cost on DSX-BSW (step 5); whether `on_end` has anything to close (UI Automation
 holds no connection: probably the COM uninitialise only).
+
+## 10. 1-D results: plot pages and the view window (planned, 2026-12-17)
+
+**Not built.** dsxt has no 1-D plotting today: its results are images (`.dsx`, PNG) and numbers. labt 2026.12.17.2
+to .5 gives every translator two things for x-y data, and dsxt may use them when it has 1-D results worth looking at:
+
+- **a plot page per result** (`lab_translator.plotpage.write(path, title, unit, x_label, series, meta)`): one
+  self-contained HTML file, nothing fetched from the network, the data whole with a checksum the page checks; a
+  readout of the nearest point, zoom, marks with Δx, Δy and y2/y1, peaks above a threshold, the series toggled, the
+  CSV. Named in the result as `plot_file`; the chat fetches it with `get_file` and shows it as it is;
+- **the view window** (`lab_translator.viewer`, `<tool> view`): the same data live beside the session window, from a
+  `collect()` that reads files only, with the same tools.
+
+Both take series as `[{"name", "x", "y"}]`. Images are not theirs: a live view of the micrograph would be another
+feature (labt has no image viewer).
+
+**Candidates** (what dsxt computes now, or could from what it has):
+
+| Result | x | y | From |
+|---|---|---|---|
+| a grating's mean profile (`calibration`), per zoom position | position along `axis` (µm, the file's pixel size) | mean grey | `analysis.profile` |
+| its periodogram | period (µm) | power; the period found is its peak | `analysis.period` |
+| a height profile across an `efi` height map | distance along a line (µm) | height (µm) | new: a line (two points as fractions of the image, as `measure`'s) on the height map |
+| a `series`' drift and brightness | time (s) | dx, dy (µm); mean grey | `steps.series_analysis` (`analysis.drift`) |
+
+Autofocus gives no curve: DSX-BSW reports only where Z ended (P1.13).
+
+**Steps.**
+
+1. Pin labt 2026.12.17.5 or later.
+2. Plot pages: where the step computes the data, `plotpage.write(<request>/<study>/<name>.html, ...)` (numpy arrays
+   as lists; the meta: the `.dsx` file, zoom, method, pixel size); its path in the result as `plot_file`, relative to
+   the request's folder. A page a chat can fetch is at most 512 KB: thin a long profile first.
+3. The chat: `get_file(request, path)` in `api.py` and `mcp_server.py`, over `lab_translator.requests.read_output`
+   (dsxt's own request folders only; in a facility, this account's requests only), among a facility user's tools; the
+   client's tool list regenerated; the "Plot pages" paragraph in the MCP instructions (the template's words: offer
+   it, `get_file`, show the page exactly as returned, never a plot of its own in its place).
+4. The view window, if a live 1-D view helps (a `series`' drift as it runs): `dsx_translator/viewer.py` with
+   `collect()` to labt's contract, from the request's files; `dsxt view`; the Start menu's shortcut in
+   `installer/dsxt.nsi`.
+5. Tests: `plotpage.problems` on every page the simulator's requests write, and that each result's `plot_file` is in
+   its request's folder; `get_file`'s refusals; `viewer.problems(collect())`.
+6. At the DSX: a calibration and an `efi` profile; the page offered in a new chat and shown unchanged.
+
+**Open.** Which results first; whether a height profile is a new kind or a key of `measure`.
