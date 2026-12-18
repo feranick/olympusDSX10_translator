@@ -162,6 +162,37 @@ def test_no_height_where_the_surface_is_outside_the_stack(tmp_path):
     assert rec["counts"]["at_first_or_last"] / rec["counts"]["pixels"] > 0.6     # stack.outside warns above 0.2
 
 
+def test_the_peak_between_slices_with_the_stack_s_own_curve_width():
+    """S4 at the DSX: focus curves ~265 um wide (a floor ~0.2 of the peak), slices 71 um apart, a 60 um relief. The
+    fit with the stack's own width finds the peak within ~1.5 um where the free three-point parabola is ~3 um off;
+    it says the width and how many slices it used."""
+    rng = np.random.default_rng(1)
+    truth = rng.uniform(300, 360, (60, 60))
+    sig = 265.0 / 2.3548
+    z = np.arange(0, 901, 71.0)
+    fm = np.stack([0.2 + 0.8 * np.exp(-(zz - truth) ** 2 / (2 * sig ** 2)) for zz in z]).astype(np.float32)
+    fm *= rng.normal(1, 0.02, fm.shape).astype(np.float32)
+    zb, fit = focusstack.peak_z(fm, z, fm.argmax(0), np.ones(truth.shape, bool))
+    assert np.median(np.abs(zb - truth)) < 2.0
+    assert 0.95 < np.polyfit(truth.ravel(), zb.ravel(), 1)[0] < 1.05
+    assert fit["points_each_side"] == 2 and 250 < fit["focus_fwhm_um"] < 360 and fit["slices_per_fwhm"] > 3
+
+
+def test_no_height_where_the_image_is_nearly_black(tmp_path):
+    """S4: a relief's shadowed edge (the darkest 2.6%) differed from DSX-BSW's map by 25 um: no height there."""
+    zs = [50440 + 35.7 * k for k in range(7)]
+    spec = sim.surface_spec({"px": 128})
+    paths = []
+    for k, z in enumerate(zs):
+        p = tmp_path / f"d_{k:02d}.dsx"
+        dsximage.write_test(p, {"Zposition": z}, w=128, h=128, level=128,
+                            pattern=lambda x, y, z=z: np.where(x < 40, -125.0, sim.defocused(128, 128, z, spec)))
+        paths.append(p)
+    rec = focusstack.reconstruct(paths, zs)
+    assert np.isnan(rec["height"][:, :25]).all() and rec["counts"]["dark"] >= 128 * 25
+    assert np.isfinite(rec["height"][:, 60:]).mean() > 0.9
+
+
 def test_the_reconstruction_refuses_what_is_not_a_stack(tmp_path):
     paths, _ = _stack_files(tmp_path, [1, 2, 3])
     with pytest.raises(ValueError, match="3 images"):

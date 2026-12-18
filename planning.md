@@ -498,6 +498,13 @@ S4). Against DSX-BSW's map on the same field (S4) the structure agrees; dsxt's i
 against 58), with a trough along the dark edge of the relief where the image has no texture. 2026.12.18.2: default
 step two presses and window 21; `compare` measures the two maps' differences, pixel by pixel on the efi's grid.
 Next to look at: the trough at dark edges (a lower confidence there, or no height), and an edge-keeping smoothing.
+**2026.12.18.3, from S4's files:** the three-point parabola pulled heights toward the slices' levels (slope against
+DSX-BSW's map 1.47, 1.39 or 1.08 with the slices used); the focus curve is ~265 um wide at x2.5 (3X), the relief
+~60 um. Now a log-parabola with the stack's own width, its centre fitted over about half that width (slope 1.25,
+1.30, 1.06), and no height where the sharpest image is nearly black (the shadowed edge: 25 um off). Against
+DSX-BSW's: correlation 0.92, median difference 4.8 um, dsxt's relief ~1.24 times DSX-BSW's, the rest at the
+relief's edge. Open: which is nearer the truth (a step-height standard at the DSX), and whether DSX-BSW smooths its
+map (its edges look softer).
 
 **Still to do.** A: map pages for `efi`'s own height map, and the comparison of dsxt's heights with DSX-BSW's on the
 same field (TESTING S4 by hand first). The 3D page (labt, when phnt's relief page is made general). The window and

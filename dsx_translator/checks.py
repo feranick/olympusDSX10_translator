@@ -375,6 +375,17 @@ def stack_result(run, s) -> list[dict]:
         out.append(_warn("stack.coverage", f"a height for {c['with_height'] / px:.0%} of the image only "
                          "(red in stack_height.png): featureless areas, or the stack does not cover the surface",
                          with_height=round(c["with_height"] / px, 4)))
+    fit = r.get("fit") or {}
+    spf, fw, z = fit.get("slices_per_fwhm"), fit.get("focus_fwhm_um"), (s.result.get("stack") or {})
+    if spf is not None and spf < 2:
+        out.append(_warn("stack.sampling", f"the focus curve is {fw} um wide and the slices {fit.get('step_um')} um "
+                         "apart: fewer than 2 slices across it, the heights between slices are a guess (a smaller "
+                         "step_um)", slices_per_fwhm=spf))
+    zs = [x for x in (z.get("slices_z_um") or [x.get("z_um") for x in z.get("slices", [])]) if x is not None]
+    if fw and len(zs) >= 2 and max(zs) - min(zs) < 1.5 * fw:
+        out.append(_warn("stack.short", f"the stack spans {max(zs) - min(zs):.0f} um, under 1.5 times the focus curve's "
+                         f"width ({fw} um): the slices look alike and many heights are unclear (a larger range_um; S1 "
+                         "at the DSX)", span_um=round(max(zs) - min(zs), 1), focus_fwhm_um=fw))
     if c["at_first_or_last"] / px > 0.2:
         out.append(_warn("stack.outside", f"{c['at_first_or_last'] / px:.0%} of the image is sharpest at the first "
                          "or last slice: the surface runs outside the stack there (a larger range_um)",

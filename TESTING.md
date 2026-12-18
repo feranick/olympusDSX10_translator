@@ -142,7 +142,10 @@ DSX-BSW's pitch 71.012 um (two presses), its map's span 58 um against dsxt's 98 
 put-back of the 3D settings read as failed (found on the Start/End tab: fixed in 2026.12.18.2); 6 ms cut the
 saturation to 1-3.6% (AUTO exposure had undone a lower brightness in S1b). 2026.12.18.2: the default step is two
 presses, the window 21, and `stack.compare` / `reconstruct(compare=)` measure the two maps' differences: S4 again
-with `"compare": "s4a"` in s4b (below).
+with `"compare": "s4a"` in s4b (below). S4's files, compared on the Mac with 2026.12.18.2: correlation 0.90, slope 1.47,
+median difference 7.4 um; the slope moved with the slices used (1.47, 1.39, 1.08): the three-point parabola. With
+2026.12.18.3 (the stack's own curve width, 265 um; no height where nearly black): 97% compared, correlation 0.92,
+median difference 4.8 um, slope 1.24; what is left is at the relief's edge.
 
 | Test | Steps | Expected |
 |---|---|---|

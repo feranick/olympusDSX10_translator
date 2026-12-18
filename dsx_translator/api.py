@@ -321,7 +321,7 @@ def _stack_summary(st: dict) -> dict:
     out["slices_z_um"] = [x.get("z_um") for x in st.get("slices", [])]
     r = st.get("reconstruction")
     if r:
-        out["reconstruction"] = {k: r.get(k) for k in ("height", "counts", "settings", "pixel_um", "aligned",
+        out["reconstruction"] = {k: r.get(k) for k in ("height", "counts", "settings", "fit", "pixel_um", "aligned",
                                                         "plane", "height_tif", "about")}
         out["reconstruction"].update(height_png=(r.get("height_png") or {}).get("path"),
                                      focused_png=(r.get("focused_png") or {}).get("path"))

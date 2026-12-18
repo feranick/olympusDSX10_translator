@@ -8,11 +8,16 @@ ask for it).
    with a good match is undone by a Fourier shift; none is applied otherwise).
 2. A focus measure per pixel and slice: the sum-modified Laplacian over a square window (window_px) - how sharp the
    neighbourhood is.
-3. Per pixel, the slice where it is largest; the Z of best focus between slices from a parabola through the log of
-   the measure at that slice and its two neighbours (the Z of the slices as DSX-BSW's readout gave them).
+3. Per pixel, the slice where it is largest; the Z of best focus between slices from a parabola fitted to the log
+   of the measure around it (a Gaussian focus curve), its width the stack's own (the median over the image) and only
+   its centre fitted per pixel, over the slices within about half that width (1 to 3 on each side). S4 at the DSX
+   (2026-12-18, a coin, 13 slices 71 um apart): the free three-point parabola pulled heights toward the slices'
+   levels (against DSX-BSW's map: a slope of 1.47 with all slices, 1.39 and 1.08 with every other one); with the
+   width fixed, 1.17 (1.24 and 1.06), half the median difference. The curve's width (focus_fwhm_um) says how far
+   apart slices can be: a few to its width.
 4. Confidence: the peak against the pixel's mean measure over the stack (`ratio`). No height where the ratio is under
-   min_ratio, where the peak is the first or last slice (the surface may lie outside the stack), or where there is
-   no texture at all.
+   min_ratio, where the peak is the first or last slice (the surface may lie outside the stack), where there is
+   no texture at all, or where the sharpest image is nearly black around the pixel (DARK_GREY: a shadowed edge).
 5. Height in um above the stack's lowest slice (far raises the readout: round 9, so a higher point focuses at a
    higher readout); optionally the best-fit plane removed (tilt: then um above the flattened map's lowest point).
 6. The all-in-focus image: each pixel from its sharpest slice.
@@ -33,6 +38,8 @@ from PIL import Image
 from . import analysis, dsximage
 
 DEFAULTS = {"window_px": 21, "min_ratio": 1.3, "align": True, "tilt": False}   # 21: S1b and S4 at the DSX, 2026-12-18
+DARK_GREY = 15             # no height where the sharpest image's neighbourhood is darker (of 255): S4 at the DSX,
+                           # 2026-12-18, the darkest 2.6% (a relief's shadowed edge) differed from DSX-BSW's by 25 um
 MAP_CELLS = 240            # the interactive page's map: at most this many cells on its longer side (block means)
 ABOUT = ("dsxt's reconstruction from a focus stack (focusstack.py): per pixel the Z of sharpest focus between the "
          "slices; Z from DSX-BSW's readout (whole um), heights interpolated between slices; no height where the "
@@ -70,14 +77,59 @@ def fourier_shift(a: np.ndarray, dx: float, dy: float) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- the reconstruction
-def _vertex(z0, z1, z2, y0, y1, y2):
-    """The x of the extremum of the parabola through three points (elementwise); nan where it is not a maximum."""
-    d = (z0 - z1) * (z0 - z2) * (z1 - z2)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        a = (z2 * (y1 - y0) + z1 * (y0 - y2) + z0 * (y2 - y1)) / d
-        b = (z2 * z2 * (y0 - y1) + z1 * z1 * (y2 - y0) + z0 * z0 * (y1 - y2)) / d
-        v = -b / (2 * a)
-    return np.where(a < 0, v, np.nan)
+def _curvature(L: np.ndarray, z: np.ndarray, best: np.ndarray, half: int) -> tuple[np.ndarray, list]:
+    """Per pixel, the log-parabola's curvature (least squares over best-half..best+half, repeated edge slices
+    left out) and the slices' offsets from best: (a, [(index, offset, weight)...])."""
+    n = len(z)
+    rows = []
+    for d in range(-half, half + 1):
+        k = best + d
+        ok = (k >= 0) & (k < n)
+        kc = np.clip(k, 0, n - 1)
+        rows.append((kc, np.where(ok, z[kc] - z[best], 0.0), ok.astype(np.float64)))
+    s = {p: sum(w * zc ** p for _, zc, w in rows) for p in range(5)}
+    t = {p: sum(w * zc ** p * np.take_along_axis(L, kc[None], 0)[0] for kc, zc, w in rows) for p in range(3)}
+    a_mat = np.stack([np.stack([s[4], s[3], s[2]], -1), np.stack([s[3], s[2], s[1]], -1),
+                      np.stack([s[2], s[1], s[0]], -1)], -2)
+    b_vec = np.stack([t[2], t[1], t[0]], -1)[..., None]
+    with np.errstate(invalid="ignore"):
+        sol = np.linalg.solve(a_mat + 1e-9 * np.eye(3), b_vec)[..., 0]
+    return sol[..., 0], rows
+
+
+def peak_z(fm: np.ndarray, z: np.ndarray, best: np.ndarray, sure: np.ndarray) -> tuple[np.ndarray, dict]:
+    """The Z of best focus per pixel: a log-parabola (a Gaussian focus curve) whose width is the stack's own (the
+    median curvature over the pixels `sure` of their peak) and whose centre is fitted per pixel, by least squares
+    over the slices within about half the curve's width of the peak (1 to 3 on each side)."""
+    eps = 1e-6 * max(float(np.percentile(fm.max(axis=0), 99)), 1e-12)
+    L = np.log(fm.astype(np.float64) + eps)
+    step = float(np.median(np.diff(z)))
+    a1, _ = _curvature(L, z, best, 1)
+    use = sure & (a1 < 0)
+    if use.sum() < 50:                              # too few clear peaks for a width: the slice's own Z
+        return z[best].astype(np.float64), {"how": "slice", "why": "too few clear focus peaks for a curve width"}
+    fwhm = 2 * math.sqrt(math.log(2) / -float(np.median(a1[use])))
+    half = int(min(3, max(1, round(fwhm / (2 * step)))))
+    a_h, rows = _curvature(L, z, best, half) if half > 1 else (a1, _curvature(L, z, best, 1)[1])
+    use = sure & (a_h < 0)
+    a = float(np.median(a_h[use])) if use.sum() >= 50 else float(np.median(a1[sure & (a1 < 0)]))
+    fwhm = 2 * math.sqrt(math.log(2) / -a)
+    # a fixed: L - a zc^2 = beta zc + gamma, least squares per pixel
+    s0 = sum(w for _, _, w in rows)
+    s1 = sum(w * zc for _, zc, w in rows)
+    s2 = sum(w * zc * zc for _, zc, w in rows)
+    r = [np.take_along_axis(L, kc[None], 0)[0] - a * zc * zc for kc, zc, _ in rows]
+    t0 = sum(w * ri for (_, _, w), ri in zip(rows, r))
+    t1 = sum(w * zc * ri for (_, zc, w), ri in zip(rows, r))
+    det = s0 * s2 - s1 * s1
+    with np.errstate(invalid="ignore", divide="ignore"):
+        beta = np.where(det > 0, (s0 * t1 - s1 * t0) / det, 0.0)
+    lo = np.min([np.where(w > 0, zc, np.inf) for _, zc, w in rows], axis=0)
+    hi = np.max([np.where(w > 0, zc, -np.inf) for _, zc, w in rows], axis=0)
+    v = np.clip(np.nan_to_num(-beta / (2 * a)), lo, hi)
+    return z[best] + v, {"how": "log-parabola, the stack's width, centre per pixel", "points_each_side": half,
+                         "focus_fwhm_um": round(fwhm, 1), "step_um": round(step, 2),
+                         "slices_per_fwhm": round(fwhm / step, 2)}
 
 
 def reconstruct(paths: list, z_um: list, window_px: int = 9, min_ratio: float = 1.3, align: bool = True,
@@ -110,19 +162,26 @@ def reconstruct(paths: list, z_um: list, window_px: int = 9, min_ratio: float = 
     fmax = np.take_along_axis(fm, best[None], 0)[0].astype(np.float64)
     mean = fm.mean(axis=0, dtype=np.float64)
     ratio = fmax / np.maximum(mean, 1e-12)
-    lo, hi = np.clip(best - 1, 0, n - 1), np.clip(best + 1, 0, n - 1)
-    eps = 1e-6 * max(float(np.percentile(fmax, 99)), 1e-12)
-    ly = [np.log(np.take_along_axis(fm, k[None], 0)[0].astype(np.float64) + eps) for k in (lo, best, hi)]
-    zv = _vertex(z[lo], z[best], z[hi], *ly)
-    zb = np.where(np.isfinite(zv), np.clip(zv, z[lo], z[hi]), z[best])
     inner = (best > 0) & (best < n - 1)
+    zb, fit = peak_z(fm, z, best, inner & (ratio >= min_ratio))
     textured = fmax > 0.02 * float(np.percentile(fmax, 99))
     margin = int(math.ceil(max([abs(s["dx_px"]) for s in shifts if s["applied"]]
                                + [abs(s["dy_px"]) for s in shifts if s["applied"]] + [0])))
     edge = np.zeros((h, w), dtype=bool)
     if margin:
         edge[:margin], edge[-margin:], edge[:, :margin], edge[:, -margin:] = True, True, True, True
-    ok = (ratio >= min_ratio) & inner & textured & ~edge
+    aif = np.zeros((h, w, 3), dtype=np.uint8)
+    for k, p in enumerate(paths):
+        m = best == k
+        if not m.any():
+            continue
+        img = dsximage.pixels(p)
+        if shifts[k]["applied"]:
+            img = np.dstack([np.clip(fourier_shift(img[..., c].astype(np.float64), shifts[k]["dx_px"],
+                                                   shifts[k]["dy_px"]), 0, 255) for c in range(3)]).astype(np.uint8)
+        aif[m] = img[m]
+    dark = box_mean(analysis.gray(aif), max(0, int(window_px) // 2)) < DARK_GREY
+    ok = (ratio >= min_ratio) & inner & textured & ~edge & ~dark
     height = np.where(ok, zb - z[0], np.nan)
     plane = None
     if tilt and ok.sum() >= 100:
@@ -134,20 +193,11 @@ def reconstruct(paths: list, z_um: list, window_px: int = 9, min_ratio: float = 
         height = height - (coef[0] * gx + coef[1] * gy + coef[2])
         height -= np.nanmin(height)              # flattened: um above its lowest point
         plane = {"um_per_px_x": float(coef[0]), "um_per_px_y": float(coef[1])}
-    aif = np.zeros((h, w, 3), dtype=np.uint8)
-    for k, p in enumerate(paths):
-        m = best == k
-        if not m.any():
-            continue
-        img = dsximage.pixels(p)
-        if shifts[k]["applied"]:
-            img = np.dstack([np.clip(fourier_shift(img[..., c].astype(np.float64), shifts[k]["dx_px"],
-                                                   shifts[k]["dy_px"]), 0, 255) for c in range(3)]).astype(np.uint8)
-        aif[m] = img[m]
     return {"height": height, "aif": aif, "best": best, "ratio": ratio, "ok": ok, "z": z.tolist(),
-            "files": [str(p) for p in paths], "shifts": shifts, "plane": plane,
+            "files": [str(p) for p in paths], "shifts": shifts, "plane": plane, "fit": fit,
             "counts": {"pixels": int(h * w), "with_height": int(ok.sum()), "at_first_or_last": int((~inner).sum()),
                        "unclear": int(((ratio < min_ratio) & inner).sum()), "featureless": int((~textured).sum()),
+                       "dark": int(dark.sum()),
                        "edge": int(edge.sum())},
             "settings": {"window_px": int(window_px), "min_ratio": float(min_ratio), "align": bool(align),
                          "tilt": bool(tilt)}}
@@ -228,7 +278,7 @@ def write_outputs(folder: Path, rec: dict, pixel_um: float | None, meta: dict) -
                   meta.get("tool") or "dsxt")
         out["plot_html"] = str(folder / "plot.html")
     (folder / "stack.json").write_text(json.dumps({
-        "z_um": rec["z"], "files": rec["files"], "shifts": rec["shifts"], "plane": rec["plane"],
+        "z_um": rec["z"], "files": rec["files"], "shifts": rec["shifts"], "plane": rec["plane"], "fit": rec["fit"],
         "counts": rec["counts"], "settings": rec["settings"], "height": st, "pixel_um": pixel_um, "about": ABOUT},
         indent=1), encoding="utf-8")
     return out
@@ -243,6 +293,7 @@ def from_study(study_dir: Path, slices: list[dict], meta: dict, **settings) -> d
     out = write_outputs(Path(study_dir), rec, px, meta)
     applied = [s for s in rec["shifts"] if s["applied"]]
     return {"slices_used": len(use), "settings": rec["settings"], "pixel_um": px, "counts": rec["counts"],
+            "fit": rec["fit"],
             "aligned": {"applied": len(applied), "largest_px": round(max([math.hypot(s["dx_px"], s["dy_px"])
                                                                           for s in applied] or [0.0]), 2)},
             "plane": rec["plane"], **out, "about": ABOUT}
