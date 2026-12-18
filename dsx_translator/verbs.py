@@ -788,10 +788,13 @@ def apply_3d(ctx: Ctx, a: dict) -> tuple[list[str], dict]:
              ("preset", lambda: a.get("preset") and _select(ctx, _aid(ctx, C.PRESET_3D[a["preset"]]))),
              ("base", lambda: a.get("base") and _select_in_list(ctx, C.BASE_3D[a["base"]])),
              ("tab", lambda: a.get("tab") not in (None, "range") and _select(ctx, _aid(ctx, C.TAB_3D[a["tab"]])))]
+    on_range: dict = {}
     for what, fn in steps:
+        if what == "tab":          # the Range tab's values read while it shows: another tab takes them out of the
+            on_range = C.threed_now(ctx.recs)        # tree (S4 at the DSX, 2026-12-18: a put-back read as failed)
         if fn():
             changed.append(what)
-    return changed, found
+    return changed, found, on_range
 
 
 def v_set_3d(ctx, a):
@@ -800,8 +803,9 @@ def v_set_3d(ctx, a):
     and End. Moves nothing. `before`: the set-up as found, every value (for the put-back)."""
     before = C.threed_now(ctx.recs)
     changed: list[str] = []
+    on_range: dict = {}
     if a.get("on", True) or any(a.get(k) is not None for k in ("mode", "range_um", "base", "preset", "tab")):
-        changed, found = apply_3d(ctx, a)
+        changed, found, on_range = apply_3d(ctx, a)
         before = {**found, "on": before["on"]}
     if not a.get("on", True):
         if _select(ctx, _aid(ctx, C.THREED["radio_2d"])):
@@ -809,10 +813,15 @@ def v_set_3d(ctx, a):
     if changed:
         ctx.settle(1.0)                               # Pitch, Steps, Start and End follow the range
     after = C.threed_now(ctx.recs)
-    reached = after["on"] == bool(a.get("on", True)) and all(
-        after.get(k) == a[k] for k in ("mode", "base", "preset") if a.get(k) is not None) and (
-        a.get("range_um") is None or after.get("range_um") == float(f"{float(a['range_um']):g}"))
-    return _result(ctx, before=before, after=after, changed=bool(changed), what_changed=changed, reached=reached)
+    seen = dict(after)
+    from_range_tab = [k for k in ("preset", "range_um", "base") if seen.get(k) is None and on_range.get(k) is not None]
+    for k in from_range_tab:                         # not in the tree on another tab: as read while it showed
+        seen[k] = on_range[k]
+    reached = seen["on"] == bool(a.get("on", True)) and all(
+        seen.get(k) == a[k] for k in ("mode", "base", "preset", "tab") if a.get(k) is not None) and (
+        a.get("range_um") is None or seen.get("range_um") == float(f"{float(a['range_um']):g}"))
+    return _result(ctx, before=before, after=seen, changed=bool(changed), what_changed=changed, reached=reached,
+                   read_on_range_tab=from_range_tab or None)
 
 
 def _wait_3d(ctx: Ctx, folder: Path, before: dict, base: int, timeout: float, stable_s: float) -> tuple[str, str]:

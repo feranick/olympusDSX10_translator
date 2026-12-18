@@ -64,13 +64,17 @@ BLOCKS = {
                                               "the focus up")},
     "stack": {"range_um": ("num", "the Z range to cover, um (the slices fill it in whole steps)"),
               "step_um": ("num", "Z between slices, um, rounded to whole presses of DSX-BSW's fine button (one press: "
-                                 "~121 um at x1.0, ~36 at x2.5, ~6 at x10; default one press)"),
+                                 "~121 um at x1.0, ~36 at x2.5, ~6 at x10). Default two presses, DSX-BSW's own Fine "
+                                 "pitch (71 um at x2.5): slices closer than the depth of field cannot be told apart "
+                                 "(S1 at the DSX: 36 um at x2.5 gave a height for 12% of the image)"),
               "around": ("enum:center,current", "center (default): the range centred on the focus; current: from "
                                                 "the focus up (away from the sample)"),
-              "window_px": ("int", "the sharpness window, pixels (3..41, odd; default 9): larger is smoother, "
+              "window_px": ("int", "the sharpness window, pixels (3..41, odd; default 21): larger is smoother, "
                                    "less detailed"),
               "tilt": ("bool", "remove the best-fit plane from the height map (default false)"),
-              "align": ("bool", "line the slices up on the middle one before comparing them (default true)")},
+              "align": ("bool", "line the slices up on the middle one before comparing them (default true)"),
+              "compare": ("str", "an efi study of the same request, run before this one on the same field: dsxt's "
+                                 "height map compared with DSX-BSW's (differences in um, their spread, a PNG)")},
     "series": {"count": ("int", "images at the spot, 2..100"),
                "interval_s": ("num", "seconds from one image's start to the next (a capture takes ~5-15 s); "
                                      "default 0: one after the other")},
@@ -398,8 +402,11 @@ def stack_slices(st: dict, prof: dict) -> int | None:
     fine = optics.z_step_um(zoom) if _num(zoom) else None
     if not fine or not _num(b.get("range_um")) or b["range_um"] <= 0:
         return None
-    presses = max(1, round(float(b.get("step_um") or fine) / fine))
+    presses = max(1, round(float(b["step_um"]) / fine)) if b.get("step_um") else DEFAULT_PRESSES
     return int(b["range_um"] // (presses * fine)) + 1
+
+
+DEFAULT_PRESSES = 2      # DSX-BSW's own Fine pitch: 241.7 um at x1.0 (round 8), 71.0 at x2.5 (S4): two fine presses
 
 
 def check_stack(st, prof) -> list[str]:
@@ -408,6 +415,8 @@ def check_stack(st, prof) -> list[str]:
     errs = [] if _num(r) and r > 0 else ["stack.range_um: the Z range in um, more than 0"]
     if step is not None and not (_num(step) and step > 0):
         errs.append("stack.step_um: um between slices, more than 0")
+    if "compare" in b and not (isinstance(b["compare"], str) and b["compare"]):
+        errs.append("stack.compare: the name of an efi study of this request")
     w = b.get("window_px")
     if w is not None and not (isinstance(w, int) and 3 <= w <= 41 and w % 2):
         errs.append("stack.window_px: an odd whole number 3..41")

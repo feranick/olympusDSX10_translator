@@ -491,6 +491,14 @@ flyout first, the status bar after. The knob does not count. DSX-BSW cannot save
   `surface` fault (a dome on a tilted plane, each pixel's texture blurred by its distance from focus), `z_stuck`.
   The reconstruction finds that surface to ~2-3 um (median) from slices 35.7 um apart.
 
+**At the DSX (2026-12-18; TESTING round 10).** The Z part works as built: every slice where it should be, Z back
+each time. One press (36 um at x2.5) is under the depth of field: S1 gave a height for 12% of the image. Two presses
+(71 um, which is also DSX-BSW's own Fine pitch at x2.5 and at x1.0: its pitch is two fine presses) gave 98.9% (S1b,
+S4). Against DSX-BSW's map on the same field (S4) the structure agrees; dsxt's is grainier and spans more (98 um
+against 58), with a trough along the dark edge of the relief where the image has no texture. 2026.12.18.2: default
+step two presses and window 21; `compare` measures the two maps' differences, pixel by pixel on the efi's grid.
+Next to look at: the trough at dark edges (a lower confidence there, or no height), and an edge-keeping smoothing.
+
 **Still to do.** A: map pages for `efi`'s own height map, and the comparison of dsxt's heights with DSX-BSW's on the
 same field (TESTING S4 by hand first). The 3D page (labt, when phnt's relief page is made general). The window and
 threshold, and whether OpenCV helps, on real stacks.

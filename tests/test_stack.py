@@ -110,19 +110,22 @@ def test_z_verbs_are_refused_while_a_message_is_open(b):
 # ---------------------------------------------------------------- the format
 def test_format_and_limits():
     p = profile.load()
-    ok = fmt.validate_study("s", {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}}, p)
+    ok = fmt.validate_study("s", {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 360}}, p)
     assert ok["ok"], ok
-    assert fmt.stack_slices({"setup": {"zoom": 2.5}, "stack": {"range_um": 180}}, p) == 6
+    assert fmt.stack_slices({"setup": {"zoom": 2.5}, "stack": {"range_um": 180, "step_um": 36}}, p) == 6
     assert fmt.stack_slices({"setup": {"zoom": 2.5}, "stack": {"range_um": 180, "step_um": 70}}, p) == 3
+    # the default: two presses, DSX-BSW's own Fine pitch (S4: 71.012 um at x2.5, 13 slices over 900 um)
+    assert fmt.stack_slices({"setup": {"zoom": 2.5}, "stack": {"range_um": 900}}, p) == 13
     assert fmt.stack_slices({"stack": {"range_um": 180}}, p) is None      # the zoom shown decides, at the DSX
     for bad, said in (({"range_um": 0}, "range_um"), ({"range_um": 100, "window_px": 8}, "window_px"),
-                      ({"range_um": 50}, "3 or more"), ({"range_um": 4000}, "at most 100")):
+                      ({"range_um": 100}, "3 or more"), ({"range_um": 4000, "step_um": 36}, "at most 100"),
+                      ({"range_um": 300, "compare": 3}, "stack.compare")):
         r = fmt.validate_study("s", {"kind": "stack", "setup": {"zoom": 2.5}, "stack": bad}, p)
         assert not r["ok"] and said in " ".join(r["errors"]), (bad, r)
     p["limits"]["z_travel_um"] = 80
     r = fmt.validate_study("s", {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}}, p)
     assert not r["ok"] and "z_travel_um" in r["errors"][0]
-    assert api.validate({"s": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}}})["images"] == 6
+    assert api.validate({"s": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 360}}})["images"] == 6
 
 
 # ---------------------------------------------------------------- the reconstruction alone
@@ -180,6 +183,18 @@ def test_a_drifting_stack_is_lined_up(tmp_path, monkeypatch):
     assert sh["applied"] and sh["dx_px"] == pytest.approx(3, abs=0.3)
 
 
+def test_the_focused_image_for_the_chat_is_at_most_600_px(tmp_path):
+    """S1 at the DSX (2026-12-18): the full 1200 px all-in-focus PNG was 4.9 MB, too large for get_image."""
+    zs = [50440 + 35.7 * k for k in range(4)]
+    paths, _ = _stack_files(tmp_path, zs, px=1300)
+    rec = focusstack.reconstruct(paths, zs)
+    out = focusstack.write_outputs(tmp_path, rec, 2.0, {})
+    assert max(out["focused_png"]["width"], out["focused_png"]["height"]) <= 600
+    assert out["focused_png"]["path"].endswith("stack_focused_preview.png")
+    from PIL import Image
+    assert Image.open(out["focused_png"]["full"]).size == (1300, 1300)
+
+
 def test_the_map_cells_are_block_means_with_none_for_no_height():
     h = np.arange(16, dtype=float).reshape(4, 4)
     h[0, 0] = h[0, 1] = h[1, 0] = h[1, 1] = np.nan
@@ -189,7 +204,7 @@ def test_the_map_cells_are_block_means_with_none_for_no_height():
 
 
 # ---------------------------------------------------------------- a request
-STUDY = {"s": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}, "images": True}}
+STUDY = {"s": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180, "step_um": 36}, "images": True}}
 
 
 def test_a_stack_request_end_to_end(sim_bridge):
@@ -209,7 +224,8 @@ def test_a_stack_request_end_to_end(sim_bridge):
     assert 60 < rc["height"]["span_um"] < 80                          # the dome and tilt: ~70 um
     assert res["plot_file"] == "s/plot.html"
     f = requests.find(r["request"])
-    for name in ("stack_height.tif", "stack_height.png", "stack_focused.png", "plot.html", "stack.json"):
+    for name in ("stack_height.tif", "stack_height.png", "stack_focused.png", "stack_focused_preview.png",
+                 "plot.html", "stack.json"):
         assert (f / "s" / name).exists(), name
     page = api.get_file(r["request"], res["plot_file"])
     assert page["ok"] and page["kind"] == "html"
@@ -232,6 +248,7 @@ def test_a_stack_is_reconstructed_again_with_other_settings(sim_bridge):
     assert again["ok"], again
     rc = again["stack"]["reconstruction"]
     assert rc["settings"]["window_px"] == 15 and rc["settings"]["tilt"] and rc["plane"]
+    assert s["results"]["s"]["stack"]["reconstruction"]["settings"]["window_px"] == 21      # the default
     stored = requests.result(requests.find(r["request"]), "s")["stack"]["reconstruction"]
     assert stored["settings"]["window_px"] == 15
     assert not api.reconstruct(r["request"], "s", window_px=8)["ok"]
@@ -285,3 +302,46 @@ def test_the_estimate_and_the_instructions():
     assert {"get_file", "reconstruct"} <= set(mcp_server.USER_TOOLS)
     q = goahead.question_text(["s"], {"z": 1, "zoom": 2.5}, None, goahead.what_moves(STUDY, ["s"]))
     assert "focus stack (up to 180 um" in q and "cannot be stopped" not in q
+
+
+def test_the_default_step_is_two_presses(sim_bridge):
+    """S1 at the DSX: one press (36 um at x2.5) is under the depth of field; DSX-BSW's own Fine pitch is two."""
+    sim_bridge.b.fault("surface", {"px": 96})
+    r, s = _run({"s": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 360}}})
+    st = s["results"]["s"]["stack"]
+    assert st["presses_per_slice"] == 2 and st["slices_planned"] == 6
+    zs = st["slices_z_um"]
+    assert all(70 <= b - a <= 73 for a, b in zip(zs, zs[1:]))
+
+
+def test_compare_finds_the_same_map_on_a_finer_grid():
+    """The efi file's grid is ~1.7% finer than the 2D image's (G6): dsxt's map taken onto it, lined up by the
+    images, origins removed."""
+    rng = np.random.default_rng(3)
+    n = 200
+    y, x = np.mgrid[0:n, 0:n].astype(float)
+    surf = 40 * np.exp(-((x - 100) ** 2 + (y - 100) ** 2) / 2 / 35 ** 2) + 0.1 * x
+    img = np.dstack([np.clip(128 + 60 * rng.normal(size=(n, n)), 0, 255).astype(np.uint8)] * 3)
+    scale = 0.983
+    efi_h = focusstack._resample(surf, scale, (n, n)) + 500.0           # its own origin
+    efi_img = np.nan_to_num(focusstack._resample(img[..., 1].astype(float), scale, (n, n)), nan=128)
+    efi_img = np.dstack([efi_img.astype(np.uint8)] * 3)
+    stack_h = surf + 3.0 + rng.normal(0, 1.0, (n, n))
+    stack_h[:5] = np.nan
+    out, diff = focusstack.compare(stack_h, 2.154, img, np.nan_to_num(efi_h, nan=500.0), 2.154 * scale, efi_img)
+    assert out["correlation"] > 0.98 and out["median_abs_diff_um"] < 1.5 and 0.95 < out["slope_dsxt_on_efi"] < 1.05
+    assert abs(out["lined_up_px"]["dx"]) < 0.5 and abs(out["lined_up_px"]["dy"]) < 0.5
+    assert out["span_dsxt_um"] == pytest.approx(out["span_efi_um"], rel=0.1)
+
+
+def test_a_stack_compared_with_an_efi_of_the_same_request(sim_bridge):
+    sim_bridge.b.fault("surface", {"px": 96})
+    r = api.run_studies({"a": {"kind": "efi", "efi": {"range_um": 800}},
+                         "b": {"kind": "stack", "setup": {"zoom": 2.5},
+                               "stack": {"range_um": 360, "compare": "a"}}}, wait_s=2, inline=True)
+    _answer_when_asked(r["request"], "yes")
+    s = api.study_status(r["request"], wait_s=60)
+    assert s["state"] == "finished", s
+    c = s["results"]["b"]["stack"]["compared"]
+    assert c["study"] == "a" and c["ok"] and c["pixels_compared"] > 1000 and c["diff_png"], c
+    assert not api.reconstruct(r["request"], "b", compare="b")["stack"]["compared"]["ok"]   # not an efi

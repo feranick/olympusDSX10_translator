@@ -532,7 +532,7 @@ def _zoom_now(run: Run) -> float | None:
 
 
 def stack_plan(run: Run, s: Study) -> None:
-    """The slices: step_um (default one fine press at this zoom) as whole fine presses, range_um centred on Z
+    """The slices: step_um (default two fine presses, DSX-BSW's own Fine pitch) as whole fine presses, range_um centred on Z
     (around center) or from Z up (around current); 3 slices or more; the whole stack within limits.z_travel_um of
     where Z is. The fine step is the round 9 table's guess until the first press measures it."""
     b = _stack(s)
@@ -544,8 +544,8 @@ def stack_plan(run: Run, s: Study) -> None:
     fine = optics.z_step_um(zoom, obj)
     if not fine:
         raise StepFailed(f"the zoom could not be read ({zoom}): the Z step at it is not known")
-    step = float(b.get("step_um") or fine)
-    presses = max(1, round(step / fine))
+    from .format import DEFAULT_PRESSES
+    presses = max(1, round(float(b["step_um"]) / fine)) if b.get("step_um") else DEFAULT_PRESSES
     n = int(float(b["range_um"]) // (presses * fine)) + 1
     if n < 3:
         raise StepFailed(f"range_um {b['range_um']:g} at {presses} press(es) of ~{fine:g} um gives {n} slice(s): "
@@ -646,6 +646,22 @@ def stack_reconstruct(run: Run, s: Study, **settings) -> None:
     st["reconstruction"] = rec
     if rec.get("plot_html"):
         s.result["plot_file"] = f"{s.name}/plot.html"
+    if b.get("compare"):
+        st["compared"] = compare_to(run.f, s.dir, b["compare"])
+
+
+def compare_to(f: Path, study_dir: Path, other: str) -> dict:
+    """The stack's height map against the efi study `other` of request folder f (stack.compare, dsxt reconstruct
+    --compare)."""
+    from . import focusstack
+    res = requests.result(f, other) or {}
+    files = [x for x in res.get("files") or [] if x.get("height")]
+    if res.get("kind") != "efi" or not files:
+        return {"ok": False, "why": f"{other} is not an efi study of this request with a height map"}
+    try:
+        return {"study": other, **focusstack.compare_with_efi(study_dir, Path(files[0]["file"]), other)}
+    except (OSError, ValueError, KeyError) as ex:
+        return {"ok": False, "study": other, "why": f"the comparison could not run: {ex}"}
 
 
 def _version() -> str:

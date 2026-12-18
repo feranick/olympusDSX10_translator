@@ -422,7 +422,8 @@ class SimBackend:
                 hide.add(i)
             elif (i == self.pane3d or self.pane3d in self.anc[i]) and "pane" not in self.m.built3d:
                 hide.add(i)
-            elif self.tab_range in self.anc[i] and "range" not in self.m.built3d:
+            elif self.tab_range in self.anc[i] and ("range" not in self.m.built3d or self.m.tab3d != "range"):
+                # S4 at the DSX (2026-12-18): another tab shown, the Range tab's contents are not in the tree
                 hide.add(i)
             elif (self.combo3d in self.anc[i] or i == self.popup3d or self.popup3d in self.anc[i]) \
                     and "combo" not in self.m.built3d:

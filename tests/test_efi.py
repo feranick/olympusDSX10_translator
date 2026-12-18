@@ -63,6 +63,22 @@ def test_efi_scans_reads_the_height_map_and_puts_everything_back(sim_bridge):
     assert any(x["what"] == "3D settings" and x["ok"] for x in s["restored"])
 
 
+def test_the_put_back_on_another_tab_reads_the_range_tab_s_values_before_leaving_it(sim_bridge):
+    """S4 at the DSX (2026-12-18): found on the Start/End tab, the put-back set every value but read the Range tab's
+    preset and range as missing (DSX-BSW takes a tab's contents out of the tree while another shows) and called it
+    failed. They are read while the Range tab shows, before the tab is put back."""
+    import json
+    m = sim_bridge.b.m
+    m.tab3d, m.preset3d, m.range3d = "startend", "medium", 2130.0
+    r, s = _run({"h": {"kind": "efi", "efi": {"range_um": 800}}})
+    put = [x for x in s["restored"] if x["what"] == "3D settings"]
+    assert put and put[0]["ok"], s["restored"]
+    assert (m.tab3d, m.preset3d, m.range3d) == ("startend", "medium", 2130.0)
+    lines = [json.loads(x) for x in (requests.find(r["request"]) / "calls.jsonl").read_text().splitlines()]
+    back = [x for x in lines if x["verb"] == "set_3d" and x["args"].get("tab") == "startend"][-1]["answer"]
+    assert back["reached"] and {"preset", "range_um"} <= set(back["read_on_range_tab"])
+
+
 def test_an_image_after_an_efi_is_taken_in_2d(sim_bridge):
     r, s = _run({"h": {"kind": "efi", "efi": {"range_um": 2000}}, "i": {"kind": "image"}})
     assert s["results"]["i"]["reliable"] and s["results"]["h"]["reliable"], s["results"]

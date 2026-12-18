@@ -32,7 +32,7 @@ from PIL import Image
 
 from . import analysis, dsximage
 
-DEFAULTS = {"window_px": 9, "min_ratio": 1.3, "align": True, "tilt": False}
+DEFAULTS = {"window_px": 21, "min_ratio": 1.3, "align": True, "tilt": False}   # 21: S1b and S4 at the DSX, 2026-12-18
 MAP_CELLS = 240            # the interactive page's map: at most this many cells on its longer side (block means)
 ABOUT = ("dsxt's reconstruction from a focus stack (focusstack.py): per pixel the Z of sharpest focus between the "
          "slices; Z from DSX-BSW's readout (whole um), heights interpolated between slices; no height where the "
@@ -198,7 +198,7 @@ def map_cells(height: np.ndarray, pixel_um: float, cells: int = MAP_CELLS) -> tu
 
 def write_outputs(folder: Path, rec: dict, pixel_um: float | None, meta: dict) -> dict:
     """In the study's folder: stack_height.tif (float32 um, nan: no height), stack_height.png, stack_focused.png
-    (the all-in-focus image), plot.html (the interactive map, labt's plotpage) and stack.json (what was done)."""
+    (the all-in-focus image, full size) and stack_focused_preview.png (at most 600 px: get_image), plot.html (the interactive map, labt's plotpage) and stack.json (what was done)."""
     folder = Path(folder)
     import tifffile
     tif = folder / "stack_height.tif"
@@ -207,10 +207,14 @@ def write_outputs(folder: Path, rec: dict, pixel_um: float | None, meta: dict) -
          "about": ABOUT}))
     hp = height_png(rec["height"], folder / "stack_height.png")
     fim = Image.fromarray(rec["aif"])
-    fim.save(folder / "stack_focused.png")
+    fim.save(folder / "stack_focused.png")                 # full size (S1, 2026-12-18: 4.9 MB, too large for a chat)
+    step = max(1, -(-max(fim.size) // 600))
+    small = fim.reduce(step) if step > 1 else fim
+    small.save(folder / "stack_focused_preview.png")
     st = height_stats(rec["height"])
-    out = {"height_tif": str(tif), "height_png": hp, "focused_png": {"path": str(folder / "stack_focused.png"),
-                                                                    "width": fim.width, "height": fim.height},
+    out = {"height_tif": str(tif), "height_png": hp,
+           "focused_png": {"path": str(folder / "stack_focused_preview.png"), "width": small.width,
+                           "height": small.height, "scale": step, "full": str(folder / "stack_focused.png")},
            "height": st}
     try:
         from lab_translator import plotpage
@@ -242,3 +246,92 @@ def from_study(study_dir: Path, slices: list[dict], meta: dict, **settings) -> d
             "aligned": {"applied": len(applied), "largest_px": round(max([math.hypot(s["dx_px"], s["dy_px"])
                                                                           for s in applied] or [0.0]), 2)},
             "plane": rec["plane"], **out, "about": ABOUT}
+
+
+# ---------------------------------------------------------------- against DSX-BSW's own height map (efi)
+def _resample(a: np.ndarray, scale: float, shape: tuple[int, int], dx: float = 0.0, dy: float = 0.0) -> np.ndarray:
+    """a seen on another grid: output pixel (i, j) at a's (i - c) * scale + c' + dy, (j - c) * scale + c' + dx
+    (centres matched), bilinear; nan outside a or where a neighbour is nan."""
+    h, w = shape
+    ah, aw = a.shape
+    yy = (np.arange(h) - (h - 1) / 2) * scale + (ah - 1) / 2 + dy
+    xx = (np.arange(w) - (w - 1) / 2) * scale + (aw - 1) / 2 + dx
+    y, x = np.meshgrid(yy, xx, indexing="ij")
+    y0, x0 = np.floor(y).astype(int), np.floor(x).astype(int)
+    fy, fx = y - y0, x - x0
+    ok = (y0 >= 0) & (x0 >= 0) & (y0 < ah - 1) & (x0 < aw - 1)
+    y0c, x0c = np.clip(y0, 0, ah - 2), np.clip(x0, 0, aw - 2)
+    v = (a[y0c, x0c] * (1 - fy) * (1 - fx) + a[y0c + 1, x0c] * fy * (1 - fx) + a[y0c, x0c + 1] * (1 - fy) * fx
+         + a[y0c + 1, x0c + 1] * fy * fx)
+    return np.where(ok, v, np.nan)
+
+
+def compare(stack_h: np.ndarray, stack_px: float, stack_img: np.ndarray, efi_h: np.ndarray, efi_px: float,
+            efi_img: np.ndarray) -> tuple[dict, np.ndarray]:
+    """dsxt's height map against DSX-BSW's on the same field: dsxt's taken onto the efi file's grid (its own pixel
+    size: a 3D file's is ~1.7% smaller, G6), lined up by the two images (analysis.drift), each map's own origin
+    removed (their medians): the differences' median, spread and the fit of one on the other."""
+    scale = efi_px / stack_px
+    g = analysis.gray(stack_img).astype(np.float64)
+    moved = _resample(g, scale, efi_h.shape)
+    ref = analysis.gray(efi_img).astype(np.float64)
+    fill = np.where(np.isfinite(moved), moved, np.nanmean(moved))
+    d = analysis.drift(ref, fill)
+    dx, dy = (d["dx_px"], d["dy_px"]) if d["match"] >= 0.3 else (0.0, 0.0)
+    s = _resample(stack_h, scale, efi_h.shape, dx * scale, dy * scale)
+    e = efi_h.astype(np.float64)
+    both = np.isfinite(s) & np.isfinite(e)
+    if both.sum() < 100:
+        return {"pixels_compared": int(both.sum()), "why": "too few pixels with a height in both"}, s - e
+    sv, ev = s[both] - np.median(s[both]), e[both] - np.median(e[both])
+    diff = np.full(e.shape, np.nan)
+    diff[both] = sv - ev
+    ad = np.abs(sv - ev)
+    slope, icept = np.polyfit(ev, sv, 1)
+    p1s, p99s = np.percentile(sv, [1, 99])
+    p1e, p99e = np.percentile(ev, [1, 99])
+    return {"pixels_compared": int(both.sum()), "fraction": round(float(both.mean()), 4),
+            "lined_up_px": {"dx": round(dx, 2), "dy": round(dy, 2), "match": d["match"]},
+            "median_abs_diff_um": round(float(np.median(ad)), 2), "p90_abs_diff_um": round(float(np.percentile(ad,
+                                                                                                             90)), 2),
+            "rms_diff_um": round(float(np.sqrt(np.mean((sv - ev) ** 2))), 2),
+            "correlation": round(float(np.corrcoef(sv, ev)[0, 1]), 3),
+            "slope_dsxt_on_efi": round(float(slope), 3),
+            "span_dsxt_um": round(float(p99s - p1s), 2), "span_efi_um": round(float(p99e - p1e), 2),
+            "about": "both maps with their own median removed (their origins differ); dsxt's taken onto the efi "
+                     "file's grid; differences in um, dsxt minus DSX-BSW"}, diff
+
+
+def diff_png(diff: np.ndarray, png: Path, max_px: int = 600) -> dict:
+    """The difference map: grey 0 um, white dsxt higher, black DSX-BSW higher, full scale +-p99 of |diff|; red: not
+    compared."""
+    v = np.abs(diff[np.isfinite(diff)])
+    top = float(np.percentile(v, 99)) if v.size else 1.0
+    g = np.clip(128 + np.nan_to_num(diff) / (top or 1.0) * 127, 0, 255).astype(np.uint8)
+    rgb = np.dstack([g, g, g])
+    rgb[~np.isfinite(diff)] = (200, 40, 40)
+    im = Image.fromarray(rgb)
+    step = max(1, -(-max(im.size) // max_px))
+    if step > 1:
+        im = im.reduce(step)
+    im.save(png)
+    return {"path": str(png), "full_scale_um": round(top, 2)}
+
+
+def compare_with_efi(study_dir: Path, efi_file: Path, name: str = "efi") -> dict:
+    """The stack study's written height map (stack_height.tif, stack_focused.png) against an efi file's: compare's
+    figures and the difference PNG (stack_vs_<name>.png)."""
+    import tifffile
+    study_dir, efi_file = Path(study_dir), Path(efi_file)
+    c = dsximage.conditions(efi_file)
+    per = c.get("height_um_per_count")
+    eh = dsximage.height(efi_file, per) if per else None
+    if eh is None:
+        return {"ok": False, "why": f"{efi_file.name} has no height map (not a 3D file)"}
+    info = json.loads((study_dir / "stack.json").read_text(encoding="utf-8"))
+    sh = tifffile.imread(study_dir / "stack_height.tif").astype(np.float64)
+    simg = np.asarray(Image.open(study_dir / "stack_focused.png").convert("RGB"))
+    out, diff = compare(sh, info["pixel_um"], simg, eh, c["pixel_um"], dsximage.pixels(efi_file))
+    if "median_abs_diff_um" in out:
+        out["diff_png"] = diff_png(diff, study_dir / f"stack_vs_{name}.png")
+    return {"ok": "median_abs_diff_um" in out, "efi_file": str(efi_file), **out}

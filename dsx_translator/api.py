@@ -316,7 +316,7 @@ def _stack_summary(st: dict) -> dict:
     figures and files (the slices' own files are under files)."""
     out = {k: st.get(k) for k in ("slices_planned", "presses_per_slice", "fine_um", "fine_um_guess", "zoom",
                                   "z_found_um", "start_um", "end_um", "travel_um", "to_start", "stopped", "back",
-                                  "about")
+                                  "compared", "about")
            if st.get(k) is not None}
     out["slices_z_um"] = [x.get("z_um") for x in st.get("slices", [])]
     r = st.get("reconstruction")
@@ -457,7 +457,7 @@ def get_file(request: str, path: str) -> dict:
 
 
 def reconstruct(request: str, study: str, window_px: int | None = None, tilt: bool | None = None,
-                align: bool | None = None, min_ratio: float | None = None) -> dict:
+                align: bool | None = None, min_ratio: float | None = None, compare: str | None = None) -> dict:
     """A stack study's reconstruction again, from its saved slices, with other settings (no instrument): its
     height map, all-in-focus image and map page are written again and its result updated."""
     from . import focusstack
@@ -484,6 +484,10 @@ def reconstruct(request: str, study: str, window_px: int | None = None, tilt: bo
     except (ValueError, OSError) as ex:
         return {"ok": False, "errors": [f"the reconstruction could not run: {ex}"]}
     st["reconstruction"] = rec
+    other = compare or (requests.studies(f).get(study, {}).get("stack") or {}).get("compare")
+    if other:
+        from . import steps
+        st["compared"] = steps.compare_to(f, f / study, other)
     res["stack"] = st
     if rec.get("plot_html"):
         res["plot_file"] = f"{study}/plot.html"

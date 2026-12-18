@@ -133,8 +133,20 @@ live on; something with relief and texture in focus (a coin's edge, a printed le
 fine Z button by UI Automation (round 9), never the knob or Z Rising; the mouse is not used. Each slice is a capture
 (~17 s with its reads) and each Z move a read and ~4.5 s a press: 6 slices take ~4-5 min.
 
+**First results (2026-12-18, 2026.12.18.1, a coin at x2.5, 3X objective).** S1 passed for Z (6 slices of 35-36 um,
+each file's Z within 0.6 um of the readout, Z back at -1305, 104 s) but gave a height for 12% of the image only:
+one press (36 um) is under the depth of field at x2.5. S1b (`"range_um": 900, "step_um": 71`, brightness 5000): 13
+slices, a height for 98.9%, the relief inside the coin's edge raised, 79 um span with a 21 px window (`reconstruct`),
+274 s. S3 passed (window 21 from the chat). S4 (an efi, Fine, 900 um, then the same stack with exposure 6 ms):
+DSX-BSW's pitch 71.012 um (two presses), its map's span 58 um against dsxt's 98 um, the same structure; the efi's
+put-back of the 3D settings read as failed (found on the Start/End tab: fixed in 2026.12.18.2); 6 ms cut the
+saturation to 1-3.6% (AUTO exposure had undone a lower brightness in S1b). 2026.12.18.2: the default step is two
+presses, the window 21, and `stack.compare` / `reconstruct(compare=)` measure the two maps' differences: S4 again
+with `"compare": "s4a"` in s4b (below).
+
 | Test | Steps | Expected |
 |---|---|---|
+| S4c (2026.12.18.2) | `{"a": {"kind": "efi", "setup": {"zoom": 2.5}, "efi": {"range_um": 900, "mode": "fine"}}, "b": {"kind": "stack", "setup": {"zoom": 2.5, "exposure_ms": 6}, "stack": {"range_um": 900, "compare": "a"}, "images": true}}` | the efi's `restored` all ok (the 3D settings too); b: 13 slices of two presses; `stack.compared`: the median and p90 difference in um, the correlation, both spans; `stack_vs_a.png` |
 | S1 | `{"s1": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}, "images": true}}` | the go-ahead names "Z buttons for a focus stack (up to 180 um of Z, then back where it was)"; at the PC the flyout and the status bar step together, ~36 um a slice; 6 slices; Z back where it was (`stack.back`); `stack.slices_z_um` rising by 35-36; reliable |
 | S2 | The result of S1 | `stack.reconstruction`: heights (span, percentiles), `counts` (with a height, at the ends, unclear), `aligned`; `get_image(..., height=true)` (red: no height) and `focused=true`; the map page: `get_file(request, "s1/plot.html")` shown as it is in the chat, hover and contours sensible over the relief |
 | S3 | `dsxt reconstruct <request> s1 --window 15 --tilt` (or the chat's `reconstruct`) | no instrument; the outputs written again, `plane` given, the map flatter |

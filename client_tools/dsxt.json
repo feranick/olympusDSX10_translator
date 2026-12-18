@@ -211,7 +211,7 @@
  },
  {
   "name": "reconstruct",
-  "description": "A finished stack study's height map and all-in-focus image computed again from its saved slices, with other\nsettings: window_px (odd 3..41, larger smoother), tilt (true: the best-fit plane removed), align. No instrument;\nits plot page and pictures are written again.",
+  "description": "A finished stack study's height map and all-in-focus image computed again from its saved slices, with other\nsettings: window_px (odd 3..41, larger smoother; default 21), tilt (true: the best-fit plane removed), align;\ncompare: an efi study of the same request on the same field (DSX-BSW's height map against dsxt's: the\ndifferences in um). No instrument; its plot page and pictures are written again.",
   "inputSchema": {
    "properties": {
     "request": {
@@ -257,6 +257,18 @@
      ],
      "default": null,
      "title": "Align"
+    },
+    "compare": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Compare"
     }
    },
    "required": [

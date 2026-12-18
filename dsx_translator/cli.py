@@ -86,7 +86,7 @@ def cmd_cancel(a):
 def cmd_reconstruct(a):
     from . import api
     return _out(api.reconstruct(a.request, a.study, window_px=a.window, tilt=a.tilt, align=a.align,
-                                min_ratio=a.min_ratio))
+                                min_ratio=a.min_ratio, compare=a.compare))
 
 
 def cmd_jobs(a):
@@ -274,12 +274,13 @@ def _bridge_args(p):
 def _reconstruct_args(p):
     p.add_argument("request")
     p.add_argument("study", help="a stack study of the request")
-    p.add_argument("--window", type=int, help="the sharpness window, pixels (odd, 3..41; default as before, 9)")
+    p.add_argument("--window", type=int, help="the sharpness window, pixels (odd, 3..41; default as before, 21)")
     p.add_argument("--tilt", action=argparse.BooleanOptionalAction, default=None,
                    help="remove the best-fit plane (--no-tilt keeps it)")
     p.add_argument("--align", action=argparse.BooleanOptionalAction, default=None,
                    help="line the slices up first (default on)")
     p.add_argument("--min-ratio", type=float, help="how clear a focus must be to give a height (default 1.3)")
+    p.add_argument("--compare", help="an efi study of the same request on the same field: the two height maps compared")
 
 
 def _window_args(p):

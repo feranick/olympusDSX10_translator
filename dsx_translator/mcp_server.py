@@ -193,11 +193,12 @@ def get_file(request: str, path: str) -> dict:
 
 @tool
 def reconstruct(request: str, study: str, window_px: int | None = None, tilt: bool | None = None,
-                align: bool | None = None) -> dict:
+                align: bool | None = None, compare: str | None = None) -> dict:
     """A finished stack study's height map and all-in-focus image computed again from its saved slices, with other
-    settings: window_px (odd 3..41, larger smoother), tilt (true: the best-fit plane removed), align. No instrument;
-    its plot page and pictures are written again."""
-    return api.reconstruct(request, study, window_px=window_px, tilt=tilt, align=align)
+    settings: window_px (odd 3..41, larger smoother; default 21), tilt (true: the best-fit plane removed), align;
+    compare: an efi study of the same request on the same field (DSX-BSW's height map against dsxt's: the
+    differences in um). No instrument; its plot page and pictures are written again."""
+    return api.reconstruct(request, study, window_px=window_px, tilt=tilt, align=align, compare=compare)
 
 
 def main(argv=None) -> None:
