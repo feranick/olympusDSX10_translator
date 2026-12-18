@@ -18,6 +18,10 @@ KINDS = {
     "efi": {"phase": 3, "blocks": ["sample", "setup", "efi", "expect", "images", "order"],
             "what": "DSX-BSW's 3D acquisition at the current spot (moves Z through a range; the operator's "
                     "go-ahead): the all-in-focus image and its height map (heights in um, a PNG of the map)"},
+    "stack": {"phase": 3, "blocks": ["sample", "setup", "stack", "expect", "images", "order"],
+              "what": "dsxt's own 3D at the current spot: images at Z steps by DSX-BSW's focus buttons (moves Z; the "
+                      "operator's go-ahead), Z back where it was after; from them dsxt reconstructs a height map "
+                      "(um) and an all-in-focus image, with an interactive map page (plot_file)"},
     "series": {"phase": 3, "blocks": ["sample", "setup", "series", "expect", "images", "order"],
                "what": "images at one spot over time (nothing moves): how far each drifted from the first, "
                        "and its brightness"},
@@ -58,6 +62,15 @@ BLOCKS = {
             "mode": ("enum:fine,fast", "DSX-BSW's acquisition mode; default fine (a finer pitch, slower)"),
             "around": ("enum:center,current", "center (default): the range centred on the focus; current: from "
                                               "the focus up")},
+    "stack": {"range_um": ("num", "the Z range to cover, um (the slices fill it in whole steps)"),
+              "step_um": ("num", "Z between slices, um, rounded to whole presses of DSX-BSW's fine button (one press: "
+                                 "~121 um at x1.0, ~36 at x2.5, ~6 at x10; default one press)"),
+              "around": ("enum:center,current", "center (default): the range centred on the focus; current: from "
+                                                "the focus up (away from the sample)"),
+              "window_px": ("int", "the sharpness window, pixels (3..41, odd; default 9): larger is smoother, "
+                                   "less detailed"),
+              "tilt": ("bool", "remove the best-fit plane from the height map (default false)"),
+              "align": ("bool", "line the slices up on the middle one before comparing them (default true)")},
     "series": {"count": ("int", "images at the spot, 2..100"),
                "interval_s": ("num", "seconds from one image's start to the next (a capture takes ~5-15 s); "
                                      "default 0: one after the other")},
@@ -79,7 +92,7 @@ BLOCKS = {
                 "points": ("list", "[[fx, fy], ...]: fractions of the image's width and height (0..1, from "
                                    "the top left); distance: 2 or more, area: 3 or more")},
 }
-TOP = {"kind", "sample", "setup", "acquire", "focus", "efi", "series", "move", "panorama", "calibration",
+TOP = {"kind", "sample", "setup", "acquire", "focus", "efi", "stack", "series", "move", "panorama", "calibration",
        "measure", "expect", "images", "order"}
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -374,7 +387,48 @@ def check_efi(st, prof) -> list[str]:
     return errs
 
 
-KIND_CHECKS = {"efi": check_efi, "series": check_series, "calibration": check_calibration,
+def stack_slices(st: dict, prof: dict) -> int | None:
+    """How many slices a stack study takes, when its zoom is known (asked in setup), else None (worked out at the
+    instrument from the zoom shown)."""
+    from . import optics
+    b, setup = _block(st, "stack"), _block(st, "setup")
+    zoom = setup.get("zoom")
+    if zoom is None and isinstance(setup.get("zoom_position"), int):
+        zoom = (optics.zoom_row(prof["zoom"]["table"], setup["zoom_position"]) or {}).get("zoom")
+    fine = optics.z_step_um(zoom) if _num(zoom) else None
+    if not fine or not _num(b.get("range_um")) or b["range_um"] <= 0:
+        return None
+    presses = max(1, round(float(b.get("step_um") or fine) / fine))
+    return int(b["range_um"] // (presses * fine)) + 1
+
+
+def check_stack(st, prof) -> list[str]:
+    b = _block(st, "stack")
+    r, step = b.get("range_um"), b.get("step_um")
+    errs = [] if _num(r) and r > 0 else ["stack.range_um: the Z range in um, more than 0"]
+    if step is not None and not (_num(step) and step > 0):
+        errs.append("stack.step_um: um between slices, more than 0")
+    w = b.get("window_px")
+    if w is not None and not (isinstance(w, int) and 3 <= w <= 41 and w % 2):
+        errs.append("stack.window_px: an odd whole number 3..41")
+    lim = prof["limits"].get("z_travel_um") or 0
+    if not errs and lim:
+        far = r / 2 if b.get("around", "center") == "center" else r
+        if far > lim:
+            errs.append(f"stack: it reaches {far:g} um from the focus (range_um {r:g}, around "
+                        f"{b.get('around', 'center')}): more than limits.z_travel_um ({lim})")
+    if not lim and not config.simulated():
+        errs.append("stack moves Z: profile limits.z_travel_um is 0; a person sets it (dsxt profile set "
+                    "limits.z_travel_um 3000)")
+    n = stack_slices(st, prof) if not errs else None
+    if n is not None and n < 3:
+        errs.append(f"stack: {n} slice(s) at this zoom; 3 or more are needed (a larger range_um or smaller step_um)")
+    if n is not None and n > 100:
+        errs.append(f"stack: {n} slices; at most 100 (a larger step_um or a smaller range_um)")
+    return errs
+
+
+KIND_CHECKS = {"stack": check_stack, "efi": check_efi, "series": check_series, "calibration": check_calibration,
                "measure": check_measure}
 
 

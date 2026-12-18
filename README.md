@@ -20,6 +20,7 @@ and [planning.md](planning.md).
 | 2 | `image` and `focus`: the runner, the go-ahead, STOP, restore, the checker on the `.dsx` | **passed** at the instrument (TESTING C1-C11, 2026-12-08) |
 | 3 | First group, no new controls: `series` (drift and brightness over time), `calibration` (um per pixel from a stage micrometer), `measure` (distances and areas on a finished image, no instrument); dsxt's own image analysis | **built** (.33), on the simulator; at the instrument: TESTING E1-E6 |
 | 3 | `efi`: DSX-BSW's 3D acquisition (round 8): the set-up through the Range tab, the scan with the go-ahead, the height map | **passed** at the instrument (TESTING G1-G6). `move`, `panorama` next (round 8: XY needs real mouse clicks) |
+| 10 | `stack`: dsxt's own 3D from a focus stack: Z by DSX-BSW's buttons (round 9), a capture at each step, Z back; the height map and all-in-focus image reconstructed in numpy, an interactive map page (`get_file`), `reconstruct` | **built** (2026.12.18.1), on the simulator; at the instrument: TESTING round 10 (S1-S6) |
 | - | A facility PC through labt (as ls6t and phnt): the admin's policy and limits per account, sessions paired from users' own chats (labt-client), the admin page, usage | **built** (2026.12.09.18), on the simulator; at the instrument: TESTING L1-L8; [INSTALL.md](INSTALL.md), "A facility PC" |
 
 ## Install
@@ -88,6 +89,15 @@ Phase 3, the first group:
   page besides the image), its slices and pitch checked against what DSX-BSW showed, the heights in um (min, 1st
   and 99th percentile, median, max, span) and a PNG of the height map. 2D is selected again at once; the 3D set-up
   is put back at the end.
+- `{"s": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}, "images": true}}`: dsxt's own 3D at
+  the spot (2026.12.18.1). dsxt presses DSX-BSW's fine Z button (UI Automation, no mouse; ~36 um a press at x2.5,
+  ~121 at x1.0: round 9), reading each step back: Z to the first slice, a capture, then up by whole presses with a
+  capture at each (`step_um`, default one press; `around` center or current), Z back where it was. The go-ahead
+  first; the stack within `limits.z_travel_um`. From the slices dsxt reconstructs (numpy) a height map in um above
+  the lowest slice (nothing where the focus is unclear) and an all-in-focus image: `stack_height.tif`, two PNGs
+  (`get_image` with `height` or `focused`), and an interactive map page (`plot_file`, shown in the chat through
+  `get_file` as it is). `dsxt reconstruct <request> <study> --window 15 --tilt` (or the chat's `reconstruct`)
+  computes it again from the saved slices.
 - `{"m": {"kind": "measure", "measure": {"request": "<id>", "study": "1_overview", "what": "distance", "points":
   [[0.2, 0.5], [0.7, 0.5]]}}}`: distances (each segment and the total) or, with `what` area, the area inside the
   points, in um, on that study's image (`index`, default 0), with the file's pixel size. Points are fractions of the
@@ -130,6 +140,7 @@ capture are the fast part. Autofocus needs live on (its button is greyed with li
 | `goahead.py`, `window.py` | The operator's go-ahead (question and answer files) and the windows at the PC (go-ahead, STOP) |
 | `checks.py` | One function per check, a table per kind; `reliable` and `unreliable_because` |
 | `analysis.py` | dsxt's own image analysis, in numpy: drift between two images (phase cross-correlation, sub-pixel), a grating's period (periodogram), distances and areas |
+| `focusstack.py` | dsxt's reconstruction of a focus stack (numpy): alignment, a focus measure, the height between slices, confidence, the all-in-focus image; its outputs (TIFF, PNGs, labt's map page) |
 | `profile.py` | Defaults from phase 0, `propose` from a discovery, `import` (reviewed), `set` |
 | `format.py`, `plan.py` | The study format (validation and description from one schema), estimates from measured timings |
 | `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line (a command table), the MCP server |

@@ -21,6 +21,13 @@ EXPOSURE = [(0, 0.04), (25, 1.10), (50, 2.00), (75, 3.65), (100, 6.65), (150, 22
             (300, 8660.0)]
 PIXELS_KEPT = 1160
 
+# Z by DSX-BSW's focus buttons (round 9, 2026-12-18, the objective then mounted taken as SXLOB3X): one fine press
+# 121 um at x1.0 and 35.7 um at x2.5, so zoom^-1.33 between them; a coarse press twice a fine one; the speed setting
+# does not change the step. Other zooms and objectives: assumed by the same power and in proportion to 3 / the
+# objective's magnification, until measured; a stack learns the real step from its first press.
+Z_FINE_UM = [(1.0, 121.0), (2.5, 35.7)]
+Z_POWER = math.log(Z_FINE_UM[1][1] / Z_FINE_UM[0][1]) / math.log(Z_FINE_UM[1][0] / Z_FINE_UM[0][0])
+
 
 def zoom_table() -> list[dict]:
     return [{"position": p, "zoom": z, "view_um": v, "pixel_um": round(v / PIXELS_KEPT, 4)} for p, z, v, _ in ZOOM]
@@ -107,3 +114,13 @@ def position_for_ms(table: list[list[float]], ms: float) -> int | None:
 def ms_range(table: list[list[float]]) -> tuple[float, float]:
     ms = [m for _, m in table]
     return min(ms), max(ms)
+
+
+def z_step_um(zoom: float | None, objective_x: float | None = None, size: str = "fine") -> float | None:
+    """One press of DSX-BSW's fine (or coarse) Z button at this zoom, um (Z_FINE_UM; assumed off its two points)."""
+    if not zoom:
+        return None
+    fine = Z_FINE_UM[0][1] * (float(zoom) / Z_FINE_UM[0][0]) ** Z_POWER
+    if objective_x:
+        fine *= 3.0 / float(objective_x)
+    return round(fine * (2 if size == "coarse" else 1), 2)

@@ -311,12 +311,31 @@ def _file_summary(f: dict) -> dict:
     return out
 
 
+def _stack_summary(st: dict) -> dict:
+    """A stack study's record as study_status shows it: the plan, each slice's Z, Z back, the reconstruction's
+    figures and files (the slices' own files are under files)."""
+    out = {k: st.get(k) for k in ("slices_planned", "presses_per_slice", "fine_um", "fine_um_guess", "zoom",
+                                  "z_found_um", "start_um", "end_um", "travel_um", "to_start", "stopped", "back",
+                                  "about")
+           if st.get(k) is not None}
+    out["slices_z_um"] = [x.get("z_um") for x in st.get("slices", [])]
+    r = st.get("reconstruction")
+    if r:
+        out["reconstruction"] = {k: r.get(k) for k in ("height", "counts", "settings", "pixel_um", "aligned",
+                                                        "plane", "height_tif", "about")}
+        out["reconstruction"].update(height_png=(r.get("height_png") or {}).get("path"),
+                                     focused_png=(r.get("focused_png") or {}).get("path"))
+    return out
+
+
 def _summary(res: dict) -> dict:
     keep = ("complete", "reliable", "unreliable_because", "warnings", "skipped", "error", "seconds", "setup",
-            "focus", "files", "after", "series", "calibration", "measure", "source", "efi")
+            "focus", "files", "after", "series", "calibration", "measure", "source", "efi", "stack", "plot_file")
     out = {k: res.get(k) for k in keep if res.get(k) is not None}
     if "files" in out:
         out["files"] = [_file_summary(f) for f in out["files"]]
+    if "stack" in out:
+        out["stack"] = _stack_summary(out["stack"])
     out["checks_failed"] = [c for c in res.get("checks", []) if c.get("pass") is False]
     out["checks_passed"] = sum(1 for c in res.get("checks", []) if c.get("pass") is True)
     return out
@@ -388,17 +407,86 @@ def jobs(n: int = 10) -> dict:
     return {"ok": True, "holder": lock.holder() or None, "requests": rows}
 
 
-def get_image(request: str, study: str, index: int = 0, height: bool = False) -> dict:
-    """The PNG of a study's image (index among its captures), or with height its height map's (efi): its path, for
-    the MCP server to send as an image."""
+def get_image(request: str, study: str, index: int = 0, height: bool = False, focused: bool = False) -> dict:
+    """The PNG of a study's image (index among its captures), or with height its height map's (efi; a stack's
+    reconstruction), or with focused a stack's all-in-focus image: its path, for the MCP server to send as an
+    image."""
     f = requests.find(request)
     res = requests.result(f, study) if f else {}
+    rec = (res.get("stack") or {}).get("reconstruction") or {}
+    if focused or (height and rec):
+        png = (rec.get("focused_png" if focused else "height_png") or {}).get("path")
+        if not png or not Path(png).exists():
+            return {"ok": False, "errors": [f"{request}/{study} has no {'all-in-focus image' if focused else 'height map'}"
+                                            ": only a stack study's reconstruction makes one (dsxt reconstruct)"]}
+        return {"ok": True, "path": png, "file": rec.get("height_tif")}
     files = res.get("files") or []
     if not files or index >= len(files):
         return {"ok": False, "errors": [f"no image {index} in {request}/{study} (images: true makes PNGs)"]}
     png = (files[index].get("height_png" if height else "png") or {}).get("path")
     if not png or not Path(png).exists():
         return {"ok": False, "errors": [f"{request}/{study} has no {'height map ' if height else ''}PNG: "
-                                        + ("only an efi study with images: true has one" if height else
+                                        + ("only an efi or stack study has one" if height else
                                            "ask with images: true")]}
     return {"ok": True, "path": png, "file": files[index]["file"]}
+
+
+def _own_request(request: str) -> tuple[Path | None, dict | None]:
+    """The request's folder, or the refusal: not found, or on a facility PC another account's."""
+    f = requests.find(request)
+    if not f:
+        return None, {"ok": False, "errors": [f"request {request!r} not found (jobs lists them)"]}
+    if config.facility_active():
+        from lab_translator.facility import current_user
+        owner = requests.request(f).get("user")
+        if owner and str(owner).lower() != str(current_user() or "").lower():
+            return None, {"ok": False, "errors": [f"request {request} is another account's: only your own "
+                                                  "requests' files"]}
+    return f, None
+
+
+def get_file(request: str, path: str) -> dict:
+    """A file of a request's results, whole, as text: a plot page (.html, the plot_file a result names), a .csv or
+    a .json, at most labt's OUTPUT_MAX_BYTES; only from that request's own folder, and on a facility PC only this
+    account's own request (labt 2026.12.17.3's read_output)."""
+    f, refused = _own_request(request)
+    if refused:
+        return refused
+    from lab_translator import requests as _R
+    return _R.read_output(f, path)
+
+
+def reconstruct(request: str, study: str, window_px: int | None = None, tilt: bool | None = None,
+                align: bool | None = None, min_ratio: float | None = None) -> dict:
+    """A stack study's reconstruction again, from its saved slices, with other settings (no instrument): its
+    height map, all-in-focus image and map page are written again and its result updated."""
+    from . import focusstack
+    f, refused = _own_request(request)
+    if refused:
+        return refused
+    if requests.state(f).get("state") not in requests.FINISHED:
+        return {"ok": False, "errors": [f"request {request} is still running: reconstruct once it has finished"]}
+    res = requests.result(f, study)
+    st = res.get("stack") or {}
+    if res.get("kind", requests.studies(f).get(study, {}).get("kind")) != "stack" or not st.get("slices"):
+        return {"ok": False, "errors": [f"{request}/{study} is not a stack study with slices"]}
+    if window_px is not None and not (isinstance(window_px, int) and 3 <= window_px <= 41 and window_px % 2):
+        return {"ok": False, "errors": ["window_px: an odd whole number 3..41"]}
+    old = st.get("reconstruction") or {}
+    opts = {**focusstack.DEFAULTS, **(old.get("settings") or {})}
+    opts.update({k: v for k, v in {"window_px": window_px, "tilt": tilt, "align": align,
+                                   "min_ratio": min_ratio}.items() if v is not None})
+    meta = {"title": f"{study}: height from a focus stack", "instrument": "the DSX (DSX10-UZH)",
+            "request": f.name, "study": study, "slices": len(st["slices"]), "zoom": st.get("zoom"),
+            "recomputed": time.strftime("%Y-%m-%d %H:%M:%S"), "tool": f"dsxt {__version__}"}
+    try:
+        rec = focusstack.from_study(f / study, st["slices"], meta, **opts)
+    except (ValueError, OSError) as ex:
+        return {"ok": False, "errors": [f"the reconstruction could not run: {ex}"]}
+    st["reconstruction"] = rec
+    res["stack"] = st
+    if rec.get("plot_html"):
+        res["plot_file"] = f"{study}/plot.html"
+    requests.write_result(f, study, res)
+    return {"ok": True, "request": f.name[4:], "study": study, "stack": _stack_summary(st),
+            "plot_file": res.get("plot_file")}

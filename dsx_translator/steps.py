@@ -520,6 +520,139 @@ def state_after(run: Run, s: Study) -> None:
     s.result["line_after"] = res.get("line")
 
 
+# ================================================================ stack: dsxt's own focus stack (planning 11, B and C)
+def _stack(s: Study) -> dict:
+    return s.spec["stack"]
+
+
+def _zoom_now(run: Run) -> float | None:
+    pos = run.expect.get("zoom_position")
+    row = optics.zoom_row(run.prof["zoom"]["table"], int(pos)) if pos is not None else None
+    return (row or {}).get("zoom") or run.found.get("zoom")
+
+
+def stack_plan(run: Run, s: Study) -> None:
+    """The slices: step_um (default one fine press at this zoom) as whole fine presses, range_um centred on Z
+    (around center) or from Z up (around current); 3 slices or more; the whole stack within limits.z_travel_um of
+    where Z is. The fine step is the round 9 table's guess until the first press measures it."""
+    b = _stack(s)
+    z = run.expect.get("z", run.found.get("z"))
+    if z is None:
+        raise StepFailed("Z could not be read from DSX-BSW's status bar: the stack needs it")
+    zoom = _zoom_now(run)
+    obj = optics.magnification(run.prof, getattr(run, "objective", None))
+    fine = optics.z_step_um(zoom, obj)
+    if not fine:
+        raise StepFailed(f"the zoom could not be read ({zoom}): the Z step at it is not known")
+    step = float(b.get("step_um") or fine)
+    presses = max(1, round(step / fine))
+    n = int(float(b["range_um"]) // (presses * fine)) + 1
+    if n < 3:
+        raise StepFailed(f"range_um {b['range_um']:g} at {presses} press(es) of ~{fine:g} um gives {n} slice(s): "
+                         "the stack needs 3 or more (a larger range_um or a smaller step_um)")
+    span = (n - 1) * presses * fine
+    start = z - span / 2 if b.get("around", "center") == "center" else z
+    lim = run.prof["limits"].get("z_travel_um") or 0
+    travel = max(abs(start - z), abs(start + span - z))
+    s.result["stack"] = {"z_found_um": z, "zoom": zoom, "objective_x": obj, "fine_um_guess": fine,
+                         "presses_per_slice": presses, "slices_planned": n, "start_um": round(start, 1),
+                         "end_um": round(start + span, 1), "travel_um": round(travel, 1), "limit_um": lim,
+                         "about": {"z": "DSX-BSW's readout, um, whole numbers; far from the sample raises it",
+                                   "fine_um_guess": "round 9's table (121 um at x1.0, 35.7 at x2.5); the stack "
+                                                    "measures the real step at its first press"}}
+    s.result["expected_captures"] = n
+    if lim and travel > lim + 0.5:
+        raise StepFailed(f"the stack would take Z {travel:.0f} um from where it is: more than limits.z_travel_um "
+                         f"({lim})")
+
+
+def _z_back(run: Run, s: Study, st: dict) -> None:
+    """Z back where it was found, at once (the undo stays for a stop before this)."""
+    res = run.call("z_to", {"to_um": st["z_found_um"], "fine_um": st.get("fine_um") or st["fine_um_guess"],
+                            "center_um": st["z_found_um"], "max_um": st["limit_um"] or None})
+    st["back"] = {k: res.get(k) for k in ("z_before", "z_after", "presses", "stopped", "off_um")}
+    if res.get("reached"):
+        run.undo = [u for u in run.undo if u[2] != "Z position"]
+    if res.get("z_after") is not None:
+        run.expect["z"] = res["z_after"]
+
+
+def stack_captures(run: Run, s: Study) -> None:
+    """Z to the stack's first slice by DSX-BSW's buttons, an image there, then up by whole fine presses, an image at
+    each; every slice's Z read back; Z back where it was at the end (and by the undo if anything stops it)."""
+    if run.go_ahead is None or run.go_ahead.get("answer") != "yes":
+        raise StepFailed("the stack moves Z and needs the operator's go-ahead, which was not given")
+    st = s.result["stack"]
+    z0, lim = st["z_found_um"], st["limit_um"] or None
+    guard = {"center_um": z0, "max_um": lim}
+    if not any(u[2] == "Z position" for u in run.undo):
+        run.undo.append(("z_to", {"to_um": z0, "fine_um": st["fine_um_guess"], **guard}, "Z position"))
+    live_on_first(run)
+    st["slices"] = []
+    try:
+        res = run.call("z_to", {"to_um": st["start_um"], "fine_um": st["fine_um_guess"], **guard})
+        st["to_start"] = {k: res.get(k) for k in ("z_before", "z_after", "presses", "stopped", "off_um", "fine_um")}
+        if not res.get("reached"):
+            raise StepFailed(f"Z did not reach the stack's start ({st['start_um']} um): {res.get('stopped')}, at "
+                             f"{res.get('z_after')} um")
+        fine = res.get("fine_um") or st["fine_um_guess"]
+        presses = max(1, round(st["presses_per_slice"] * st["fine_um_guess"] / fine))
+        st.update(fine_um=fine, presses_per_slice=presses)
+        z = res.get("z_after")
+        for k in range(st["slices_planned"]):
+            run.check_stop()
+            if k:
+                res = run.call("z_step", {"size": "fine", "direction": "far", "count": presses, "guess_um": fine,
+                                          **guard})
+                z = res.get("z_after")
+                if res.get("step_um"):
+                    fine = st["fine_um"] = res["step_um"]
+                if res.get("stopped"):
+                    st["stopped"] = {"at_slice": k, "why": res["stopped"], "z_um": z}
+                    break
+            cap = capture_one(run, s, z_um=z, slice=k)
+            st["slices"].append({"slice": k, "z_um": z, "file": cap.get("file")})
+        zs = [x["z_um"] for x in st["slices"] if x["z_um"] is not None]
+        if len(zs) >= 2 and zs[-1] != zs[0]:        # the fine step as measured over the whole stack (whole-um readout)
+            st["fine_um"] = round((zs[-1] - zs[0]) / ((len(zs) - 1) * presses), 2)
+    finally:
+        _z_back(run, s, st)
+    s.result["expected_captures"] = len(st["slices"])
+    if st.get("stopped") and st["stopped"]["why"] != "limit":
+        raise StepFailed(f"Z did not move at slice {st['stopped']['at_slice']} ({st['stopped']['why']}): the stack "
+                         f"has {len(st['slices'])} slices")
+
+
+def stack_reconstruct(run: Run, s: Study, **settings) -> None:
+    """dsxt's height map and all-in-focus image from the slices (focusstack.py), with the file's own Z beside the
+    readout's for each slice."""
+    from . import focusstack
+    st = s.result.get("stack") or {}
+    files = {f["file"]: f for f in s.result.get("files", [])}
+    for sl in st.get("slices", []):
+        c = (files.get(sl.get("file")) or {}).get("conditions") or {}
+        sl["z_file_um"] = c.get("Zposition")
+    if len(st.get("slices", [])) < 3:
+        raise StepFailed(f"{len(st.get('slices', []))} slices: a reconstruction needs 3 or more")
+    run.check_stop()
+    b = _stack(s)
+    opts = {k: b.get(k) for k in focusstack.DEFAULTS}
+    opts.update({k: v for k, v in settings.items() if v is not None})
+    meta = {"title": f"{s.name}: height from a focus stack", "instrument": "the DSX (DSX10-UZH)",
+            "request": run.f.name, "study": s.name, "slices": len(st["slices"]),
+            "step_um": st.get("fine_um") and round(st["fine_um"] * st["presses_per_slice"], 2),
+            "zoom": st.get("zoom"), "written": time.strftime("%Y-%m-%d %H:%M:%S"), "tool": f"dsxt {_version()}"}
+    rec = focusstack.from_study(s.dir, st["slices"], meta, **opts)
+    st["reconstruction"] = rec
+    if rec.get("plot_html"):
+        s.result["plot_file"] = f"{s.name}/plot.html"
+
+
+def _version() -> str:
+    from . import __version__
+    return __version__
+
+
 # ================================================================ restore
 def restore(run: Run) -> None:
     """Every change undone, newest first; each attempt recorded, none stops the others. DSX-BSW's window is

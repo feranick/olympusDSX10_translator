@@ -17,6 +17,9 @@ TIMES = {
     "png": (1.0, "assumed: the PNG preview from the .dsx"),
     "setup_3d": (20.0, "assumed: 3D selected, mode, Range tab, Manual, base, range (one read each)"),
     "scan_step": (3.0, "assumed: one Z step of DSX-BSW's 3D scan"),
+    "z_press": (4.5, "measured: one press of DSX-BSW's Z button settled, 3-4.8 s (round 9)"),
+    "z_call": (8.0, "assumed: the read before a Z move (a light read, C2)"),
+    "reconstruct": (10.0, "assumed: dsxt's reconstruction of a stack (numpy; ~0.4 s per 256 px slice set here)"),
     "analysis": (0.5, "assumed: dsxt's own computing per image (numpy: drift 0.03 s, period 0.02 s, the file read)"),
     "go_ahead": (0.0, "the operator's time is not part of the estimate"),
     "restore": (10.0, "measured: one read per setting put back (C2)"),
@@ -59,6 +62,18 @@ def _efi(st: dict, parts: list) -> list:
                     ("restore", TIMES["restore"][0] + TIMES["setup_3d"][0])]
 
 
+def _stack(st: dict, parts: list) -> list:
+    """Each slice: a Z move (a read and its presses) and a capture; Z to the start and back; estimated at 15 slices
+    of one press when the zoom is not asked."""
+    from . import format as F, profile
+    n = F.stack_slices(st, profile.load()) or 15
+    move = TIMES["z_call"][0] + TIMES["z_press"][0]
+    return parts + [("autosave", TIMES["autosave"][0]),
+                    ("to start and back", 2 * (TIMES["z_call"][0] + (n - 1) / 2 * TIMES["z_press"][0])),
+                    (f"z_step x{n - 1}", (n - 1) * move), (f"snap x{n}", n * TIMES["snap"][0]),
+                    ("reconstruct", TIMES["reconstruct"][0]), ("restore", TIMES["restore"][0])]
+
+
 def images(st: dict) -> int:
     """How many images a study takes (limits.images_max is per request)."""
     kind = st.get("kind")
@@ -71,10 +86,13 @@ def images(st: dict) -> int:
     if kind == "calibration":
         zp = _block(st, "calibration").get("zoom_positions")
         return len(zp) if isinstance(zp, list) and zp else 1
+    if kind == "stack":
+        from . import format as F, profile
+        return F.stack_slices(st, profile.load()) or 15
     return 1 if kind == "efi" else 0
 
 
-KIND_PARTS = {"efi": _efi, "series": _series, "calibration": _calibration, "measure": _measure}
+KIND_PARTS = {"stack": _stack, "efi": _efi, "series": _series, "calibration": _calibration, "measure": _measure}
 
 
 def estimate(st: dict) -> dict:

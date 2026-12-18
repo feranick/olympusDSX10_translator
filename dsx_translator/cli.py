@@ -83,6 +83,12 @@ def cmd_cancel(a):
     return _out(api.cancel(a.request, by="dsxt cancel"))
 
 
+def cmd_reconstruct(a):
+    from . import api
+    return _out(api.reconstruct(a.request, a.study, window_px=a.window, tilt=a.tilt, align=a.align,
+                                min_ratio=a.min_ratio))
+
+
 def cmd_jobs(a):
     from . import api
     return _out(api.jobs())
@@ -265,6 +271,17 @@ def _bridge_args(p):
     p.add_argument("--folder", help="the bridge's folder (default DSXT_BRIDGE_DIR)")
 
 
+def _reconstruct_args(p):
+    p.add_argument("request")
+    p.add_argument("study", help="a stack study of the request")
+    p.add_argument("--window", type=int, help="the sharpness window, pixels (odd, 3..41; default as before, 9)")
+    p.add_argument("--tilt", action=argparse.BooleanOptionalAction, default=None,
+                   help="remove the best-fit plane (--no-tilt keeps it)")
+    p.add_argument("--align", action=argparse.BooleanOptionalAction, default=None,
+                   help="line the slices up first (default on)")
+    p.add_argument("--min-ratio", type=float, help="how clear a focus must be to give a height (default 1.3)")
+
+
 def _window_args(p):
     p.add_argument("kind", choices=["ask", "stop"])
     p.add_argument("folder")
@@ -274,6 +291,7 @@ COMMANDS = {
     "status": (None, cmd_status), "format": (None, cmd_format), "validate": (_file, cmd_validate),
     "run": (_run_args, cmd_run), "study-status": (lambda p: _request(p, wait=True), cmd_study_status),
     "confirm": (_confirm_args, cmd_confirm), "cancel": (_request, cmd_cancel), "jobs": (None, cmd_jobs),
+    "reconstruct": (_reconstruct_args, cmd_reconstruct),
     "instrument": (_instrument_args, cmd_instrument), "profile": (_profile_args, cmd_profile),
     "bridge": (_bridge_args, cmd_bridge), "run-request": (lambda p: p.add_argument("folder"), cmd_run_request),
     "window": (_window_args, cmd_window), "session": (_session_args, cmd_session),
@@ -283,7 +301,8 @@ COMMANDS = {
 
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="dsxt", description="dsxt: studies (JSON) -> an Olympus DSX1000 through "
-                                                          "DSX-BSW. Phase 3: images, focus, 3D, series, calibration, measure.")
+                                                          "DSX-BSW. Phase 3: images, focus, 3D, focus stacks, series, calibration, "
+                                                          "measure.")
     ap.add_argument("--version", action="version", version=__version__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, (args, _) in COMMANDS.items():

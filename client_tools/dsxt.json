@@ -152,7 +152,7 @@
  },
  {
   "name": "get_image",
-  "description": "A study's image (its PNG preview; index among the study's captures) to look at; height: true for an efi\nstudy's height map instead (bright is high). The study must have asked images: true.",
+  "description": "A study's image (its PNG preview; index among the study's captures) to look at; height: true for an efi or\nstack study's height map instead (bright is high; red: no height found); focused: true for a stack study's\nall-in-focus image. A capture's PNG needs images: true in the study.",
   "inputSchema": {
    "properties": {
     "request": {
@@ -172,6 +172,11 @@
      "default": false,
      "title": "Height",
      "type": "boolean"
+    },
+    "focused": {
+     "default": false,
+     "title": "Focused",
+     "type": "boolean"
     }
    },
    "required": [
@@ -179,6 +184,86 @@
     "study"
    ],
    "title": "get_imageArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "get_file",
+  "description": "A file of a request's results, whole, as text: the interactive plot page a result names as plot_file (show it\nexactly as returned), or a .csv / .json of the request. Only that request's own files; on a shared PC, only your\nown requests'.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "title": "Request",
+     "type": "string"
+    },
+    "path": {
+     "title": "Path",
+     "type": "string"
+    }
+   },
+   "required": [
+    "request",
+    "path"
+   ],
+   "title": "get_fileArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "reconstruct",
+  "description": "A finished stack study's height map and all-in-focus image computed again from its saved slices, with other\nsettings: window_px (odd 3..41, larger smoother), tilt (true: the best-fit plane removed), align. No instrument;\nits plot page and pictures are written again.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "title": "Request",
+     "type": "string"
+    },
+    "study": {
+     "title": "Study",
+     "type": "string"
+    },
+    "window_px": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Window Px"
+    },
+    "tilt": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Tilt"
+    },
+    "align": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Align"
+    }
+   },
+   "required": [
+    "request",
+    "study"
+   ],
+   "title": "reconstructArguments",
    "type": "object"
   }
  }

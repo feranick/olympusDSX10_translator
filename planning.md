@@ -125,7 +125,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 | 4-7 | facility, sessions and clients, installers and CI, user-mode acceptance (as the white paper) | as the white paper. The installer and its CI came early (.34, phnt's adapted: per machine, no facility yet); TESTING F1-F6 |
 | 8 | **Onto labt's bridge** (section 9, planned 2026-12-13; **built 2026.12.13.2**, on the simulator, 197 tests): dsxt's own `bridge.py` and `bridge_client.py` replaced by `lab_translator.bridge`, dsxt's verbs kept | at the DSX: TESTING R1-R8 | phase 2's tests at the DSX (TESTING C1-C11) pass again on it, with the bridge rows (B) |
 | 9 | **1-D results as plot pages** (section 10, planned 2026-12-17): the profiles and curves dsxt computes (a grating's profile and periodogram, a height profile across an `efi` map, a series' drift) as labt's interactive plot pages, `get_file` for the chat; the view window if a live 1-D view is wanted | the pages parse and are offered and shown unchanged in a new chat; at the DSX, a calibration and an `efi` profile |
-| 10 | **3D from a focus stack** (section 11, planned 2026-12-17): round 9 (Z) with the open tests at the DSX; then pages for `efi` (A), dsxt's own stack (B), the reconstruction (C) | round 9: Z driven and measured, or the slices saved by DSX-BSW; then the reconstruction against DSX-BSW's own height map on the same field |
+| 10 | **3D from a focus stack** (section 11, planned 2026-12-17): round 9 (Z) with the open tests at the DSX (**done 2026-12-18**); then pages for `efi` (A), dsxt's own stack (B), the reconstruction (C) (**B and C built 2026.12.18.1**, on the simulator; A's map page only for stacks so far) | round 9: Z driven and measured, or the slices saved by DSX-BSW; then the reconstruction against DSX-BSW's own height map on the same field |
 
 ## 6. Open items
 
@@ -133,7 +133,7 @@ selected; the window drawn. A failed check gives `reliable: false` with what to 
 |---|---|---|
 | P1.1 | ~~Reading with Remote Desktop minimized, disconnected, the screen locked~~: **works** (B9). Still: the bridge at logon; pressing and setting while disconnected (phase 2); screen captures are black then | TESTING B9; phase 2 |
 | P1.2 | ~~`set_method` by `SelectionItemPattern.Select`~~: **works** (round 7: BF, DF, MIX, OBQ, BF each in ~1 s). Each method shows its own light controls, by suffix: BF `UprightHighMagBFCoaxial`, MIX `...MIXCoaxial`, OBQ `...PBFCoaxial`, DF `UprightHighMagDF` (exposure only; DF's light is `grpbIlluminationUprightHighMagDF`, a segment ring, no brightness slider) | done |
-| P1.3 | Z toward the sample: step sizes, the limit (`ZLowerLimitPosition` -25250 µm), what 50500 µm is. Round 6: `btnFarSampleRoughMove` (Invoke) did nothing at 50500 (the top, it seems); the fine buttons were off screen | **round 9** (2026.12.17.2: `probe_dsx.py zcontrols`, `zstep`, `watch --round 9`; TESTING Z1-Z7): the gate of section 11 |
+| P1.3 | Z toward the sample: step sizes, the limit (`ZLowerLimitPosition` -25250 µm), what 50500 µm is. Round 6: `btnFarSampleRoughMove` (Invoke) did nothing at 50500 (the top, it seems); the fine buttons were off screen | **closed by round 9** (2026-12-18, TESTING): fine 35.7 um a press at x2.5 and 121 at x1.0, coarse twice that, far raises the readout, Invoke works on the hidden fine buttons, 3-4.8 s a step; the Z limit -25250 is DSX-BSW's registered one. dsxt drives Z with them (verbs `z_step`, `z_to`, 2026.12.18.1) |
 | P1.4 | XY moves: the jog buttons (`cmdUp` ...), the distance box, the map | probe, with the operator |
 | P1.5 | Stopping. A 2D capture with Auto save writes its file 3.5 s after the press and its Cancel never showed (round 7): nothing to stop. Autofocus has no Stop on screen (round 7: only the exposure slider's buttons and the end dialog appeared); it lasts ~7 s. STOP therefore acts between steps, never inside one (said in the go-ahead) | done |
 | P1.6 | ~~The Auto save file name~~: **holds with focus in, SetValue, focus out** (round 7); **the folder too** (C1 with .18: set alone, it went back). "Do not transfer images" (`lblIsTransferToOLS`) and "Do not display analysis software on the front" (`lblIsMakeOLSTop`) toggle and hold. "Enable the Save as Dialog box" is **greyed while Auto save is on** (round 7: toggling it then failed, UIA_E_ELEMENTNOTENABLED); with Auto save on the capture wrote its file with no dialog. dsxt turns it off before Auto save when it can, and checks after every capture that no new window appeared | done; TESTING C3 confirms no dialog |
@@ -456,3 +456,41 @@ printed letter; DSX-BSW's `efi` of the same field to compare; a step-height stan
 
 **Open.** What agreement with DSX-BSW's height map counts as success, and the time a stack may take (about 30
 slices at a few seconds each, then the processing): to set after round 9.
+
+**Round 9's answers (2026-12-18; TESTING).** Z steps by a known amount from dsxt: UI Automation Invoke on the fine
+and coarse buttons (the fine pair works though off screen), no mouse. Fine 35.7 um a press at x2.5, 121 at x1.0
+(zoom^-1.33), coarse twice fine; the speed changes the speed only; far raises the readout; 3-4.8 s a step, the
+flyout first, the status bar after. The knob does not count. DSX-BSW cannot save its scan's slices. So B as planned.
+
+**Built (2026.12.18.1, on the simulator; TESTING round 10 at the DSX).**
+- **Z:** bridge verbs `z_step` (a button `count` times, each step settled: the status bar's Z unchanged and the
+  flyout's the same; the status bar alone when the flyout never follows; `no_move`, `timeout`) and `z_to` (coarse
+  while more than 1.5 coarse steps away, then fine, within half a fine step); both stop at the travel guard the runner
+  passes (`center_um`, `max_um` = limits.z_travel_um around Z as found). `optics.z_step_um(zoom, objective, size)`:
+  round 9's table; other objectives assumed in proportion to 3 / magnification until measured.
+- **B, the kind `stack`:** `{"stack": {"range_um", "step_um"?, "around": "center" | "current", "window_px"?,
+  "tilt"?, "align"?}}` (`around` as `efi`'s; no `slices` key: the step decides). Steps: 2D selected, the set-up,
+  Auto save into the study's folder, the plan (step_um as whole fine presses, 3-100 slices, the travel within the
+  limit), Z to the first slice (`z_to`), a capture there, then up by whole presses (`z_step`) with a capture at
+  each, every slice's Z read back and the file's own Z beside it; Z back where it was at once (an undo `z_to` also,
+  for a STOP or a failure before that). The fine step is measured at the first presses and over the whole stack
+  (`fine_um`). The go-ahead names the stack and its range.
+- **C, `focusstack.py` (numpy):** slices aligned on the middle one (`analysis.drift`; applied only with a good match
+  and 0.25-40 px), the sum-modified Laplacian over `window_px`, the peak slice refined by a parabola through the log
+  of the measure, no height where the peak is under 1.3 times the pixel's mean, at the first or last slice, or with
+  no texture; heights in um above the stack's lowest slice (or above the flattened map's lowest point with `tilt`);
+  the all-in-focus image from each pixel's sharpest slice. A scale with Z is not corrected (round 9 did not measure
+  one): to look at on the first real stacks.
+- **Outputs:** `stack_height.tif` (float32 um, nan: none), `stack_height.png` (grey, red: none), `stack_focused.png`,
+  `plot.html` (labt 2026.12.17.8's map page, at most 240 cells a side, `plot_file` in the result), `stack.json`.
+  `get_image(height | focused)`, `get_file` (labt's `read_output`, this account's requests only), `reconstruct` (MCP
+  and `dsxt reconstruct`: again from the saved slices with other settings). Checks: `stack.slices`,
+  `stack.within_travel`, `stack.z_rises`, `stack.file_z`, `stack.complete`, `stack.z_back`, `stack.height_map`,
+  `stack.coverage`, `stack.outside`.
+- **Simulator:** the four buttons (the flyout to the target at once, the status bar there in two looks), the
+  `surface` fault (a dome on a tilted plane, each pixel's texture blurred by its distance from focus), `z_stuck`.
+  The reconstruction finds that surface to ~2-3 um (median) from slices 35.7 um apart.
+
+**Still to do.** A: map pages for `efi`'s own height map, and the comparison of dsxt's heights with DSX-BSW's on the
+same field (TESTING S4 by hand first). The 3D page (labt, when phnt's relief page is made general). The window and
+threshold, and whether OpenCV helps, on real stacks.

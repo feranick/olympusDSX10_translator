@@ -1,0 +1,244 @@
+"""focusstack.py: a height map and an all-in-focus image from a stack of images taken at known Z (the `stack` kind).
+
+dsxt's own 3D from a focus stack (planning.md section 11), done without the instrument from the saved .dsx files,
+so `dsxt reconstruct` computes it again with other settings. numpy only (planning 11: OpenCV only if real stacks
+ask for it).
+
+1. Each image's green channel (analysis.gray); optionally aligned to the middle slice (analysis.drift: a shift found
+   with a good match is undone by a Fourier shift; none is applied otherwise).
+2. A focus measure per pixel and slice: the sum-modified Laplacian over a square window (window_px) - how sharp the
+   neighbourhood is.
+3. Per pixel, the slice where it is largest; the Z of best focus between slices from a parabola through the log of
+   the measure at that slice and its two neighbours (the Z of the slices as DSX-BSW's readout gave them).
+4. Confidence: the peak against the pixel's mean measure over the stack (`ratio`). No height where the ratio is under
+   min_ratio, where the peak is the first or last slice (the surface may lie outside the stack), or where there is
+   no texture at all.
+5. Height in um above the stack's lowest slice (far raises the readout: round 9, so a higher point focuses at a
+   higher readout); optionally the best-fit plane removed (tilt: then um above the flattened map's lowest point).
+6. The all-in-focus image: each pixel from its sharpest slice.
+
+What it is not: a calibrated measurement. Z comes from DSX-BSW's readout (whole um); heights between slices are
+interpolated; featureless, sloped beyond the depth of field, or shiny areas give no height. The outputs say so.
+"""
+from __future__ import annotations
+
+import json
+import math
+import warnings
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from . import analysis, dsximage
+
+DEFAULTS = {"window_px": 9, "min_ratio": 1.3, "align": True, "tilt": False}
+MAP_CELLS = 240            # the interactive page's map: at most this many cells on its longer side (block means)
+ABOUT = ("dsxt's reconstruction from a focus stack (focusstack.py): per pixel the Z of sharpest focus between the "
+         "slices; Z from DSX-BSW's readout (whole um), heights interpolated between slices; no height where the "
+         "focus is not clear (featureless, outside the stack, too steep). Not a calibrated measurement; DSX-BSW's own "
+         "3D (efi) is the instrument's.")
+
+
+# ---------------------------------------------------------------- the focus measure
+def box_mean(a: np.ndarray, r: int) -> np.ndarray:
+    """The mean over a (2r+1)-square around each pixel (edges repeated), by an integral image."""
+    if r <= 0:
+        return a.astype(np.float64)
+    p = np.pad(a.astype(np.float64), r + 1, mode="edge")
+    c = p.cumsum(0).cumsum(1)
+    k = 2 * r + 1
+    h, w = a.shape
+    s = c[k:k + h, k:k + w] - c[0:h, k:k + w] - c[k:k + h, 0:w] + c[0:h, 0:w]
+    return s / (k * k)
+
+
+def focus_measure(g: np.ndarray, window_px: int) -> np.ndarray:
+    """The sum-modified Laplacian: |2g - left - right| + |2g - up - down|, averaged over the window."""
+    p = np.pad(g, 1, mode="edge")
+    c = p[1:-1, 1:-1]
+    ml = np.abs(2 * c - p[1:-1, :-2] - p[1:-1, 2:]) + np.abs(2 * c - p[:-2, 1:-1] - p[2:, 1:-1])
+    return box_mean(ml, max(0, int(window_px) // 2)).astype(np.float32)
+
+
+def fourier_shift(a: np.ndarray, dx: float, dy: float) -> np.ndarray:
+    """a moved by (-dx, -dy): a feature found dx right and dy down of where it is in the reference goes back."""
+    h, w = a.shape
+    ky = np.fft.fftfreq(h)[:, None]
+    kx = np.fft.fftfreq(w)[None, :]
+    return np.real(np.fft.ifft2(np.fft.fft2(a) * np.exp(2j * np.pi * (kx * dx + ky * dy))))
+
+
+# ---------------------------------------------------------------- the reconstruction
+def _vertex(z0, z1, z2, y0, y1, y2):
+    """The x of the extremum of the parabola through three points (elementwise); nan where it is not a maximum."""
+    d = (z0 - z1) * (z0 - z2) * (z1 - z2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        a = (z2 * (y1 - y0) + z1 * (y0 - y2) + z0 * (y2 - y1)) / d
+        b = (z2 * z2 * (y0 - y1) + z1 * z1 * (y2 - y0) + z0 * z0 * (y1 - y2)) / d
+        v = -b / (2 * a)
+    return np.where(a < 0, v, np.nan)
+
+
+def reconstruct(paths: list, z_um: list, window_px: int = 9, min_ratio: float = 1.3, align: bool = True,
+                tilt: bool = False) -> dict:
+    """The height map (um above the lowest slice; nan: no height), the all-in-focus RGB image and what was done."""
+    if len(paths) != len(z_um) or len(paths) < 3:
+        raise ValueError("a stack needs 3 images or more, each with its Z")
+    order = np.argsort(np.asarray(z_um, dtype=np.float64), kind="stable")
+    paths = [Path(paths[k]) for k in order]
+    z = np.asarray(z_um, dtype=np.float64)[order]
+    if np.any(np.diff(z) <= 0):
+        raise ValueError(f"two slices at the same Z ({z.tolist()}): the readout did not move between them")
+    n, mid = len(paths), len(paths) // 2
+    ref = analysis.gray(dsximage.pixels(paths[mid]))
+    h, w = ref.shape
+    shifts, fm = [], np.empty((n, h, w), dtype=np.float32)
+    for k, p in enumerate(paths):
+        g = ref if k == mid else analysis.gray(dsximage.pixels(p))
+        if g.shape != ref.shape:
+            raise ValueError(f"{p.name} is {g.shape[1]} x {g.shape[0]}, the stack's middle slice {w} x {h}")
+        sh = {"dx_px": 0.0, "dy_px": 0.0, "match": 1.0, "applied": False}
+        if align and k != mid:
+            d = analysis.drift(ref, g)
+            sh = {**d, "applied": bool(d["match"] >= 0.5 and 0.25 <= math.hypot(d["dx_px"], d["dy_px"]) <= 40)}
+            if sh["applied"]:
+                g = fourier_shift(g, d["dx_px"], d["dy_px"])
+        shifts.append(sh)
+        fm[k] = focus_measure(g, window_px)
+    best = fm.argmax(axis=0)
+    fmax = np.take_along_axis(fm, best[None], 0)[0].astype(np.float64)
+    mean = fm.mean(axis=0, dtype=np.float64)
+    ratio = fmax / np.maximum(mean, 1e-12)
+    lo, hi = np.clip(best - 1, 0, n - 1), np.clip(best + 1, 0, n - 1)
+    eps = 1e-6 * max(float(np.percentile(fmax, 99)), 1e-12)
+    ly = [np.log(np.take_along_axis(fm, k[None], 0)[0].astype(np.float64) + eps) for k in (lo, best, hi)]
+    zv = _vertex(z[lo], z[best], z[hi], *ly)
+    zb = np.where(np.isfinite(zv), np.clip(zv, z[lo], z[hi]), z[best])
+    inner = (best > 0) & (best < n - 1)
+    textured = fmax > 0.02 * float(np.percentile(fmax, 99))
+    margin = int(math.ceil(max([abs(s["dx_px"]) for s in shifts if s["applied"]]
+                               + [abs(s["dy_px"]) for s in shifts if s["applied"]] + [0])))
+    edge = np.zeros((h, w), dtype=bool)
+    if margin:
+        edge[:margin], edge[-margin:], edge[:, :margin], edge[:, -margin:] = True, True, True, True
+    ok = (ratio >= min_ratio) & inner & textured & ~edge
+    height = np.where(ok, zb - z[0], np.nan)
+    plane = None
+    if tilt and ok.sum() >= 100:
+        yy, xx = np.nonzero(ok)
+        pick = np.linspace(0, len(xx) - 1, min(len(xx), 50000)).astype(int)
+        a = np.c_[xx[pick], yy[pick], np.ones(len(pick))]
+        coef, *_ = np.linalg.lstsq(a, height[yy[pick], xx[pick]], rcond=None)
+        gy, gx = np.mgrid[0:h, 0:w]
+        height = height - (coef[0] * gx + coef[1] * gy + coef[2])
+        height -= np.nanmin(height)              # flattened: um above its lowest point
+        plane = {"um_per_px_x": float(coef[0]), "um_per_px_y": float(coef[1])}
+    aif = np.zeros((h, w, 3), dtype=np.uint8)
+    for k, p in enumerate(paths):
+        m = best == k
+        if not m.any():
+            continue
+        img = dsximage.pixels(p)
+        if shifts[k]["applied"]:
+            img = np.dstack([np.clip(fourier_shift(img[..., c].astype(np.float64), shifts[k]["dx_px"],
+                                                   shifts[k]["dy_px"]), 0, 255) for c in range(3)]).astype(np.uint8)
+        aif[m] = img[m]
+    return {"height": height, "aif": aif, "best": best, "ratio": ratio, "ok": ok, "z": z.tolist(),
+            "files": [str(p) for p in paths], "shifts": shifts, "plane": plane,
+            "counts": {"pixels": int(h * w), "with_height": int(ok.sum()), "at_first_or_last": int((~inner).sum()),
+                       "unclear": int(((ratio < min_ratio) & inner).sum()), "featureless": int((~textured).sum()),
+                       "edge": int(edge.sum())},
+            "settings": {"window_px": int(window_px), "min_ratio": float(min_ratio), "align": bool(align),
+                         "tilt": bool(tilt)}}
+
+
+# ---------------------------------------------------------------- outputs
+def height_stats(height: np.ndarray) -> dict:
+    v = height[np.isfinite(height)]
+    if not v.size:
+        return {"with_height": 0.0}
+    p1, p50, p99 = np.percentile(v, [1, 50, 99])
+    return {"with_height": round(float(v.size / height.size), 4), "min_um": round(float(v.min()), 2),
+            "p1_um": round(float(p1), 2), "median_um": round(float(p50), 2), "p99_um": round(float(p99), 2),
+            "max_um": round(float(v.max()), 2), "span_um": round(float(p99 - p1), 2)}
+
+
+def height_png(height: np.ndarray, png: Path, max_px: int = 600) -> dict:
+    """Grey from the 1st (black) to the 99th percentile (white) of the heights found; red where none was found."""
+    v = height[np.isfinite(height)]
+    lo, hi = (np.percentile(v, [1, 99]) if v.size else (0.0, 1.0))
+    g = np.clip((np.nan_to_num(height, nan=lo) - lo) / ((hi - lo) or 1.0) * 255, 0, 255).astype(np.uint8)
+    rgb = np.dstack([g, g, g])
+    rgb[~np.isfinite(height)] = (200, 40, 40)
+    im = Image.fromarray(rgb)
+    step = max(1, -(-max(im.size) // max_px))
+    if step > 1:
+        im = im.reduce(step)
+    im.save(png)
+    return {"path": str(png), "width": im.width, "height": im.height, "black_um": round(float(lo), 2),
+            "white_um": round(float(hi), 2), "red": "no height found"}
+
+
+def map_cells(height: np.ndarray, pixel_um: float, cells: int = MAP_CELLS) -> tuple[list, list, list]:
+    """The height map in block means (nan ignored; a block with no height: None) at most `cells` on a side, with the
+    blocks' centres in um from the image's top left."""
+    h, w = height.shape
+    b = max(1, -(-max(h, w) // cells))
+    hh, ww = h // b * b, w // b * b
+    blk = height[:hh, :ww].reshape(hh // b, b, ww // b, b)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)          # a block with no height at all: nan, said None
+        m = np.nanmean(blk, axis=(1, 3))
+    x = [round((j + 0.5) * b * pixel_um, 2) for j in range(m.shape[1])]
+    y = [round((i + 0.5) * b * pixel_um, 2) for i in range(m.shape[0])]
+    z = [[None if not np.isfinite(v) else round(float(v), 2) for v in row] for row in m]
+    return x, y, z
+
+
+def write_outputs(folder: Path, rec: dict, pixel_um: float | None, meta: dict) -> dict:
+    """In the study's folder: stack_height.tif (float32 um, nan: no height), stack_height.png, stack_focused.png
+    (the all-in-focus image), plot.html (the interactive map, labt's plotpage) and stack.json (what was done)."""
+    folder = Path(folder)
+    import tifffile
+    tif = folder / "stack_height.tif"
+    tifffile.imwrite(tif, rec["height"].astype(np.float32), description=json.dumps(
+        {"what": "height um above the stack's lowest slice; nan: no height found", "pixel_um": pixel_um,
+         "about": ABOUT}))
+    hp = height_png(rec["height"], folder / "stack_height.png")
+    fim = Image.fromarray(rec["aif"])
+    fim.save(folder / "stack_focused.png")
+    st = height_stats(rec["height"])
+    out = {"height_tif": str(tif), "height_png": hp, "focused_png": {"path": str(folder / "stack_focused.png"),
+                                                                    "width": fim.width, "height": fim.height},
+           "height": st}
+    try:
+        from lab_translator import plotpage
+        write_map = plotpage.write_map
+    except (ImportError, AttributeError):          # labt before 2026.12.17.8: no map page
+        write_map = None
+    if write_map and pixel_um:
+        x, y, z = map_cells(rec["height"], pixel_um)
+        write_map(folder / "plot.html", meta.get("title") or "Height from the focus stack", "um", "x (um)", "y (um)",
+                  x, y, z, {**{k: v for k, v in meta.items() if k != "title"}, "about": ABOUT},
+                  meta.get("tool") or "dsxt")
+        out["plot_html"] = str(folder / "plot.html")
+    (folder / "stack.json").write_text(json.dumps({
+        "z_um": rec["z"], "files": rec["files"], "shifts": rec["shifts"], "plane": rec["plane"],
+        "counts": rec["counts"], "settings": rec["settings"], "height": st, "pixel_um": pixel_um, "about": ABOUT},
+        indent=1), encoding="utf-8")
+    return out
+
+
+def from_study(study_dir: Path, slices: list[dict], meta: dict, **settings) -> dict:
+    """Reconstruct a stack study's slices ([{file, z_um}]) and write its outputs; the summary for its result."""
+    use = [s for s in slices if s.get("file") and s.get("z_um") is not None and Path(s["file"]).exists()]
+    opts = {**DEFAULTS, **{k: v for k, v in settings.items() if v is not None and k in DEFAULTS}}
+    rec = reconstruct([s["file"] for s in use], [s["z_um"] for s in use], **opts)
+    px = dsximage.conditions(Path(use[0]["file"])).get("pixel_um")
+    out = write_outputs(Path(study_dir), rec, px, meta)
+    applied = [s for s in rec["shifts"] if s["applied"]]
+    return {"slices_used": len(use), "settings": rec["settings"], "pixel_um": px, "counts": rec["counts"],
+            "aligned": {"applied": len(applied), "largest_px": round(max([math.hypot(s["dx_px"], s["dy_px"])
+                                                                          for s in applied] or [0.0]), 2)},
+            "plane": rec["plane"], **out, "about": ABOUT}

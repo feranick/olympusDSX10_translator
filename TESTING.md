@@ -94,6 +94,14 @@ Before: the installer workflow for 2026.12.09.7 passed and `dsxt-setup-2026.12.0
 Install 2026.12.13.2 (the setup) at the DSX, DSX-BSW open in its normal mode. What changed is the bridge underneath
 (labt's, planning.md section 9); what a person sees should not have, apart from the heartbeat's field names.
 
+**R1-R7 passed** (2026-12-18, with 2026.12.17.2 on labt 2026.12.15.4; R8 not done). R2 with Remote Desktop
+connected: a full read 35.3 s, a light one 11.2 s; the line began "nDSX10..." (a stray "n" to look at). R4:
+autofocus took Z 4100 -> 4188; an image flagged unreliable only for 9.7% saturation at brightness 10000. R5: the
+first try found a focus (Z -17063 -> -14368); R5b, nothing in focus: "Focus point was not found." closed by dsxt,
+after the autofocus's full 72 s wait (it could watch for the message sooner). R6: refused naming the message, ran
+after OK. R7 on a facility PC (the facility window, not a single-mode session): End session lets the running request
+finish, then the bridge stops after the put-back; the row's wording above is the single-mode one.
+
 | Test | Steps | Expected |
 |---|---|---|
 | R1 | Start > dsxt > dsxt session; in dsxt PowerShell, `dsxt bridge status` | the window: Bridge idle, "answered since", DSX-BSW 1.2.5.46 reachable, Request none; the status alive, `heartbeat.tool` dsxt, `kind` session, DSX-BSW under `heartbeat.instrument` (version, start time) |
@@ -118,7 +126,41 @@ The GitHub workflow tests a silent install on a clean Windows; these are what it
 | F5 | The setup again, with the bridge running and a C7 request (3 captures) running | the request stops between steps and restores; the bridge's window closes (heartbeat stopped); the update finishes; start the bridge again |
 | F6 | Uninstall from Settings > Apps | the program, the Start menu and the PATH entry gone; ~\dsxt and ~\dsxt_runs kept |
 
+## Round 10: dsxt's own focus stack (2026.12.18.1; planning.md section 11, B and C)
+
+Install 2026.12.18.1 (labt 2026.12.18.1) at the DSX; `limits.z_travel_um` set (3000); DSX-BSW in its normal mode,
+live on; something with relief and texture in focus (a coin's edge, a printed letter), BF. The stack presses DSX-BSW's
+fine Z button by UI Automation (round 9), never the knob or Z Rising; the mouse is not used. Each slice is a capture
+(~17 s with its reads) and each Z move a read and ~4.5 s a press: 6 slices take ~4-5 min.
+
+| Test | Steps | Expected |
+|---|---|---|
+| S1 | `{"s1": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}, "images": true}}` | the go-ahead names "Z buttons for a focus stack (up to 180 um of Z, then back where it was)"; at the PC the flyout and the status bar step together, ~36 um a slice; 6 slices; Z back where it was (`stack.back`); `stack.slices_z_um` rising by 35-36; reliable |
+| S2 | The result of S1 | `stack.reconstruction`: heights (span, percentiles), `counts` (with a height, at the ends, unclear), `aligned`; `get_image(..., height=true)` (red: no height) and `focused=true`; the map page: `get_file(request, "s1/plot.html")` shown as it is in the chat, hover and contours sensible over the relief |
+| S3 | `dsxt reconstruct <request> s1 --window 15 --tilt` (or the chat's `reconstruct`) | no instrument; the outputs written again, `plane` given, the map flatter |
+| S4 | An `efi` of the same field, same zoom, range 180 | the two height maps' spans compared (DSX-BSW's against dsxt's): a note for planning 11 |
+| S5 | S1 with `"step_um": 70` and then at x1.0 with `"range_um": 600` | 2 presses a slice (presses_per_slice 2); at x1.0 ~121 um a press, 5 slices |
+| S6 | S1, STOP after the second slice | stops between steps; Z back where it was (the put-back), the slices so far kept |
+
 ## Round 9: Z, for a focus stack (2026.12.17.2; planning.md section 11)
+
+**Done 2026-12-18** (Z1, Z2, Z3, Z6, and Z3 again at low speed; Z4 and Z5 not needed; Z7 dropped).
+
+- Z1: no control takes a typed Z. The buttons, all in `frmSettingTool`: `btnFocusMenuHome` "Z Rising" (above AF;
+  never pressed), `btnContinuousMoveUp`, `btnFarSampleRoughMove` (coarse away), `btnNearSampleRoughMove` (coarse
+  toward), `btnContinuousMoveDown`, and the fine pair `btnFarSampleDetailMove` / `btnNearSampleDetailMove`, off
+  screen until hovered. The flyout: "Current Z position" (`lblCurZPos`, its number the next text), Reference Z
+  (Register), the Z limit -25250 (`lblBtnRegistrationZLow`), Z distance (an Edit without an id, 10000), the speed
+  (`rbtnZSpeedLow/Medium/High`).
+- Z3 (fine, Invoke, no mouse): **35.7 um a press at x2.5** (the readout alternates 35 and 36), back where it began;
+  121 um at x1.0 (Z2). Far (away from the sample) raises the readout. 3-4.8 s a step to settle: the flyout jumps to
+  the target at once while the status bar passes through the values on the way.
+- Z6 (coarse): 71 um at x2.5 (241 at x1.0): twice the fine step. The step goes as zoom^-1.33.
+- At low speed: the same step, slower: the speed setting changes the speed only.
+- Z2: the focus knob does not change the readout (it resists; not forced): only DSX-BSW's buttons count. x2.5 is the
+  zoom slider's label 144 (position 5; 57 is x1.0).
+- Z7 dropped: DSX-BSW has no option to save a 3D scan's slices (a `.dsx` holds only the all-in-focus image and the
+  height map).
 
 **One visit, in this order.** First R1-R8 (labt's bridge, above: still open), with the setup at the PC. Then the
 probe (`tools\probe_dsx.py` from the repository, as earlier rounds: Python with comtypes), DSX-BSW in its normal mode,

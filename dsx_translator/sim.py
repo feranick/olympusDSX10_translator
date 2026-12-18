@@ -44,6 +44,55 @@ def texture(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     return 45 * np.sin(2 * np.pi * x / 37) * np.cos(2 * np.pi * y / 23) + 25 * np.sin(2 * np.pi * (x + 2 * y) / 53)
 
 
+SURFACE = {"z0": 50500.0, "dome_um": 60.0, "dome_width": 0.22, "tilt_um": 20.0, "dof_um": 25.0, "px": 192}
+
+
+def surface_spec(f) -> dict:
+    """The fault "surface": True for SURFACE, or a dict over it."""
+    return {**SURFACE, **(f if isinstance(f, dict) else {})}
+
+
+def surface_height(w: int, h: int, spec: dict) -> np.ndarray:
+    """The simulated sample's height above its base, um: a dome in the middle on a plane tilted along x."""
+    y, x = np.mgrid[0:h, 0:w].astype(np.float64)
+    r2 = ((x - w / 2) ** 2 + (y - h / 2) ** 2) / (spec["dome_width"] * w) ** 2
+    return spec["dome_um"] * np.exp(-r2 / 2) + spec["tilt_um"] * (x / max(1, w - 1) - 0.5)
+
+
+_BLUR: dict = {}
+BLUR_SIGMAS = (0.0, 0.7, 1.4, 2.8, 5.6, 11.2)
+
+
+def _blurred(w: int, h: int) -> list[np.ndarray]:
+    """A fine random texture blurred at each of BLUR_SIGMAS (pixels), once per size (Gaussian by FFT)."""
+    if (w, h) not in _BLUR:
+        rng = np.random.default_rng(7)
+        tex = rng.normal(0, 1, (h, w))
+        f = np.fft.fft2(tex)
+        ky, kx = np.meshgrid(np.fft.fftfreq(h), np.fft.fftfreq(w), indexing="ij")
+        k2 = kx ** 2 + ky ** 2
+        out = []
+        for sg in (0.8,) + BLUR_SIGMAS[1:]:
+            out.append(np.real(np.fft.ifft2(f * np.exp(-2 * np.pi ** 2 * (sg ** 2) * k2))))
+        base = out[0].std()
+        _BLUR[(w, h)] = [o / base * 55.0 for o in out]
+    return _BLUR[(w, h)]
+
+
+def defocused(w: int, h: int, z: float, spec: dict) -> np.ndarray:
+    """What the camera sees at readout z over the simulated surface: the texture blurred by how far each point is
+    from focus (a point is sharp at z = z0 + its height; far raises the readout: round 9)."""
+    levels = _blurred(w, h)
+    sigma = np.clip(np.abs(z - (spec["z0"] + surface_height(w, h, spec))) / spec["dof_um"] * 1.2, 0, BLUR_SIGMAS[-1])
+    out = np.zeros((h, w))
+    for k in range(len(BLUR_SIGMAS) - 1):
+        lo, hi = BLUR_SIGMAS[k], BLUR_SIGMAS[k + 1]
+        m = (sigma >= lo) & (sigma <= hi) if k == len(BLUR_SIGMAS) - 2 else (sigma >= lo) & (sigma < hi)
+        t = (sigma[m] - lo) / (hi - lo)
+        out[m] = levels[k][m] * (1 - t) + levels[k + 1][m] * t
+    return out
+
+
 @dataclass
 class Model:
     method: str = "BF"
@@ -57,6 +106,7 @@ class Model:
     auto: dict = field(default_factory=lambda: {s: True for s in SUFFIX.values()})
     live: bool = True
     z: float = 50500.0
+    z_target: float | None = None    # round 9: the flyout shows where a Z press goes at once, the status bar follows
     objective_x: int = 3       # SXLOB3X; 10 for SXLOB10X (2026-12-09: both at the DSX; DSX-BSW names the one mounted)
     autosave: bool = False
     folder: str = ""
@@ -321,8 +371,9 @@ class SimBackend:
 
     def _render_status(self) -> None:
         z = f"{self.m.z:.0f}"
-        for i in (35, 36, 147):
+        for i in (35, 36):
             self.tree[i]["name"] = z
+        self.tree[147]["name"] = f"{self.m.z if self.m.z_target is None else self.m.z_target:.0f}"
         live_text = self.aids["btnMenuLive"][0]
         self.tree[self.tree[live_text]["parent"]]["toggle"] = "on" if self.m.live else "off"
         self._set("tbiMainPanelEasy", selected=self.m.tutorial)
@@ -498,7 +549,13 @@ class SimBackend:
 
     def _tick(self) -> None:
         """One look at DSX-BSW: the method's own light controls show after a few; the stored Auto save name comes
-        back a few looks after Auto save was turned on (fault late_name: G6)."""
+        back a few looks after Auto save was turned on (fault late_name: G6); a Z press's target reached in two looks,
+        half the way at the first (round 9: the status bar passes through the values on the way)."""
+        if self.m.z_target is not None:
+            if abs(self.m.z_target - self.m.z) <= 1.0:
+                self.m.z, self.m.z_target = self.m.z_target, None
+            else:
+                self.m.z += (self.m.z_target - self.m.z) / 2
         if self.m.lag > 0:
             self.m.lag -= 1
         if self.m.lag == 0:
@@ -558,6 +615,17 @@ class SimBackend:
                 self.m.z -= 125.0
         elif a == "cmdFirst":
             self.m.dialog = None
+        elif a in self.Z_PRESS:
+            size, sign = self.Z_PRESS[a]
+            pos, zoom, view, _ = optics.ZOOM[self.m.zoom]
+            step = optics.z_step_um(zoom, self.m.objective_x, size) or 0.0
+            start = self.m.z_target if self.m.z_target is not None else self.m.z
+            self.m.z_target = start + sign * step
+            if self.faults.get("z_stuck"):         # a press DSX-BSW refuses (a Z limit): nothing moves
+                self.m.z_target = None
+
+    Z_PRESS = {"btnFarSampleDetailMove": ("fine", 1), "btnNearSampleDetailMove": ("fine", -1),
+               "btnFarSampleRoughMove": ("coarse", 1), "btnNearSampleRoughMove": ("coarse", -1)}
 
     def _capture(self) -> None:
         if not (self.m.autosave and self.m.folder and Path(self.m.folder).is_dir()):
@@ -572,8 +640,9 @@ class SimBackend:
         self.m.live = True          # 2026-12-08: DSX-BSW turns live on for a capture
         self.m.just_captured = True
         path = Path(self.m.folder) / f"{self.m.name}_{self.m.counter:04d}.dsx"
-        dsximage.write_test(path, fields, w=IMAGE_PX, h=IMAGE_PX, level=int(self.faults.get("level") or 128),
-                            pattern=self._scene(view / optics.PIXELS_KEPT))
+        px = int((self.faults.get("surface") or {}).get("px", IMAGE_PX)) if self.faults.get("surface") else IMAGE_PX
+        dsximage.write_test(path, fields, w=px, h=px, level=int(self.faults.get("level") or 128),
+                            pattern=self._scene(view / optics.PIXELS_KEPT * IMAGE_PX / px))
         self.m.counter += 1
 
     def _scan3d(self) -> None:
@@ -617,6 +686,8 @@ class SimBackend:
         if self.faults.get("drift"):
             dx, dy = (v * self.m.counter / pixel_um for v in self.faults["drift"])
             return lambda x, y: texture(x + dx, y + dy)
+        if self.faults.get("surface"):
+            return lambda x, y: defocused(x.shape[1], x.shape[0], self.m.z, surface_spec(self.faults["surface"]))
         return dsximage.ramp
 
     # ---------------------------------------------------------------- faults

@@ -12,6 +12,7 @@ window (except `dismiss`, which closes one).
 from __future__ import annotations
 
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -865,6 +866,175 @@ class Verb:
     reads_first: bool = True     # read the tree before the verb (tier 1-2 read it in the guard anyway)
 
 
+# ================================================================ Z by DSX-BSW's buttons (round 9, 2026-12-18)
+# Round 9 at the DSX: no control takes a typed Z; the four focus buttons in frmSettingTool move Z by one step each
+# when invoked (UI Automation Invoke works on the fine pair too, though it is off screen until hovered). Far (away
+# from the sample) raises the readout. Fine 121 um at x1.0, 35.7 um at x2.5 (the readout 35 or 36); coarse twice
+# fine; the speed setting changes the speed only. Each step settles in 3-4.8 s; the flyout's "Current Z position"
+# jumps to the target at once while the status bar passes through the values on the way: settled is both agreeing
+# and staying. The focus knob does not change the readout. Z Rising (btnFocusMenuHome) is never pressed.
+Z_BUTTONS = {("fine", "far"): "btnFarSampleDetailMove", ("fine", "near"): "btnNearSampleDetailMove",
+             ("coarse", "far"): "btnFarSampleRoughMove", ("coarse", "near"): "btnNearSampleRoughMove"}
+Z_STILL_S = 1.2           # the status bar's Z unchanged this long, and the flyout's the same: settled
+Z_STILL_ALONE_S = 3.0     # the flyout unreadable or not following (closed): the status bar alone, unchanged this long
+Z_STEP_S = 15.0           # the longest a step may take to settle (round 9: 4.8 s)
+
+
+def _number_after(recs: list[dict], aid: str) -> int | None:
+    """The first text that is a bare number after the control with this id, under the same parent (the status
+    bar's "Z :" -> "-1100"; the flyout's "Current Z position" -> "-1100")."""
+    hits = C.find(recs, aid=aid, on_screen=False)
+    if not hits:
+        return None
+    k0 = hits[0]
+    parent = recs[k0].get("parent")
+    for k in range(k0 + 1, min(len(recs), k0 + 12)):
+        r = recs[k]
+        if (r.get("type") == "Text" and r.get("parent") in (parent, recs[k0].get("i"), k0)
+                and uia._num((r.get("name") or "").strip()) is not None
+                and re.fullmatch(r"-?[\d.,]+", (r.get("name") or "").strip())):
+            return k
+    return None
+
+
+def _z_readouts(ctx: Ctx) -> tuple[int, int | None]:
+    sb = _number_after(ctx.recs, "lblZPosition")
+    if sb is None:
+        raise C.ControlError("the status bar's Z (after lblZPosition) is not in the tree")
+    return sb, _number_after(ctx.recs, "lblCurZPos")
+
+
+def _z_now(ctx: Ctx, i: int | None) -> float | None:
+    return None if i is None else uia._num((ctx.refresh(i).get("name") or "").strip())
+
+
+def _z_settle(ctx: Ctx, sb: int, fl: int | None, z0: float | None, fl0: float | None,
+              timeout: float) -> tuple[float | None, str, float]:
+    """Watch both readouts after a press until settled: the status bar's Z unchanged for Z_STILL_S and the flyout's
+    the same value; or, when the flyout never follows (closed, unreadable), the status bar unchanged for
+    Z_STILL_ALONE_S. "no_move": nothing changed in Z_STILL_ALONE_S (the press was refused: a Z limit?)."""
+    t0 = time.monotonic()
+    end = min(t0 + timeout, ctx.deadline)
+    still_s, alone_s = Z_STILL_S * ctx.settle_scale, Z_STILL_ALONE_S * ctx.settle_scale
+    last, since, flyout_moved = None, t0, False
+    while True:
+        z, zf = _z_now(ctx, sb), _z_now(ctx, fl)
+        now = time.monotonic()
+        if z != last:
+            last, since = z, now
+        flyout_moved = flyout_moved or (zf is not None and zf != fl0)
+        moved = z is not None and z0 is not None and z != z0
+        if moved and zf is not None and zf == z and now - since >= still_s:
+            return z, "settled", round(now - t0, 2)
+        if moved and not flyout_moved and now - since >= alone_s:
+            return z, "settled (status bar)", round(now - t0, 2)
+        if not moved and not flyout_moved and now - t0 >= alone_s:
+            return z, "no_move", round(now - t0, 2)
+        if now >= end:
+            return z, "timeout", round(now - t0, 2)
+        time.sleep(0.25 if ctx.every else 0.0)
+
+
+def _z_press(ctx: Ctx, size: str, direction: str, sb: int, fl: int | None) -> dict:
+    aid = Z_BUTTONS[(size, direction)]
+    i = C.one(ctx.recs, aid, aid=aid, pattern="Invoke", on_screen=False)
+    z0, fl0 = _z_now(ctx, sb), _z_now(ctx, fl)
+    ctx.act(i, "invoke")
+    z1, how, secs = _z_settle(ctx, sb, fl, z0, fl0, Z_STEP_S)
+    dz = None if z0 is None or z1 is None else round(z1 - z0, 3)
+    return {"press": f"{direction}_{size}", "from": z0, "to": z1, "dz_um": dz, "settle_s": secs, "how": how}
+
+
+def _travel_ok(a: dict, z_next: float | None) -> bool:
+    """The guard the runner passes (limits.z_travel_um around where the operator left Z): a press whose expected
+    landing is beyond it is not made."""
+    c, m = a.get("center_um"), a.get("max_um")
+    return c is None or not m or z_next is None or abs(z_next - float(c)) <= float(m) + 0.5
+
+
+def v_z_step(ctx, a):
+    """Press one of DSX-BSW's Z buttons `count` times (size fine or coarse, direction far or near), each step
+    settled and read back. Stops early at the travel guard (center_um, max_um), at a press that does not move Z
+    (no_move) or one that does not settle (timeout). guess_um: the expected size of a step (the first press's
+    landing for the guard); later presses expect the last one's."""
+    size, direction = a.get("size", "fine"), a.get("direction")
+    if (size, direction) not in Z_BUTTONS:
+        raise C.ControlError("z_step: size fine|coarse and direction far|near (far raises the readout)")
+    count = int(a.get("count", 1))
+    if not 1 <= count <= 50:
+        raise C.ControlError("z_step: count 1..50")
+    sb, fl = _z_readouts(ctx)
+    z_before = _z_now(ctx, sb)
+    step = abs(float(a["guess_um"])) if a.get("guess_um") else None
+    rows, stopped = [], None
+    for _ in range(count):
+        z = _z_now(ctx, sb)
+        nxt = None if z is None or step is None else z + (step if direction == "far" else -step)
+        if not _travel_ok(a, nxt):
+            stopped = "limit"
+            break
+        row = _z_press(ctx, size, direction, sb, fl)
+        rows.append(row)
+        if row["how"] in ("no_move", "timeout"):
+            stopped = row["how"]
+            break
+        if row["dz_um"]:
+            step = abs(row["dz_um"])
+    z_after = _z_now(ctx, sb)
+    return _result(ctx, z_before=z_before, z_after=z_after, steps=rows, presses=len(rows), stopped=stopped,
+                   reached=stopped is None, step_um=step)
+
+
+def v_z_to(ctx, a):
+    """Z to to_um (the readout's um) by the buttons: coarse while more than 1.5 coarse steps away, then fine, each
+    step read back; done within half a fine step (tolerance_um, if given). fine_um: the expected fine step (coarse
+    is twice it: round 9). The travel guard as z_step's. Stops when a press does not move Z, does not settle or does
+    not bring Z nearer, or after max_presses."""
+    to = float(a["to_um"])
+    fine = abs(float(a.get("fine_um") or 0)) or None
+    tol = a.get("tolerance_um")
+    sb, fl = _z_readouts(ctx)
+    z_before = _z_now(ctx, sb)
+    rows, stopped, coarse = [], None, (2 * fine if fine else None)
+    for _ in range(int(a.get("max_presses", 120))):
+        z = _z_now(ctx, sb)
+        if z is None:
+            stopped = "no_readout"
+            break
+        d = to - z
+        t = float(tol) if tol is not None else (fine / 2 if fine else 0.5)
+        if abs(d) <= t:
+            break
+        size = "coarse" if coarse and abs(d) >= 1.5 * coarse else "fine"
+        direction = "far" if d > 0 else "near"
+        guess = (coarse if size == "coarse" else fine) or 0.0
+        if not _travel_ok(a, z + (guess if direction == "far" else -guess)):
+            stopped = "limit"
+            break
+        if fine and size == "fine" and abs(d) < fine / 2:
+            break
+        row = _z_press(ctx, size, direction, sb, fl)
+        rows.append(row)
+        if row["how"] in ("no_move", "timeout"):
+            stopped = row["how"]
+            break
+        if row["dz_um"]:
+            if size == "fine":
+                fine = abs(row["dz_um"])
+            else:
+                coarse = abs(row["dz_um"])
+        z1 = row["to"]
+        if z1 is not None and abs(to - z1) >= abs(d):          # overshot by more than it was off: as near as it goes
+            stopped = None if abs(to - z1) <= (fine or abs(d)) else "no_progress"
+            break
+    else:
+        stopped = "max_presses"
+    z_after = _z_now(ctx, sb)
+    return _result(ctx, z_before=z_before, z_after=z_after, steps=rows, presses=len(rows), stopped=stopped,
+                   reached=stopped is None, off_um=None if z_after is None else round(z_after - to, 3),
+                   fine_um=fine, coarse_um=coarse)
+
+
 TABLE: dict[str, Verb] = {
     "ping": Verb(0, 5, v_ping, False),
     "state": Verb(0, 60, v_state, False),
@@ -886,6 +1056,8 @@ TABLE: dict[str, Verb] = {
     "autofocus": Verb(2, 120, v_autofocus),
     "set_3d": Verb(1, 120, v_set_3d),
     "acquire_3d": Verb(2, 900, v_acquire_3d),
+    "z_step": Verb(2, 900, v_z_step),
+    "z_to": Verb(2, 1200, v_z_to),
 }
 
 

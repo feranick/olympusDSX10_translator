@@ -315,6 +315,73 @@ def efi_file(run, s) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- stack (dsxt's own focus stack)
+def stack_plan_ok(run, s) -> list[dict]:
+    st = s.result.get("stack") or {}
+    if st.get("slices_planned") is None:
+        return []
+    lim = st.get("limit_um") or 0
+    return [_c("stack.slices", st["slices_planned"] >= 3, f"{st['slices_planned']} slice(s): 3 or more are needed",
+               slices=st["slices_planned"]),
+            _c("stack.within_travel", not lim or st["travel_um"] <= lim + 0.5, f"the stack would take Z "
+               f"{st['travel_um']} um from where it was: more than limits.z_travel_um ({lim})",
+               travel_um=st["travel_um"])]
+
+
+def stack_moved(run, s) -> list[dict]:
+    """Every slice above the one before (the readout), each file's own Z with its readout, all slices taken."""
+    st = s.result.get("stack") or {}
+    sl = st.get("slices") or []
+    if not sl:
+        return []
+    z = [x.get("z_um") for x in sl]
+    up = all(a is not None and b is not None and b > a for a, b in zip(z, z[1:]))
+    out = [_c("stack.z_rises", up, f"the readout did not rise at every slice ({z}): a press that did not move Z, "
+              "or Z moved by something else", z_um=z)]
+    off = [round(x["z_file_um"] - x["z_um"], 1) for x in sl if x.get("z_file_um") is not None and x.get("z_um")
+           is not None]
+    if off:
+        out.append(_c("stack.file_z", max(abs(v) for v in off) <= 2, f"the files' own Z differ from the readout "
+                      f"by up to {max(abs(v) for v in off)} um (file - readout: {off})", largest_um=max(abs(v)
+                                                                                                    for v in off)))
+    if st.get("stopped"):
+        out.append(_warn("stack.complete", f"{len(sl)} of {st['slices_planned']} slices: stopped at slice "
+                         f"{st['stopped']['at_slice']} ({st['stopped']['why']})", slices=len(sl),
+                         planned=st["slices_planned"]))
+    return out
+
+
+def stack_back(run, s) -> list[dict]:
+    st = s.result.get("stack") or {}
+    b = st.get("back")
+    if not b:
+        return []
+    tol = (st.get("fine_um") or st.get("fine_um_guess") or 2) / 2 + 1
+    now, want = b.get("z_after"), st.get("z_found_um")
+    ok = now is not None and want is not None and abs(now - want) <= tol
+    return [_c("stack.z_back", ok, f"Z ended at {now} um, not back at {want} um (within {tol:.0f}): "
+               f"{b.get('stopped') or 'off'}; check the focus", z_found_um=want, z_after_um=now)]
+
+
+def stack_result(run, s) -> list[dict]:
+    """The reconstruction's own warnings: little of the image with a height, or much at the stack's ends."""
+    r = (s.result.get("stack") or {}).get("reconstruction")
+    if not r:
+        return []
+    c, px = r["counts"], r["counts"]["pixels"] or 1
+    out = [_c("stack.height_map", c["with_height"] > 0, "no pixel had a clear focus in the stack: no texture, or "
+              "the surface is outside it", with_height=round(c["with_height"] / px, 4))]
+    if c["with_height"] and c["with_height"] / px < 0.3:
+        out.append(_warn("stack.coverage", f"a height for {c['with_height'] / px:.0%} of the image only "
+                         "(red in stack_height.png): featureless areas, or the stack does not cover the surface",
+                         with_height=round(c["with_height"] / px, 4)))
+    if c["at_first_or_last"] / px > 0.2:
+        out.append(_warn("stack.outside", f"{c['at_first_or_last'] / px:.0%} of the image is sharpest at the first "
+                         "or last slice: the surface runs outside the stack there (a larger range_um)",
+                         at_ends=round(c["at_first_or_last"] / px, 4)))
+    return out
+
+
 CAPTURE_CHECKS = [files_written, exposure_ok, no_dialog, same_process, tutorial_off, state_read_after,
                   no_other_change, z_by_others]
 
@@ -326,6 +393,8 @@ CHECKS = {
     "series": [readback, file_conditions, *CAPTURE_CHECKS, series_timing, series_drift, series_brightness],
     "calibration": [readback, *CAPTURE_CHECKS, calibration_lines, calibration_vs_file],
     "measure": [measured],
+    "stack": [readback, stack_plan_ok, files_written, file_conditions, exposure_ok, stack_moved, stack_back,
+              stack_result, no_dialog, same_process, tutorial_off, state_read_after, no_other_change, z_by_others],
     "efi": [readback, efi_plan, efi_written, file_conditions, exposure_ok, efi_file, no_dialog, same_process, tutorial_off,
             state_read_after, no_other_change, z_by_others],
 }

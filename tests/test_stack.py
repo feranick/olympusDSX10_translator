@@ -1,0 +1,287 @@
+"""stack: dsxt's own focus stack (planning 11), on the simulator. Z by DSX-BSW's focus buttons as round 9 found them
+(2026-12-18): Invoke, far raises the readout, the flyout jumps to the target while the status bar follows; slices at
+whole fine presses, Z back after; the reconstruction from the saved slices against the simulated surface."""
+import time
+
+import numpy as np
+import pytest
+
+from dsx_translator import (PROTOCOL, api, bridge, dsximage, focusstack, format as fmt, goahead, optics, profile,
+                            requests, sim)
+
+
+def call(br, verb, **args):
+    r = br.handle({"protocol": PROTOCOL, "seq": "1", "verb": verb, "args": args, "timeout_s": 60})
+    if not r["ok"]:
+        raise RuntimeError(r["error"])
+    return r["result"]
+
+
+@pytest.fixture
+def b():
+    return bridge.Bridge(bridge.make_backend(sim=True))
+
+
+def _answer_when_asked(req, said):
+    f = requests.find(req)
+    for _ in range(300):
+        if goahead.pending(f):
+            return goahead.answer(f, None, said, "cli")
+        time.sleep(0.02)
+    raise AssertionError("no question")
+
+
+def _run(studies, said="yes"):
+    r = api.run_studies(studies, wait_s=2, inline=True)
+    assert r["ok"], r
+    if said:
+        assert "focus stack" in r["awaiting_confirmation"]["question"]
+        assert "cannot be stopped" not in r["awaiting_confirmation"]["question"]
+        _answer_when_asked(r["request"], said)
+    s = api.study_status(r["request"], wait_s=60)
+    assert s["state"] == "finished", s
+    return r, s
+
+
+# ---------------------------------------------------------------- the round 9 table
+def test_the_z_step_table_from_round_9():
+    assert optics.z_step_um(1.0, 3) == 121.0 and optics.z_step_um(2.5, 3) == 35.7
+    assert optics.z_step_um(2.5, 3, "coarse") == 71.4
+    assert optics.z_step_um(10.0, 3) < optics.z_step_um(2.5, 3) < optics.z_step_um(1.0, 3)
+    assert optics.z_step_um(None) is None
+
+
+# ---------------------------------------------------------------- the verbs
+def test_z_step_presses_the_fine_button_and_reads_each_step_back(b):
+    call(b, "set_zoom", position=5)                               # x2.5: 35.7 um a press
+    r = call(b, "z_step", size="fine", direction="far", count=3)
+    assert r["reached"] and r["presses"] == 3
+    assert [s["dz_um"] for s in r["steps"]] in ([36.0, 35.0, 36.0], [35.0, 36.0, 36.0], [36.0, 36.0, 35.0])
+    assert all(s["how"] == "settled" for s in r["steps"])         # both readouts agreed, not the status bar alone
+    assert r["z_after"] - r["z_before"] == pytest.approx(107, abs=1)
+    assert any("invoke btnFarSampleDetailMove" in d for d in r["did"])
+    r = call(b, "z_step", size="coarse", direction="near", count=1)
+    assert r["steps"][0]["dz_um"] in (-71.0, -72.0)
+
+
+def test_the_flyout_jumps_first_and_the_status_bar_follows(b):
+    """Round 9: settled only when both agree; the status bar alone would have given half the step."""
+    call(b, "set_zoom", position=5)
+    m = b.b.m
+    z0 = m.z
+    b.b.act(143, "invoke")                                        # btnFarSampleDetailMove, as the verb does
+    b.b.render()
+    assert b.b.tree[147]["name"] == f"{z0 + 35.7:.0f}" and b.b.tree[35]["name"] == f"{z0:.0f}"
+    b.b.refresh(35)
+    assert z0 < float(b.b.tree[35]["name"]) < z0 + 35.7          # on the way
+
+
+def test_z_step_stops_at_the_travel_guard_and_at_a_press_that_does_not_move(b):
+    call(b, "set_zoom", position=5)
+    z0 = b.b.m.z
+    r = call(b, "z_step", direction="far", count=10, guess_um=35.7, center_um=z0, max_um=100)
+    assert r["stopped"] == "limit" and r["presses"] == 2 and r["z_after"] - z0 <= 100
+    b.b.fault("z_stuck")
+    r = call(b, "z_step", direction="far", count=3)
+    assert r["stopped"] == "no_move" and r["presses"] == 1 and not r["reached"]
+
+
+def test_z_to_uses_coarse_then_fine_and_lands_within_half_a_step(b):
+    call(b, "set_zoom", position=5)
+    z0 = b.b.m.z
+    r = call(b, "z_to", to_um=z0 - 400, fine_um=35.7)
+    assert r["reached"] and abs(r["off_um"]) <= 35.7 / 2
+    assert r["steps"][0]["press"] == "near_coarse" and r["steps"][-1]["press"] == "near_fine"
+    r = call(b, "z_to", to_um=z0, fine_um=35.7)
+    assert r["reached"] and abs(r["z_after"] - z0) <= 18
+    r = call(b, "z_to", to_um=z0 + 1000, fine_um=35.7, center_um=z0, max_um=200)
+    assert r["stopped"] == "limit" and r["z_after"] - z0 <= 200
+
+
+def test_z_verbs_are_refused_while_a_message_is_open(b):
+    b.b.m.dialog = "Focus point was not found."
+    with pytest.raises(RuntimeError, match="shows a message"):
+        call(b, "z_step", direction="far")
+    with pytest.raises(RuntimeError, match="far|near"):
+        b.b.m.dialog = None
+        call(b, "z_step", direction="up")
+
+
+# ---------------------------------------------------------------- the format
+def test_format_and_limits():
+    p = profile.load()
+    ok = fmt.validate_study("s", {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}}, p)
+    assert ok["ok"], ok
+    assert fmt.stack_slices({"setup": {"zoom": 2.5}, "stack": {"range_um": 180}}, p) == 6
+    assert fmt.stack_slices({"setup": {"zoom": 2.5}, "stack": {"range_um": 180, "step_um": 70}}, p) == 3
+    assert fmt.stack_slices({"stack": {"range_um": 180}}, p) is None      # the zoom shown decides, at the DSX
+    for bad, said in (({"range_um": 0}, "range_um"), ({"range_um": 100, "window_px": 8}, "window_px"),
+                      ({"range_um": 50}, "3 or more"), ({"range_um": 4000}, "at most 100")):
+        r = fmt.validate_study("s", {"kind": "stack", "setup": {"zoom": 2.5}, "stack": bad}, p)
+        assert not r["ok"] and said in " ".join(r["errors"]), (bad, r)
+    p["limits"]["z_travel_um"] = 80
+    r = fmt.validate_study("s", {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}}, p)
+    assert not r["ok"] and "z_travel_um" in r["errors"][0]
+    assert api.validate({"s": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}}})["images"] == 6
+
+
+# ---------------------------------------------------------------- the reconstruction alone
+def _stack_files(tmp_path, zs, px=128, spec=None):
+    spec = sim.surface_spec({"px": px, **(spec or {})})
+    paths = []
+    for k, z in enumerate(zs):
+        p = tmp_path / f"s_{k:02d}.dsx"
+        dsximage.write_test(p, {"Zposition": z, "ImageDataPerPixelX": 2.0e6}, w=px, h=px,
+                            pattern=lambda x, y, z=z: sim.defocused(px, px, z, spec))
+        paths.append(p)
+    return paths, spec
+
+
+def test_the_reconstruction_finds_the_simulated_surface(tmp_path):
+    zs = [50440 + 35.7 * k for k in range(7)]
+    paths, spec = _stack_files(tmp_path, zs)
+    rec = focusstack.reconstruct(paths, zs)
+    truth = sim.surface_height(128, 128, spec) + spec["z0"] - zs[0]
+    ok = np.isfinite(rec["height"])
+    assert ok.mean() > 0.9
+    err = np.abs(rec["height"][ok] - truth[ok])
+    assert np.median(err) < 6 and np.percentile(err, 90) < 12        # slices 35.7 um apart
+    assert rec["aif"].shape == (128, 128, 3)
+    flat = focusstack.reconstruct(paths, zs, tilt=True)
+    assert flat["plane"]["um_per_px_x"] > 0 and np.nanmin(flat["height"]) == pytest.approx(0, abs=1e-6)
+
+
+def test_no_height_where_the_surface_is_outside_the_stack(tmp_path):
+    zs = [50620 + 35.7 * k for k in range(4)]                       # far above every point of the surface
+    paths, _ = _stack_files(tmp_path, zs)
+    rec = focusstack.reconstruct(paths, zs)
+    assert rec["counts"]["with_height"] / rec["counts"]["pixels"] < 0.1
+    assert rec["counts"]["at_first_or_last"] / rec["counts"]["pixels"] > 0.6     # stack.outside warns above 0.2
+
+
+def test_the_reconstruction_refuses_what_is_not_a_stack(tmp_path):
+    paths, _ = _stack_files(tmp_path, [1, 2, 3])
+    with pytest.raises(ValueError, match="3 images"):
+        focusstack.reconstruct(paths[:2], [1, 2])
+    with pytest.raises(ValueError, match="same Z"):
+        focusstack.reconstruct(paths, [1, 1, 2])
+
+
+def test_a_drifting_stack_is_lined_up(tmp_path, monkeypatch):
+    """A shift between slices (found with a good match) is undone before comparing."""
+    zs = [50440 + 35.7 * k for k in range(7)]
+    paths, spec = _stack_files(tmp_path, zs)
+    k = 5
+    img = dsximage.pixels(paths[k])
+    dsximage.write_test(paths[k], {"Zposition": zs[k]}, w=128, h=128,
+                        pattern=lambda x, y: np.roll(img[..., 1].astype(float) - 128, 3, axis=1))
+    rec = focusstack.reconstruct(paths, zs)
+    sh = rec["shifts"][k]
+    assert sh["applied"] and sh["dx_px"] == pytest.approx(3, abs=0.3)
+
+
+def test_the_map_cells_are_block_means_with_none_for_no_height():
+    h = np.arange(16, dtype=float).reshape(4, 4)
+    h[0, 0] = h[0, 1] = h[1, 0] = h[1, 1] = np.nan
+    x, y, z = focusstack.map_cells(h, 2.0, cells=2)
+    assert x == [2.0, 6.0] and y == [2.0, 6.0]
+    assert z[0][0] is None and z[1][1] == pytest.approx(np.mean([10, 11, 14, 15]))
+
+
+# ---------------------------------------------------------------- a request
+STUDY = {"s": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}, "images": True}}
+
+
+def test_a_stack_request_end_to_end(sim_bridge):
+    sim_bridge.b.fault("surface", {"px": 128})
+    sim_bridge.b.m.z = 50530.0
+    r, s = _run(STUDY)
+    res = s["results"]["s"]
+    assert res["reliable"], res
+    st = res["stack"]
+    assert st["slices_planned"] == 6 and st["presses_per_slice"] == 1 and st["fine_um"] == pytest.approx(35.7,
+                                                                                                         abs=0.5)
+    zs = st["slices_z_um"]
+    assert len(zs) == 6 and all(b - a in (35, 36) for a, b in zip(zs, zs[1:]))
+    assert st["back"]["z_after"] == 50530 and sim_bridge.b.m.z == 50530.0
+    rc = st["reconstruction"]
+    assert rc["counts"]["with_height"] / rc["counts"]["pixels"] > 0.9
+    assert 60 < rc["height"]["span_um"] < 80                          # the dome and tilt: ~70 um
+    assert res["plot_file"] == "s/plot.html"
+    f = requests.find(r["request"])
+    for name in ("stack_height.tif", "stack_height.png", "stack_focused.png", "plot.html", "stack.json"):
+        assert (f / "s" / name).exists(), name
+    page = api.get_file(r["request"], res["plot_file"])
+    assert page["ok"] and page["kind"] == "html"
+    from lab_translator import plotpage
+    assert not plotpage.problems(page["text"])
+    data = plotpage.data_of(page["text"])
+    assert data["unit"] == "um" and len(data["z"]) <= focusstack.MAP_CELLS
+    assert api.get_image(r["request"], "s", height=True)["ok"] and api.get_image(r["request"], "s", focused=True)["ok"]
+    assert api.get_image(r["request"], "s", 5)["ok"]                  # each slice's own PNG
+    names = [c["name"] for c in requests.result(f, "s")["checks"]]
+    assert {"stack.z_rises", "stack.file_z", "stack.z_back", "stack.height_map"} <= set(names)
+    assert all(x["ok"] for x in s["restored"])
+
+
+def test_a_stack_is_reconstructed_again_with_other_settings(sim_bridge):
+    sim_bridge.b.fault("surface", {"px": 128})
+    sim_bridge.b.m.z = 50530.0
+    r, s = _run(STUDY)
+    again = api.reconstruct(r["request"], "s", window_px=15, tilt=True)
+    assert again["ok"], again
+    rc = again["stack"]["reconstruction"]
+    assert rc["settings"]["window_px"] == 15 and rc["settings"]["tilt"] and rc["plane"]
+    stored = requests.result(requests.find(r["request"]), "s")["stack"]["reconstruction"]
+    assert stored["settings"]["window_px"] == 15
+    assert not api.reconstruct(r["request"], "s", window_px=8)["ok"]
+    assert not api.reconstruct(r["request"], "nope")["ok"]
+    assert not api.reconstruct("nope", "s")["ok"]
+
+
+def test_get_file_only_from_the_request_s_folder(sim_bridge):
+    sim_bridge.b.fault("surface", {"px": 96})
+    r, s = _run(STUDY)
+    assert not api.get_file(r["request"], "../../x.html")["ok"]
+    assert not api.get_file(r["request"], "s/stack_height.tif")["ok"]   # not a text kind
+    assert api.get_file(r["request"], "s/stack.json")["ok"]
+    assert not api.get_file("nope", "s/plot.html")["ok"]
+
+
+def test_no_go_ahead_no_stack(sim_bridge):
+    sim_bridge.b.fault("surface", {"px": 96})
+    z0 = sim_bridge.b.m.z
+    r, s = _run(STUDY, said="no")
+    assert s["results"]["s"].get("skipped") and sim_bridge.b.m.z == z0
+
+
+def test_z_back_where_it_was_when_a_press_does_not_move(sim_bridge):
+    """A press that does not move (a Z limit) ends the stack, says why, and Z is put back."""
+    sim_bridge.b.fault("surface", {"px": 96})
+    z0 = sim_bridge.b.m.z
+    calls = {"n": 0}
+    orig = sim_bridge.b._op_invoke
+
+    def stuck_after_two(r, v):
+        if r.get("automation_id") == "btnFarSampleDetailMove":
+            calls["n"] += 1
+            if calls["n"] == 3:
+                sim_bridge.b.fault("z_stuck")
+        orig(r, v)
+        if calls["n"] == 3:
+            sim_bridge.b.fault("z_stuck", False)
+    sim_bridge.b._op_invoke = stuck_after_two
+    r, s = _run(STUDY)
+    res = s["results"]["s"]
+    assert not res["reliable"] and "did not move" in (res.get("error") or "")
+    assert abs(sim_bridge.b.m.z - z0) <= 18
+
+
+def test_the_estimate_and_the_instructions():
+    e = api.validate(STUDY)["studies"]["s"]["estimate"]
+    assert "snap x6" in e["parts"] and "z_step x5" in e["parts"]
+    from dsx_translator import mcp_server
+    assert "stack" in mcp_server.INSTRUCTIONS and "get_file(request, plot_file)" in mcp_server.INSTRUCTIONS
+    assert {"get_file", "reconstruct"} <= set(mcp_server.USER_TOOLS)
+    q = goahead.question_text(["s"], {"z": 1, "zoom": 2.5}, None, goahead.what_moves(STUDY, ["s"]))
+    assert "focus stack (up to 180 um" in q and "cannot be stopped" not in q

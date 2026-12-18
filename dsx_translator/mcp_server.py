@@ -8,7 +8,9 @@ Tools (JSON), phase 3:
   confirm           the person's own go-ahead answer (only when the instrument allows answers from the chat)
   cancel            STOP
   jobs              recent requests, who holds the instrument
-  get_image         a study's image (PNG) to look at
+  get_image         a study's image (PNG) to look at; a stack's height map or all-in-focus image
+  get_file          a result's file as text: its interactive plot page (plot_file), a .csv or .json
+  reconstruct       a stack study's reconstruction again with other settings (no instrument)
   instrument        status: the instrument as DSX-BSW shows it (read only); discover: every control, saved, and
                     a profile proposal for a person to review
 
@@ -40,7 +42,9 @@ autofocus); `series` (images at the spot over time: each one's drift from the fi
 size and the profile's table: a finding, nothing is changed); `measure` (distances or an area on a finished
 request's image from points you give as fractions of the image; no instrument). The stage is never moved in XY.
 `efi` (DSX-BSW's 3D acquisition at the spot: moves Z through range_um, centred on the focus by default; the operator's
-go-ahead first; the height map's statistics in um and a PNG of it). `move` and `panorama` validate but cannot run yet
+go-ahead first; the height map's statistics in um and a PNG of it). `stack` (dsxt's own 3D at the spot: images at Z
+steps made with DSX-BSW's focus buttons, Z put back after; the operator's go-ahead first; dsxt reconstructs a height
+map in um above the lowest slice and an all-in-focus image, with an interactive map page). `move` and `panorama` validate but cannot run yet
 (study_format says what they wait for): say so if asked.
 For `measure`, look at the image (get_image) to place the points; say they are your placement.
 
@@ -52,7 +56,15 @@ validate_studies and fix every error (each says the fix); run_studies; study_sta
 ends. Report each study's `reliable` and, when false, `unreliable_because` word for word; show images with
 get_image when the person wants to see them.
 
-The go-ahead: autofocus moves Z, so a person must approve it first. When study_status shows
+Plot pages: a result's plot_file is an interactive page dsxt wrote of that result, its data whole (a stack's height
+map: hover for x, y and height, zoom, the colour scale's range, contours, the CSV). When a result has one, offer it;
+to show it, get_file(request, plot_file) and give the person the page exactly as returned (in the Claude app: an
+artifact of that HTML). Do not draw a plot of these data of your own in its place, and never change the page: not a
+number, a label or its script. The page checks its own data and says when they differ from what dsxt wrote.
+A stack's heights come from dsxt's own reconstruction, not from DSX-BSW: say so, with its `about` when you report them;
+reconstruct computes them again with other settings (window_px, tilt) when the person asks.
+
+The go-ahead: autofocus, efi and stack move Z, so a person must approve them first. When study_status shows
 awaiting_confirmation, show its question word for word and say where it can be answered (answer_in). Call confirm
 only with the person's own answer, never your own, and only if answer_in lists the chat. STOP: cancel, at once,
 whenever the person asks; never ask "are you sure" first.
@@ -66,7 +78,7 @@ when the request should finish and stop polling."""
 server = _Server("dsx-translator", instructions=INSTRUCTIONS)
 # what a facility user's session serves (labt.sessions.MCPTools): every tool; instrument's discover answers admins only
 USER_TOOLS = ("study_format", "validate_studies", "instrument", "run_studies", "study_status", "confirm", "cancel",
-              "jobs", "get_image")
+              "jobs", "get_image", "get_file", "reconstruct")
 
 
 def _errors_said(fn):
@@ -160,14 +172,32 @@ def jobs() -> dict:
 
 
 @tool
-def get_image(request: str, study: str, index: int = 0, height: bool = False):
-    """A study's image (its PNG preview; index among the study's captures) to look at; height: true for an efi
-    study's height map instead (bright is high). The study must have asked images: true."""
-    r = api.get_image(request, study, index, height)
+def get_image(request: str, study: str, index: int = 0, height: bool = False, focused: bool = False):
+    """A study's image (its PNG preview; index among the study's captures) to look at; height: true for an efi or
+    stack study's height map instead (bright is high; red: no height found); focused: true for a stack study's
+    all-in-focus image. A capture's PNG needs images: true in the study."""
+    r = api.get_image(request, study, index, height, focused)
     if not r.get("ok"):
         raise ToolError("; ".join(r["errors"]))
     with open(r["path"], "rb") as fh:
         return Image(data=fh.read(), format="png")
+
+
+@tool
+def get_file(request: str, path: str) -> dict:
+    """A file of a request's results, whole, as text: the interactive plot page a result names as plot_file (show it
+    exactly as returned), or a .csv / .json of the request. Only that request's own files; on a shared PC, only your
+    own requests'."""
+    return api.get_file(request, path)
+
+
+@tool
+def reconstruct(request: str, study: str, window_px: int | None = None, tilt: bool | None = None,
+                align: bool | None = None) -> dict:
+    """A finished stack study's height map and all-in-focus image computed again from its saved slices, with other
+    settings: window_px (odd 3..41, larger smoother), tilt (true: the best-fit plane removed), align. No instrument;
+    its plot page and pictures are written again."""
+    return api.reconstruct(request, study, window_px=window_px, tilt=tilt, align=align)
 
 
 def main(argv=None) -> None:
