@@ -169,6 +169,28 @@ def preview(path: Path, png: Path, max_px: int = 600, img: np.ndarray | None = N
     return {"path": str(png), "width": im.width, "height": im.height, "scale": step}
 
 
+def texture(img: np.ndarray, tile: int = 40, low: float = 6.0) -> dict:
+    """How much fine detail the image has to focus on: the green channel minus its 5 px local mean (shading out),
+    its spread (std, grey levels) in each tile; the share of tiles under `low`, split by how dark they are. The paper
+    test at the DSX (2026-12-18): a coin's tiles ~30, paper under BF and a polished background 2-4 (no height there
+    from either dsxt's stack or DSX-BSW's 3D)."""
+    g = np.asarray(img)[..., 1].astype(np.float64) if np.ndim(img) == 3 else np.asarray(img, dtype=np.float64)
+    h, w = g.shape
+    if h < tile or w < tile:
+        return {}
+    p = np.pad(g, 3, mode="edge")
+    c = p.cumsum(0).cumsum(1)
+    s = c[5:5 + h, 5:5 + w] - c[0:h, 5:5 + w] - c[5:5 + h, 0:w] + c[0:h, 0:w]
+    hp = g - s / 25.0
+    H, W = h // tile, w // tile
+    sd = hp[:H * tile, :W * tile].reshape(H, tile, W, tile).std(axis=(1, 3))
+    mn = g[:H * tile, :W * tile].reshape(H, tile, W, tile).mean(axis=(1, 3))
+    lo = sd < low
+    return {"median_std": round(float(np.median(sd)), 2), "low_fraction": round(float(lo.mean()), 3),
+            "low_dark_fraction": round(float((lo & (mn < 70)).mean()), 3),
+            "low_bright_fraction": round(float((lo & (mn >= 120)).mean()), 3), "low_below": low, "tile_px": tile}
+
+
 # ---------------------------------------------------------------- the height map (3D files)
 def height_page(tf: tifffile.TiffFile):
     """The page DSX-BSW names HEIGHT (round 8: 1200 x 1200, 16-bit, IFD 2), or None in a 2D file."""

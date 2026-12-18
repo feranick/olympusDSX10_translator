@@ -293,7 +293,7 @@ def from_study(study_dir: Path, slices: list[dict], meta: dict, **settings) -> d
     out = write_outputs(Path(study_dir), rec, px, meta)
     applied = [s for s in rec["shifts"] if s["applied"]]
     return {"slices_used": len(use), "settings": rec["settings"], "pixel_um": px, "counts": rec["counts"],
-            "fit": rec["fit"],
+            "fit": rec["fit"], "texture": dsximage.texture(rec["aif"]),
             "aligned": {"applied": len(applied), "largest_px": round(max([math.hypot(s["dx_px"], s["dy_px"])
                                                                           for s in applied] or [0.0]), 2)},
             "plane": rec["plane"], **out, "about": ABOUT}

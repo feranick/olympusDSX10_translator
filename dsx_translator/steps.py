@@ -365,13 +365,17 @@ def scan_3d(run: Run, s: Study) -> None:
     live_on_first(run)
     res = run.call("acquire_3d", {"folder": str(s.dir), "timeout_s": run.scan_s, "stable_s": run.stable_s})
     live_back_on(run)
-    s.result["efi"].update({k: res.get(k) for k in ("how", "to_file_s", "message", "z_before", "z_after")})
+    s.result["efi"].update({k: res.get(k) for k in ("how", "to_file_s", "message", "z_before", "z_after",
+                                                    "windows_without_message")})
     _z_left_at(run, res)
     s.result["expected_captures"] = 1
     s.result.setdefault("captures", []).append({"file": res.get("file"), "to_file_s": res.get("to_file_s"),
                                                 "dialogs": [{"text": res["message"]}] if res.get("message") else []})
     if res.get("message"):
         raise StepFailed(f"DSX-BSW answered the 3D scan with a message: {res['message']!r}")
+    if res.get("how") == "message":
+        raise StepFailed("DSX-BSW opened a message window during the 3D scan, gone before dsxt could read it, and "
+                         "no .dsx was written by then")
     if not res.get("file"):
         raise StepFailed(f"no .dsx was written for the 3D scan within {run.scan_s / 60:g} min (does Auto save cover "
                          "3D? TESTING G2)")
@@ -505,7 +509,7 @@ def read_files(run: Run, s: Study) -> None:
         try:
             img, has_height = dsximage.read_pixels(p)
             rec["is_3d"] = has_height
-            rec["image"] = dsximage.stats(img)
+            rec["image"] = {**dsximage.stats(img), "texture": dsximage.texture(img)}
             if s.spec.get("images"):
                 rec["png"] = dsximage.preview(p, p.with_suffix(".png"), img=img)
         except ValueError as ex:

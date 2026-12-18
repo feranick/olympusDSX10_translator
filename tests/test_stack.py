@@ -376,3 +376,29 @@ def test_a_stack_compared_with_an_efi_of_the_same_request(sim_bridge):
     c = s["results"]["b"]["stack"]["compared"]
     assert c["study"] == "a" and c["ok"] and c["pixels_compared"] > 1000 and c["diff_png"], c
     assert not api.reconstruct(r["request"], "b", compare="b")["stack"]["compared"]["ok"]   # not an efi
+
+
+def test_the_texture_and_the_lighting_to_try():
+    """The paper test (2026-12-18): a coin's 40 px tiles ~30 grey levels of fine detail, paper under BF and a polished
+    background 2-4; dark featureless areas under BF -> MIX or DF; bright ones -> polished, OBQ or DIC."""
+    from dsx_translator import checks
+    rng = np.random.default_rng(0)
+    coin = np.dstack([np.clip(100 + rng.normal(0, 30, (400, 400)), 0, 255).astype(np.uint8)] * 3)
+    t = dsximage.texture(coin)
+    assert t["low_fraction"] == 0 and t["median_std"] > 20
+    paper = np.full((400, 400, 3), 33, np.uint8)
+    paper[:, 200:] = 180                                             # left dark paper, right a bright mirror
+    paper = np.clip(paper + rng.normal(0, 1.5, paper.shape), 0, 255).astype(np.uint8)
+    t = dsximage.texture(paper)
+    assert t["low_fraction"] >= 0.75 and t["low_dark_fraction"] >= 0.35 and t["low_bright_fraction"] >= 0.35   # the edge tiles have detail
+    tip = checks.lighting_advice("BF", t)
+    assert "MIX or DF" in tip and "polished" in tip
+    assert "BF or MIX" in checks.lighting_advice("DF", {"low_dark_fraction": 0.5})
+
+
+def test_a_study_on_a_featureless_field_warns_and_names_the_lighting(sim_bridge):
+    sim_bridge.b.fault("level", 30)                                  # a flat ramp image, dark: little fine detail
+    r = api.run_studies({"i": {"kind": "image", "images": True}}, wait_s=20, inline=True)
+    s = api.study_status(r["request"], wait_s=30)
+    w = s["results"]["i"].get("warnings") or []
+    assert any("fine detail" in x and "MIX or DF" in x for x in w), w

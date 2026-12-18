@@ -63,6 +63,9 @@ artifact of that HTML). Do not draw a plot of these data of your own in its plac
 number, a label or its script. The page checks its own data and says when they differ from what dsxt wrote.
 A stack's heights come from dsxt's own reconstruction, not from DSX-BSW: say so, with its `about` when you report them;
 reconstruct computes them again with other settings (window_px, tilt) when the person asks.
+Lighting: when a result's warnings say that much of the image has little fine detail (image.texture), tell the person
+in its words which lighting or setting to try (MIX or DF for paper-like surfaces under BF, BF or MIX for smooth ones
+in DF), and offer the study again with that setup.method; do not change the lighting without their word.
 
 The go-ahead: autofocus, efi and stack move Z, so a person must approve them first. When study_status shows
 awaiting_confirmation, show its question word for word and say where it can be answered (answer_in). Call confirm

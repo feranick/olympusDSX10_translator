@@ -79,6 +79,17 @@ def test_the_put_back_on_another_tab_reads_the_range_tab_s_values_before_leaving
     assert back["reached"] and {"preset", "range_um"} <= set(back["read_on_range_tab"])
 
 
+def test_a_window_without_a_message_during_the_scan_is_waited_through(sim_bridge):
+    """The paper test at the DSX (2026-12-18): a window opened 2 s into the 3D scan with no message in it; dsxt took
+    it for one and stopped waiting, and the file came ~5 s later. Now it waits on and notes the window."""
+    sim_bridge.b.fault("progress_window", 4)
+    r, s = _run({"h": {"kind": "efi", "efi": {"range_um": 800}, "images": True}})
+    res = s["results"]["h"]
+    assert res["reliable"], res
+    assert res["efi"]["how"] == "file" and res["efi"]["windows_without_message"]
+    assert res["files"][0]["height"]
+
+
 def test_an_image_after_an_efi_is_taken_in_2d(sim_bridge):
     r, s = _run({"h": {"kind": "efi", "efi": {"range_um": 2000}}, "i": {"kind": "image"}})
     assert s["results"]["i"]["reliable"] and s["results"]["h"]["reliable"], s["results"]

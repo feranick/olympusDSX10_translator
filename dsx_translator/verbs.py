@@ -824,8 +824,12 @@ def v_set_3d(ctx, a):
                    read_on_range_tab=from_range_tab or None)
 
 
-def _wait_3d(ctx: Ctx, folder: Path, before: dict, base: int, timeout: float, stable_s: float) -> tuple[str, str]:
-    """Until the scan's file is written ("file"), DSX-BSW opens a window ("message"), or timeout."""
+def _wait_3d(ctx: Ctx, folder: Path, before: dict, base: int, timeout: float, stable_s: float,
+             windows: list | None = None) -> tuple[str, str]:
+    """Until the scan's file is written ("file"), DSX-BSW shows a message ("message"), or timeout. A new window
+    is a message only if the tree then shows one (C.dialogs): the paper test at the DSX (2026-12-18) had a window open
+    2 s into the scan with no message in it, and the file came ~5 s later; dsxt had stopped waiting. Such windows
+    are noted in `windows`."""
     end, last = min(time.monotonic() + timeout, ctx.deadline), 0.0
     seen: dict[str, tuple[int, float]] = {}
     while time.monotonic() < end:
@@ -838,8 +842,14 @@ def _wait_3d(ctx: Ctx, folder: Path, before: dict, base: int, timeout: float, st
                 return "file", n
         if time.monotonic() - last >= 1.0 * ctx.settle_scale:
             last = time.monotonic()
-            if _window_count(ctx) > base:
-                return "message", ""
+            count = _window_count(ctx)
+            if count > base:
+                if C.dialogs(ctx.read()):
+                    return "message", ""
+                if windows is not None:
+                    windows.append({"after_s": round(timeout - (end - time.monotonic()), 1), "windows": count,
+                                    "message": False})
+                base = count                       # a window without a message (DSX-BSW's progress?): wait on
         time.sleep(0.2 if ctx.every else 0.0)
     return "timeout", ""
 
@@ -856,14 +866,17 @@ def v_acquire_3d(ctx, a):
     before, base = dsx_files(folder), _window_count(ctx)
     ctx.act(C.main_panel_only(ctx.recs, C.THREED["start"]), "invoke")
     t = time.monotonic()
-    how, name = _wait_3d(ctx, folder, before, base, float(a.get("timeout_s", 600)), float(a.get("stable_s", 2.0)))
+    other_windows: list = []
+    how, name = _wait_3d(ctx, folder, before, base, float(a.get("timeout_s", 600)), float(a.get("stable_s", 2.0)),
+                         other_windows)
     secs = round(time.monotonic() - t, 2)
     dlg = C.dialogs(ctx.read())
     msg = dlg[0]["text"] if dlg else None
     closed = dismiss(ctx) if dlg else None
     ctx.settle(1.0)
     return _result(ctx, how=how, file=str(folder / name) if name else None, to_file_s=secs, message=msg,
-                   dismissed=closed, z_before=z0, z_after=ctx.state().get("z"), readout=rd)
+                   dismissed=closed, z_before=z0, z_after=ctx.state().get("z"), readout=rd,
+                   windows_without_message=other_windows or None)
 
 
 # ================================================================ the table: the only verbs there are

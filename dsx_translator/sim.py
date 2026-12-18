@@ -435,7 +435,8 @@ class SimBackend:
         if self.faults.get("missing"):
             return {"running": False, "reachable": False, "why": "DSX-BSW (DSX-BSW-APP.exe) is not running."}
         return {"running": True, "reachable": True, "pid": self.pid, "start_time": round(self.started, 3),
-                "version": VERSION, "session": 1, "session_name": "Console", "windows": 1 + bool(self.m.dialog),
+                "version": VERSION, "session": 1, "session_name": "Console",
+                "windows": 1 + bool(self.m.dialog) + self._progress_window(),
                 "minimized": bool(self.faults.get("minimized")), "title": "DSX-BSW",
                 "why": "reachable: 1 window(s), main 'DSX-BSW' (simulator)"}
 
@@ -646,9 +647,26 @@ class SimBackend:
                             pattern=self._scene(view / optics.PIXELS_KEPT * IMAGE_PX / px))
         self.m.counter += 1
 
-    def _scan3d(self) -> None:
+    def _progress_window(self) -> int:
+        """Fault "progress_window" (the paper test at the DSX, 2026-12-18): a window with no message opens when the 3D
+        scan starts, and the file comes a few looks later."""
+        p = getattr(self, "_pending3d", None)
+        if not p:
+            return 0
+        p["left"] -= 1
+        if p["left"] <= 0:
+            self._pending3d = None
+            self._scan3d(now=True)
+            return 0
+        return 1
+
+    def _scan3d(self, now: bool = False) -> None:
         """Round 8: fewer than 2 steps, DSX-BSW's message; otherwise a .dsx with a HEIGHT page in the Auto save
         folder (fault "3d_no_file": none, as if Auto save did not cover 3D), Z back where it started."""
+        if self.faults.get("progress_window") and not now:
+            self._pending3d = {"left": int(self.faults["progress_window"]) if self.faults["progress_window"] is not True
+                               else 4}
+            return
         start, end = self.span3d()
         pitch = self.pitch3d()
         steps = int((end - start) // pitch) + 1

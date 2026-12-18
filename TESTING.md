@@ -147,8 +147,17 @@ median difference 7.4 um; the slope moved with the slices used (1.47, 1.39, 1.08
 2026.12.18.3 (the stack's own curve width, 265 um; no height where nearly black): 97% compared, correlation 0.92,
 median difference 4.8 um, slope 1.24; what is left is at the relief's edge.
 
+**S4c done (2026-12-18, 2026.12.18.3, a penny, Lincoln's nose)**: the efi's put-back passed from the Start/End tab;
+`compared`: correlation 0.93, median difference 4.5 um, dsxt's relief 1.07 times DSX-BSW's. Across the nose's
+outline (11 points, 215 um either side, each map's background plane removed): the face 28 um above the background by
+DSX-BSW, 39 um by dsxt (`Claude outputs/2026-12-18_penny-nose-relief`). **The paper test** (letter paper on a polished
+background, BF, Z on the background): neither measured the paper (dark and featureless under BF; DSX-BSW's heights
+at the top of its range); the efi was abandoned at a window without a message (fixed in 2026.12.18.4); the paper's
+top was ~790 um above the background. Next: S7 below.
+
 | Test | Steps | Expected |
 |---|---|---|
+| S7 (2026.12.18.4) | The paper's edge again, MIX, Z half-way between the paper's top and the background (-2400 if the paper is still ~790 um up): `{"a": {"kind": "efi", "setup": {"zoom": 2.5, "method": "MIX"}, "efi": {"range_um": 1300, "mode": "fine"}, "images": true}, "b": {"kind": "stack", "setup": {"zoom": 2.5, "method": "MIX"}, "stack": {"range_um": 1300, "compare": "a"}, "images": true}}` | the efi's file read (a window without a message waited through, `windows_without_message`); the paper and the background's scratches with heights in both; the step from the two levels; `image.texture` passes, or its advice says what to try |
 | S4c (2026.12.18.2) | `{"a": {"kind": "efi", "setup": {"zoom": 2.5}, "efi": {"range_um": 900, "mode": "fine"}}, "b": {"kind": "stack", "setup": {"zoom": 2.5, "exposure_ms": 6}, "stack": {"range_um": 900, "compare": "a"}, "images": true}}` | the efi's `restored` all ok (the 3D settings too); b: 13 slices of two presses; `stack.compared`: the median and p90 difference in um, the correlation, both spans; `stack_vs_a.png` |
 | S1 | `{"s1": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}, "images": true}}` | the go-ahead names "Z buttons for a focus stack (up to 180 um of Z, then back where it was)"; at the PC the flyout and the status bar step together, ~36 um a slice; 6 slices; Z back where it was (`stack.back`); `stack.slices_z_um` rising by 35-36; reliable |
 | S2 | The result of S1 | `stack.reconstruction`: heights (span, percentiles), `counts` (with a height, at the ends, unclear), `aligned`; `get_image(..., height=true)` (red: no height) and `focused=true`; the map page: `get_file(request, "s1/plot.html")` shown as it is in the chat, hover and contours sensible over the relief |

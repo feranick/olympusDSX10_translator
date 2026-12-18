@@ -393,11 +393,64 @@ def stack_result(run, s) -> list[dict]:
     return out
 
 
-CAPTURE_CHECKS = [files_written, exposure_ok, no_dialog, same_process, tutorial_off, state_read_after,
+# ---------------------------------------------------------------- contrast: enough detail to measure on, and what light gives more
+LIGHT = {"BF": "bright field", "BFDF": "MIX", "MIX": "MIX", "DF": "dark field", "PBF": "oblique (OBQ)",
+         "OBQ": "oblique (OBQ)", "DIC": "DIC", "PO": "polarised"}
+
+
+def lighting_advice(method: str | None, tex: dict) -> str:
+    """What to try when much of the image has little fine detail (Nicola, 2026-12-18: "if there isn't enough contrast,
+    for any study, suggest different lighting"). Dark featureless areas under BF or OBQ are diffusely scattering
+    surfaces (paper, fabric, a matte or rough area): MIX or DF light them (the paper test: under BF ~2 grey levels of
+    detail, in MIX its fibres). Dark ones under DF are smooth and reflective: BF or MIX. Bright featureless ones are
+    polished: only their scratches and specks can be measured; OBQ or DIC show slopes on them."""
+    m = (method or "").upper()
+    dark, bright = tex.get("low_dark_fraction") or 0, tex.get("low_bright_fraction") or 0
+    tips = []
+    if dark >= 0.15:
+        if m in ("BF", "PBF", "OBQ", "DIC", "PO", ""):
+            tips.append(f"{dark:.0%} of the image is dark and featureless under {LIGHT.get(m, m or 'this light')}: "
+                        "a diffusely scattering surface (paper, fabric, a matte area) shows its detail in MIX or DF "
+                        "(setup.method)")
+        elif m == "DF":
+            tips.append(f"{dark:.0%} of the image is dark and featureless in dark field: a smooth, reflective area: "
+                        "BF or MIX light it")
+        else:
+            tips.append(f"{dark:.0%} of the image is dark and featureless in MIX: more exposure (setup.exposure_ms) "
+                        "or DF for a diffusely scattering surface")
+    if bright >= 0.15:
+        tips.append(f"{bright:.0%} of the image is bright and featureless: a polished or smooth surface, measurable "
+                    "only at its scratches and specks; OBQ or DIC show slopes on it, a higher zoom more of its "
+                    "detail")
+    if not tips:
+        tips.append("much of the image has little fine detail: another method (MIX, DF, OBQ), more light or a "
+                    "higher zoom")
+    return "; ".join(tips)
+
+
+def contrast(run, s) -> list[dict]:
+    """A warning when over 40% of the image has too little fine detail (texture) to focus or measure on, with the
+    lighting to try. For a stack, its all-in-focus image; otherwise the first image."""
+    rec = (s.result.get("stack") or {}).get("reconstruction") or {}
+    tex = rec.get("texture")
+    f = next(iter(s.result.get("files") or []), None)
+    if not tex and f:
+        tex = (f.get("image") or {}).get("texture")
+    if not tex or tex.get("low_fraction") is None:
+        return []
+    method = ((f or {}).get("conditions") or {}).get("ObservationMethod")
+    if tex["low_fraction"] < 0.4:
+        return [_c("image.texture", True, low_fraction=tex["low_fraction"])]
+    return [_warn("image.texture", f"{tex['low_fraction']:.0%} of the image has little fine detail (under "
+                  f"{tex['low_below']:g} grey levels in {tex['tile_px']} px tiles): " + lighting_advice(method, tex),
+                  **{k: tex[k] for k in ("low_fraction", "low_dark_fraction", "low_bright_fraction", "median_std")})]
+
+
+CAPTURE_CHECKS = [files_written, exposure_ok, contrast, no_dialog, same_process, tutorial_off, state_read_after,
                   no_other_change, z_by_others]
 
 CHECKS = {
-    "image": [readback, files_written, file_conditions, exposure_ok, no_dialog, focus_found, z_within, same_process,
+    "image": [readback, files_written, file_conditions, exposure_ok, contrast, no_dialog, focus_found, z_within, same_process,
               tutorial_off, state_read_after, no_other_change, z_by_others],
     "focus": [readback, focus_found, z_within, same_process, tutorial_off, state_read_after, no_other_change,
               z_by_others],
@@ -405,8 +458,8 @@ CHECKS = {
     "calibration": [readback, *CAPTURE_CHECKS, calibration_lines, calibration_vs_file],
     "measure": [measured],
     "stack": [readback, stack_plan_ok, files_written, file_conditions, exposure_ok, stack_moved, stack_back,
-              stack_result, no_dialog, same_process, tutorial_off, state_read_after, no_other_change, z_by_others],
-    "efi": [readback, efi_plan, efi_written, file_conditions, exposure_ok, efi_file, no_dialog, same_process, tutorial_off,
+              stack_result, contrast, no_dialog, same_process, tutorial_off, state_read_after, no_other_change, z_by_others],
+    "efi": [readback, efi_plan, efi_written, file_conditions, exposure_ok, contrast, efi_file, no_dialog, same_process, tutorial_off,
             state_read_after, no_other_change, z_by_others],
 }
 
