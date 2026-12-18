@@ -169,26 +169,33 @@ def preview(path: Path, png: Path, max_px: int = 600, img: np.ndarray | None = N
     return {"path": str(png), "width": im.width, "height": im.height, "scale": step}
 
 
-def texture(img: np.ndarray, tile: int = 40, low: float = 6.0) -> dict:
-    """How much fine detail the image has to focus on: the green channel minus its 5 px local mean (shading out),
-    its spread (std, grey levels) in each tile; the share of tiles under `low`, split by how dark they are. The paper
-    test at the DSX (2026-12-18): a coin's tiles ~30, paper under BF and a polished background 2-4 (no height there
-    from either dsxt's stack or DSX-BSW's 3D)."""
+def texture(img: np.ndarray, tile: int = 40, low: float = 1.5, block: int = 4) -> dict:
+    """How much fine detail the image has to focus on: the green channel in `block`-pixel means (camera noise down by
+    the block's side), minus its 5-block local mean (shading out), its spread (grey levels) in each `tile`-pixel
+    tile; the share of tiles under `low`, split by how dark they are. Calibrated on the DSX (2026-12-18): a coin's
+    tiles ~20; letter paper in MIX in focus ~2 (heights on 95% of it), out of focus ~0.75; paper under BF ~1 (no
+    heights). Single-pixel spreads could not tell paper's faint fibres (MIX, ~2) from camera noise on a polished
+    surface (~1.5-4): the first version of this check (6 grey levels, single pixels) called a measurable paper
+    featureless. One image judges only what is in focus in it."""
     g = np.asarray(img)[..., 1].astype(np.float64) if np.ndim(img) == 3 else np.asarray(img, dtype=np.float64)
-    h, w = g.shape
+    h, w = (g.shape[0] // block) * block, (g.shape[1] // block) * block
     if h < tile or w < tile:
         return {}
-    p = np.pad(g, 3, mode="edge")
+    d = g[:h, :w].reshape(h // block, block, w // block, block).mean(axis=(1, 3))
+    H, W = d.shape
+    p = np.pad(d, 3, mode="edge")
     c = p.cumsum(0).cumsum(1)
-    s = c[5:5 + h, 5:5 + w] - c[0:h, 5:5 + w] - c[5:5 + h, 0:w] + c[0:h, 0:w]
-    hp = g - s / 25.0
-    H, W = h // tile, w // tile
-    sd = hp[:H * tile, :W * tile].reshape(H, tile, W, tile).std(axis=(1, 3))
-    mn = g[:H * tile, :W * tile].reshape(H, tile, W, tile).mean(axis=(1, 3))
+    s = c[5:5 + H, 5:5 + W] - c[0:H, 5:5 + W] - c[5:5 + H, 0:W] + c[0:H, 0:W]
+    hp = d - s / 25.0
+    t = max(1, tile // block)
+    TH, TW = H // t, W // t
+    sd = hp[:TH * t, :TW * t].reshape(TH, t, TW, t).std(axis=(1, 3))
+    mn = d[:TH * t, :TW * t].reshape(TH, t, TW, t).mean(axis=(1, 3))
     lo = sd < low
     return {"median_std": round(float(np.median(sd)), 2), "low_fraction": round(float(lo.mean()), 3),
             "low_dark_fraction": round(float((lo & (mn < 70)).mean()), 3),
-            "low_bright_fraction": round(float((lo & (mn >= 120)).mean()), 3), "low_below": low, "tile_px": tile}
+            "low_bright_fraction": round(float((lo & (mn >= 120)).mean()), 3), "low_below": low, "tile_px": tile,
+            "block_px": block}
 
 
 # ---------------------------------------------------------------- the height map (3D files)

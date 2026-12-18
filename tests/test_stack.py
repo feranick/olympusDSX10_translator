@@ -379,25 +379,46 @@ def test_a_stack_compared_with_an_efi_of_the_same_request(sim_bridge):
 
 
 def test_the_texture_and_the_lighting_to_try():
-    """The paper test (2026-12-18): a coin's 40 px tiles ~30 grey levels of fine detail, paper under BF and a polished
-    background 2-4; dark featureless areas under BF -> MIX or DF; bright ones -> polished, OBQ or DIC."""
+    """Calibrated at the DSX (2026-12-18): a coin's tiles ~20 grey levels in 4 px blocks; paper's faint fibres in MIX
+    ~2, which single pixels could not tell from camera noise on a polished surface (the first check called a
+    measurable paper featureless); noise alone falls under 1.5 in 4 px blocks. Dark areas with nothing under BF ->
+    MIX or DF; bright ones -> polished, OBQ or DIC."""
     from dsx_translator import checks
     rng = np.random.default_rng(0)
     coin = np.dstack([np.clip(100 + rng.normal(0, 30, (400, 400)), 0, 255).astype(np.uint8)] * 3)
-    t = dsximage.texture(coin)
-    assert t["low_fraction"] == 0 and t["median_std"] > 20
-    paper = np.full((400, 400, 3), 33, np.uint8)
-    paper[:, 200:] = 180                                             # left dark paper, right a bright mirror
-    paper = np.clip(paper + rng.normal(0, 1.5, paper.shape), 0, 255).astype(np.uint8)
-    t = dsximage.texture(paper)
-    assert t["low_fraction"] >= 0.75 and t["low_dark_fraction"] >= 0.35 and t["low_bright_fraction"] >= 0.35   # the edge tiles have detail
-    tip = checks.lighting_advice("BF", t)
+    assert dsximage.texture(coin)["low_fraction"] == 0
+    # faint texture a few pixels across (paper's fibres in MIX): amplitude ~3, passes
+    f = np.fft.fft2(rng.normal(0, 1, (400, 400)))
+    ky, kx = np.meshgrid(np.fft.fftfreq(400), np.fft.fftfreq(400), indexing="ij")
+    fib = np.real(np.fft.ifft2(f * np.exp(-2 * np.pi ** 2 * 2.5 ** 2 * (kx ** 2 + ky ** 2))))
+    paper = np.clip(150 + fib / fib.std() * 3 + rng.normal(0, 1.5, fib.shape), 0, 255).astype(np.uint8)
+    assert dsximage.texture(np.dstack([paper] * 3))["low_fraction"] < 0.4
+    # camera noise alone, dark on the left and bright on the right: flagged, both kinds
+    flat = np.full((400, 400), 33.0)
+    flat[:, 200:] = 180
+    flat = np.clip(flat + rng.normal(0, 1.5, flat.shape), 0, 255).astype(np.uint8)
+    t = dsximage.texture(np.dstack([flat] * 3))
+    assert t["low_fraction"] >= 0.75 and t["low_dark_fraction"] >= 0.35 and t["low_bright_fraction"] >= 0.35
+    tip = checks.lighting_advice("BF", t["low_dark_fraction"], t["low_bright_fraction"])
     assert "MIX or DF" in tip and "polished" in tip
-    assert "BF or MIX" in checks.lighting_advice("DF", {"low_dark_fraction": 0.5})
+    assert "BF or MIX" in checks.lighting_advice("DF", 0.5, 0.0)
+
+
+def test_a_stack_judges_contrast_by_where_it_found_no_height(tmp_path):
+    """The paper test in MIX (2026-12-18): the paper had heights on 95%, the polished background only at its
+    scratches: only the bright part is flagged, as polished; the margin left by the alignment is not counted."""
+    h = np.full((100, 100), 5.0)
+    h[:, 60:] = np.nan                                               # the polished half: no height
+    aif = np.full((100, 100, 3), 150, np.uint8)
+    edge = np.zeros((100, 100), bool)
+    edge[:2], edge[-2:], edge[:, :2], edge[:, -2:] = True, True, True, True
+    m = focusstack.missing_where({"height": h, "aif": aif, "edge": edge})
+    assert 0.39 < m["fraction"] < 0.42 and m["dark_fraction"] == 0 and m["bright_fraction"] == m["fraction"]
 
 
 def test_a_study_on_a_featureless_field_warns_and_names_the_lighting(sim_bridge):
-    sim_bridge.b.fault("level", 30)                                  # a flat ramp image, dark: little fine detail
+    sim_bridge.b.fault("level", 30)                                  # dark, and nothing but camera noise
+    sim_bridge.b.fault("flat")
     r = api.run_studies({"i": {"kind": "image", "images": True}}, wait_s=20, inline=True)
     s = api.study_status(r["request"], wait_s=30)
     w = s["results"]["i"].get("warnings") or []

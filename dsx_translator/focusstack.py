@@ -193,7 +193,7 @@ def reconstruct(paths: list, z_um: list, window_px: int = 9, min_ratio: float = 
         height = height - (coef[0] * gx + coef[1] * gy + coef[2])
         height -= np.nanmin(height)              # flattened: um above its lowest point
         plane = {"um_per_px_x": float(coef[0]), "um_per_px_y": float(coef[1])}
-    return {"height": height, "aif": aif, "best": best, "ratio": ratio, "ok": ok, "z": z.tolist(),
+    return {"height": height, "aif": aif, "best": best, "ratio": ratio, "ok": ok, "edge": edge, "z": z.tolist(),
             "files": [str(p) for p in paths], "shifts": shifts, "plane": plane, "fit": fit,
             "counts": {"pixels": int(h * w), "with_height": int(ok.sum()), "at_first_or_last": int((~inner).sum()),
                        "unclear": int(((ratio < min_ratio) & inner).sum()), "featureless": int((~textured).sum()),
@@ -284,6 +284,19 @@ def write_outputs(folder: Path, rec: dict, pixel_um: float | None, meta: dict) -
     return out
 
 
+def missing_where(rec: dict) -> dict:
+    """Where the stack found no height, by how the all-in-focus image looks there (the stack's own evidence: the
+    paper test, 2026-12-18, MIX: the paper had heights on 95% though one image's texture called it featureless):
+    the share of the image (the alignment's margin left out) without a height, and of it dark (grey < 70) and bright
+    (>= 120)."""
+    inside = ~rec["edge"]
+    none = ~np.isfinite(rec["height"]) & inside
+    g = analysis.gray(rec["aif"])
+    n = max(1, int(inside.sum()))
+    return {"fraction": round(float(none.sum() / n), 3), "dark_fraction": round(float((none & (g < 70)).sum() / n), 3),
+            "bright_fraction": round(float((none & (g >= 120)).sum() / n), 3)}
+
+
 def from_study(study_dir: Path, slices: list[dict], meta: dict, **settings) -> dict:
     """Reconstruct a stack study's slices ([{file, z_um}]) and write its outputs; the summary for its result."""
     use = [s for s in slices if s.get("file") and s.get("z_um") is not None and Path(s["file"]).exists()]
@@ -293,7 +306,7 @@ def from_study(study_dir: Path, slices: list[dict], meta: dict, **settings) -> d
     out = write_outputs(Path(study_dir), rec, px, meta)
     applied = [s for s in rec["shifts"] if s["applied"]]
     return {"slices_used": len(use), "settings": rec["settings"], "pixel_um": px, "counts": rec["counts"],
-            "fit": rec["fit"], "texture": dsximage.texture(rec["aif"]),
+            "fit": rec["fit"], "missing": missing_where(rec), "texture": dsximage.texture(rec["aif"]),
             "aligned": {"applied": len(applied), "largest_px": round(max([math.hypot(s["dx_px"], s["dy_px"])
                                                                           for s in applied] or [0.0]), 2)},
             "plane": rec["plane"], **out, "about": ABOUT}

@@ -705,6 +705,9 @@ class SimBackend:
         if self.faults.get("drift"):
             dx, dy = (v * self.m.counter / pixel_um for v in self.faults["drift"])
             return lambda x, y: texture(x + dx, y + dy)
+        if self.faults.get("flat"):          # nothing to focus on: camera noise only (the paper test, 2026-12-18)
+            rng = np.random.default_rng(self.m.counter)
+            return lambda x, y: rng.normal(0, 1.5, np.shape(x))
         if self.faults.get("surface"):
             return lambda x, y: defocused(x.shape[1], x.shape[0], self.m.z, surface_spec(self.faults["surface"]))
         return dsximage.ramp

@@ -398,53 +398,55 @@ LIGHT = {"BF": "bright field", "BFDF": "MIX", "MIX": "MIX", "DF": "dark field", 
          "OBQ": "oblique (OBQ)", "DIC": "DIC", "PO": "polarised"}
 
 
-def lighting_advice(method: str | None, tex: dict) -> str:
-    """What to try when much of the image has little fine detail (Nicola, 2026-12-18: "if there isn't enough contrast,
-    for any study, suggest different lighting"). Dark featureless areas under BF or OBQ are diffusely scattering
-    surfaces (paper, fabric, a matte or rough area): MIX or DF light them (the paper test: under BF ~2 grey levels of
-    detail, in MIX its fibres). Dark ones under DF are smooth and reflective: BF or MIX. Bright featureless ones are
-    polished: only their scratches and specks can be measured; OBQ or DIC show slopes on them."""
+def lighting_advice(method: str | None, dark: float, bright: float) -> str:
+    """What to try where much of the image gave nothing to measure (Nicola, 2026-12-18: "if there isn't enough
+    contrast, for any study, suggest different lighting"). Dark areas under BF or OBQ are diffusely scattering
+    surfaces (paper, fabric, a matte or rough area): MIX or DF light them (the paper test: no heights under BF, heights
+    on 95% of the paper in MIX). Dark ones under DF are smooth and reflective: BF or MIX. Bright ones are polished:
+    only their scratches and specks can be measured; OBQ or DIC show slopes on them."""
     m = (method or "").upper()
-    dark, bright = tex.get("low_dark_fraction") or 0, tex.get("low_bright_fraction") or 0
     tips = []
     if dark >= 0.15:
         if m in ("BF", "PBF", "OBQ", "DIC", "PO", ""):
-            tips.append(f"{dark:.0%} of the image is dark and featureless under {LIGHT.get(m, m or 'this light')}: "
-                        "a diffusely scattering surface (paper, fabric, a matte area) shows its detail in MIX or DF "
-                        "(setup.method)")
+            tips.append(f"{dark:.0%} of the image is dark there under {LIGHT.get(m, m or 'this light')}: a diffusely "
+                        "scattering surface (paper, fabric, a matte area) shows its detail in MIX or DF (setup.method)")
         elif m == "DF":
-            tips.append(f"{dark:.0%} of the image is dark and featureless in dark field: a smooth, reflective area: "
-                        "BF or MIX light it")
+            tips.append(f"{dark:.0%} of the image is dark there in dark field: a smooth, reflective area: BF or MIX "
+                        "light it")
         else:
-            tips.append(f"{dark:.0%} of the image is dark and featureless in MIX: more exposure (setup.exposure_ms) "
-                        "or DF for a diffusely scattering surface")
+            tips.append(f"{dark:.0%} of the image is dark there in MIX: more exposure (setup.exposure_ms), or DF for "
+                        "a diffusely scattering surface")
     if bright >= 0.15:
-        tips.append(f"{bright:.0%} of the image is bright and featureless: a polished or smooth surface, measurable "
-                    "only at its scratches and specks; OBQ or DIC show slopes on it, a higher zoom more of its "
-                    "detail")
+        tips.append(f"{bright:.0%} of the image is bright there: a polished or smooth surface, measurable only at its "
+                    "scratches and specks; OBQ or DIC show slopes on it, a higher zoom more of its detail")
     if not tips:
-        tips.append("much of the image has little fine detail: another method (MIX, DF, OBQ), more light or a "
-                    "higher zoom")
+        tips.append("another method (MIX, DF, OBQ), more light or a higher zoom")
     return "; ".join(tips)
 
 
 def contrast(run, s) -> list[dict]:
-    """A warning when over 40% of the image has too little fine detail (texture) to focus or measure on, with the
-    lighting to try. For a stack, its all-in-focus image; otherwise the first image."""
-    rec = (s.result.get("stack") or {}).get("reconstruction") or {}
-    tex = rec.get("texture")
+    """A warning, with the lighting to try, when much of the image gives nothing to measure. A stack: where it found
+    no height (over 40% of the image), judged by its all-in-focus image. Otherwise the image's fine detail in 4 px
+    blocks (dsximage.texture; for efi DSX-BSW's all-in-focus image): over 40% of it under 1.5 grey levels; one image
+    judges only what is in focus in it, so that warning says so."""
     f = next(iter(s.result.get("files") or []), None)
-    if not tex and f:
-        tex = (f.get("image") or {}).get("texture")
+    method = ((f or {}).get("conditions") or {}).get("ObservationMethod")
+    miss = ((s.result.get("stack") or {}).get("reconstruction") or {}).get("missing")
+    if miss:
+        if miss["fraction"] < 0.4:
+            return [_c("image.contrast", True, no_height=miss["fraction"])]
+        return [_warn("image.contrast", f"no height for {miss['fraction']:.0%} of the image: "
+                      + lighting_advice(method, miss["dark_fraction"], miss["bright_fraction"]),
+                      no_height=miss["fraction"], dark=miss["dark_fraction"], bright=miss["bright_fraction"])]
+    tex = ((f or {}).get("image") or {}).get("texture")
     if not tex or tex.get("low_fraction") is None:
         return []
-    method = ((f or {}).get("conditions") or {}).get("ObservationMethod")
     if tex["low_fraction"] < 0.4:
-        return [_c("image.texture", True, low_fraction=tex["low_fraction"])]
-    return [_warn("image.texture", f"{tex['low_fraction']:.0%} of the image has little fine detail (under "
-                  f"{tex['low_below']:g} grey levels in {tex['tile_px']} px tiles): " + lighting_advice(method, tex),
+        return [_c("image.contrast", True, low_fraction=tex["low_fraction"])]
+    return [_warn("image.contrast", f"{tex['low_fraction']:.0%} of the image has little fine detail where it is "
+                  "in focus (under {:g} grey levels): ".format(tex["low_below"])
+                  + lighting_advice(method, tex["low_dark_fraction"], tex["low_bright_fraction"]),
                   **{k: tex[k] for k in ("low_fraction", "low_dark_fraction", "low_bright_fraction", "median_std")})]
-
 
 CAPTURE_CHECKS = [files_written, exposure_ok, contrast, no_dialog, same_process, tutorial_off, state_read_after,
                   no_other_change, z_by_others]
