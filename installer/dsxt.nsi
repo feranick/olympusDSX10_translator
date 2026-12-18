@@ -286,11 +286,22 @@ Section /o "Start the session at log-in (every account)" SecLogin
     "$INSTDIR\python\pythonw.exe" 0 SW_SHOWMINIMIZED
 SectionEnd
 
-; The facility session (labt): users' chats reach the session's HTTPS port from their own computers.
+; The facility session (labt): users' chats reach the session's HTTPS port from their own computers. On every network
+; category: a rule for domain and private networks never applied on a PC whose network Windows calls Public (innot's
+; tester, 2026-12-17). Tied to this setup's Python (pythonw.exe: the shortcuts; python.exe: `dsxt session` in its
+; shell), whose earlier inbound rules go first: a Cancel on Windows' own question about it adds a block rule, which wins
+; over an allow rule; a rule for the program keeps Windows from asking again. The same commands as labt's
+; tls.firewall_commands (labt 2026.12.18.2; tests/test_installer.py checks that they agree).
 Section "Open port 8873 for users' chats (facility PC)" SecFirewall
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\pythonw.exe"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\python.exe"'
+  Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="dsxt session"'
   Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="dsxt session" dir=in action=allow protocol=TCP localport=8873 profile=domain,private'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="dsxt session" dir=in action=allow program="$INSTDIR\python\pythonw.exe" protocol=TCP localport=8873 profile=any'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="dsxt session" dir=in action=allow program="$INSTDIR\python\python.exe" protocol=TCP localport=8873 profile=any'
   Pop $0
 SectionEnd
 
@@ -317,7 +328,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The dsxt commands, the session (the bridge in a window; on a facility PC, labt's session for users' chats), the admin page, the MCP server, a private Python with every package (numpy, tifffile, Pillow, comtypes, mcp, labt, Tk), the guides and examples."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "dsxt and dsxt-mcp for every account, also over SSH (the Claude app's entry is then simply dsxt-mcp)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Every account: dsxt session, dsxt PowerShell, the guides, Connect from another computer. Administrators only: Uninstall."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "A facility PC (dsxt admin init): the firewall lets users' chats reach dsxt session on TCP 8873 (domain and private networks). Off: no one else can pair."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "A facility PC (dsxt admin init): the firewall lets users' chats reach dsxt session on TCP 8873 (every network: domain, private and public; this setup's Python only). Off: no one else can pair."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "dsxt session on the common desktop: every account that logs on to this PC sees it."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecLogin} "dsxt session starts minimized at every log-in, in the desktop where DSX-BSW runs. Off: start it from the Start menu when needed."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
@@ -364,6 +375,10 @@ Section "Uninstall"
   DeleteRegKey HKLM "${UNINSTKEY}"
   DeleteRegKey HKLM "Software\dsxt"
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="dsxt session"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\pythonw.exe"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\python.exe"'
   Pop $0
   DetailPrint "Kept: every account's profile and results (~\dsxt, ~\dsxt_runs), and the facility folder (C:\ProgramData\dsxt) if there is one."
 SectionEnd

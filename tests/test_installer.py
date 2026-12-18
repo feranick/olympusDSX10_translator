@@ -138,3 +138,25 @@ def test_the_session_is_on_every_account_s_desktop():
     assert "SetShellVarContext all" in init[:init.index("FunctionEnd")]        # $DESKTOP: the common desktop
     sec = nsi[nsi.index('Section "Session on every account\'s desktop"'):]
     assert not sec.startswith('Section /o')                                    # on by default
+
+
+def test_the_firewall_section_runs_labt_s_commands():
+    """labt 2026.12.18.2 (innot's tester, 2026-12-17/18): the session's rule on every network category (a Public
+    network got none with profile=domain,private), tied to this setup's pythonw.exe and python.exe after their
+    earlier inbound rules are deleted (a Cancel on Windows' question leaves a block rule that wins). The setup's
+    section runs exactly labt's tls.firewall_commands, and the uninstaller deletes the same rules."""
+    import re
+    from lab_translator import tls
+    nsi = (ROOT / "installer" / "dsxt.nsi").read_text(encoding="utf-8")
+    sec = nsi[nsi.index('Section "Open port 8873'):]
+    sec = sec[:sec.index("SectionEnd")]
+    ran = re.findall(r"nsExec::ExecToLog '([^']+)'", sec)
+    progs = [r"$INSTDIR\python\pythonw.exe", r"$INSTDIR\python\python.exe"]
+    assert ran == tls.firewall_commands("dsxt session", 8873, progs)
+    assert "domain,private" not in nsi
+    un = nsi[nsi.index('Section "Uninstall"'):]
+    for p in progs:
+        assert f'netsh advfirewall firewall delete rule name=all dir=in program="{p}"' in un
+    assert 'netsh advfirewall firewall delete rule name="dsxt session"' in un
+    # the shortcuts run that pythonw.exe: the program the rule names
+    assert '"$INSTDIR\\python\\pythonw.exe" "-m dsx_translator.cli session' in nsi

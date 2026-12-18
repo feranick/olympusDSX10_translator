@@ -109,9 +109,12 @@ changes until an admin makes the facility folder.
 6. **Your own SSH entry** (`dsxt-mcp`) stays the admin's way in. While someone else has a session its requests are
    refused, saying whose session it is: end it from the admin page first if you need the DSX.
 
-The installer opens TCP port 8873 in Windows' firewall for the users' chats (domain and private networks; the section
-"Open port 8873 for users' chats"); a university network may also need it open between the users' computers and
-the PC.
+The installer opens TCP port 8873 in Windows' firewall for the users' chats (the section "Open port 8873 for users'
+chats"): on every network category (domain, private and public: a PC whose network Windows calls Public got no rule
+before 2026.12.18.5), for this setup's Python only, after deleting any earlier inbound rule for it (a Cancel on
+Windows' own question about pythonw.exe leaves a block rule that wins over the allow rule). The admin page's "For
+users" says what still stops users' chats, with the commands that fix it. A university network may also need the port
+open between the users' computers and the PC.
 
 ## Building the installer
 
