@@ -27,8 +27,8 @@ from lab_translator.instrument import Instrument, Limit
 
 from . import __version__, config, profile
 
-KINDS = ("image", "focus", "series", "calibration", "measure", "efi")
-DEFAULT_KINDS = ("image", "series", "measure")          # no Z moves until an admin allows focus and efi
+KINDS = ("image", "focus", "series", "calibration", "measure", "efi", "stack")
+DEFAULT_KINDS = ("image", "series", "measure")          # no Z moves until an admin allows focus, efi or stack
 
 LIMITS = [
     Limit("study_minutes_max", "longest study", "min", "study_minutes_max"),

@@ -280,3 +280,23 @@ def test_after_a_swap_the_objective_is_the_live_one(tmp_path):
     R.objective = None
     row = optics.zoom_row(checks.objective_table(R, {"ObjectiveLensMagnification": 10}), 0)
     assert row["pixel_um"] == pytest.approx(1.6156, abs=1e-3)           # not known live: the file's
+
+
+def test_drift_on_flat_image_returns_zero_without_warnings():
+    import warnings
+    flat = np.full((64, 64), 100.0)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        d = analysis.drift(flat, flat)
+    assert d == {"dx_px": 0.0, "dy_px": 0.0, "match": 0.0}
+    assert not caught
+
+
+def test_measure_rejects_negative_index(sim_bridge):
+    r = api.run_studies({"a": {"kind": "image"}}, wait_s=1, inline=True)
+    _finished(r["request"])
+    m = {"kind": "measure", "measure": {"request": r["request"], "study": "a", "index": -1, "what": "distance",
+                                        "points": [[0, 0], [0.5, 0]]}}
+    r2 = api.run_studies({"m": m}, wait_s=1, inline=True)
+    res = _finished(r2["request"])["results"]["m"]
+    assert not res["reliable"] and "has no image -1" in (res.get("error") or "")

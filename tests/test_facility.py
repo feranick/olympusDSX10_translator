@@ -239,3 +239,25 @@ def test_a_chat_answers_only_its_own_accounts_go_ahead(fac, sim_bridge, monkeypa
         assert not out["ok"] and "another account" in out["errors"][0]
     assert api.confirm(r["request"], "yes")["ok"]
     assert _finished(r["request"])["state"] == "finished"
+
+
+def test_facility_policy_allows_stack_kind(fac, monkeypatch):
+    """stack is in facility.KINDS (not DEFAULT_KINDS: it moves Z), so an admin can grant it in policy.json."""
+    assert "stack" in dfac.KINDS and "stack" not in dfac.DEFAULT_KINDS
+    pol, _ = fac.load_policy()
+    pol["users"][current_user()]["kinds"] = ["image", "stack"]
+    fac.save_policy(pol, "test: allow stack")
+    monkeypatch.setenv("DSXT_ACCESS", "user")
+    v = api.validate_request({"s": {"kind": "stack", "setup": {"zoom": 2.5}, "stack": {"range_um": 180}}})
+    assert v["ok"] and "stack" in api.study_format()["format"]["kinds"], v
+
+
+def test_get_image_refuses_another_accounts_request_on_a_facility_pc(fac, sim_bridge, monkeypatch):
+    r = api.run_studies({"a": {"kind": "image", "images": True}}, wait_s=2, inline=True)
+    assert r["ok"] and _finished(r["request"])["state"] == "finished"
+    assert api.get_image(r["request"], "a", 0)["ok"]
+    assert not api.get_image(r["request"], "a", -1)["ok"]
+    with monkeypatch.context() as m:
+        m.setattr("lab_translator.facility.current_user", lambda: "another-account")
+        out = api.get_image(r["request"], "a", 0)
+        assert not out["ok"] and "another account" in out["errors"][0]

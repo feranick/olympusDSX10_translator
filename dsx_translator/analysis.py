@@ -42,7 +42,7 @@ def _upsampled_dft(data: np.ndarray, region: int, upsample: int, offsets: tuple[
     x_out = (np.arange(region) - offsets[1])[None, :]
     ker_y = np.exp((-im2pi / (ny * upsample)) * (ky * y_out))
     ker_x = np.exp((-im2pi / (nx * upsample)) * (kx * x_out))
-    return ker_y.T @ data @ ker_x
+    return np.dot(np.dot(ker_y.T, data), ker_x)
 
 
 def _register(a: np.ndarray, b: np.ndarray, upsample: int) -> tuple[float, float]:
@@ -51,6 +51,10 @@ def _register(a: np.ndarray, b: np.ndarray, upsample: int) -> tuple[float, float
     fa = np.fft.fft2((a - a.mean()) * win)
     fb = np.fft.fft2((b - b.mean()) * win)
     cc = fa * np.conj(fb)
+    scale = float(np.max(np.abs(cc)))
+    if not scale or not math.isfinite(scale):
+        return 0.0, 0.0
+    cc = cc / scale
     xc = np.fft.ifft2(cc)
     iy, ix = np.unravel_index(int(np.argmax(np.abs(xc))), xc.shape)
     ny, nx = a.shape

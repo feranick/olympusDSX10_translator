@@ -163,3 +163,16 @@ def test_describe_filtered_always_has_example(prof):
     restricted = fmt.describe(prof, allowed_kinds=("efi", "series"))
     assert restricted["example"] == fmt.EXAMPLE and restricted["example_note"] == fmt.EXAMPLE_FALLBACK_NOTE
     assert "example_note" not in fmt.describe(prof)
+
+
+def test_boolean_bypass_rejected_in_format_and_profile(prof):
+    bad_cal = fmt.validate_study("c", {"kind": "calibration",
+                                       "calibration": {"target": "micrometer", "pitch_um": 50,
+                                                       "zoom_positions": [True, False]}}, prof)
+    assert not bad_cal["ok"] and any("zoom_positions" in e for e in bad_cal["errors"])
+    bad_prof = profile.default()
+    bad_prof["limits"]["z_travel_um"] = True
+    assert any("limits.z_travel_um" in e for e in profile.check(bad_prof))
+    bad_prof = profile.default()
+    bad_prof["zoom"]["positions"] = [False, True]
+    assert any("zoom.positions" in e for e in profile.check(bad_prof))

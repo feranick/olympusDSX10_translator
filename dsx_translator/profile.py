@@ -159,19 +159,24 @@ def propose(discovery: dict) -> dict:
     return prof
 
 
+def _is_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def check(prof: dict) -> list[str]:
     """What is wrong with a profile a person wants to import: errors that say the fix."""
     errs = []
     lim = prof.get("limits") or {}
     for k in LIMIT_KEYS:
         v = lim.get(k, DEFAULT["limits"][k])
-        if not isinstance(v, (int, float)) or v < 0:
+        if not _is_num(v) or v < 0:
             errs.append(f"limits.{k} = {v!r}: a number >= 0")
     b = prof.get("brightness") or {}
-    if not (isinstance(b.get("min"), (int, float)) and isinstance(b.get("max"), (int, float)) and b["min"] < b["max"]):
+    if not (_is_num(b.get("min")) and _is_num(b.get("max")) and b["min"] < b["max"]):
         errs.append("brightness: min < max, numbers")
     zp = (prof.get("zoom") or {}).get("positions")
-    if not (isinstance(zp, list) and len(zp) == 2 and zp[0] <= zp[1]):
+    if not (isinstance(zp, list) and len(zp) == 2 and all(isinstance(x, int) and not isinstance(x, bool) for x in zp)
+            and zp[0] <= zp[1]):
         errs.append("zoom.positions: [first, last]")
     bad = [m for m in prof.get("methods") or [] if m not in METHOD_IDS.values()]
     if bad or not prof.get("methods"):

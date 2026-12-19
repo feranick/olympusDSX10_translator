@@ -360,7 +360,7 @@ def stack_back(run, s) -> list[dict]:
     now, want = b.get("z_after"), st.get("z_found_um")
     ok = now is not None and want is not None and abs(now - want) <= tol
     return [_c("stack.z_back", ok, f"Z ended at {now} um, not back at {want} um (within {tol:.0f}): "
-               f"{b.get('stopped') or 'off'}; check the focus", z_found_um=want, z_after_um=now)]
+               f"{b.get('stopped') or b.get('error') or 'off'}; check the focus", z_found_um=want, z_after_um=now)]
 
 
 def stack_result(run, s) -> list[dict]:

@@ -347,7 +347,7 @@ def check_calibration(st, prof) -> list[str]:
                                                                      "pitch in um, more than 0"]
     lo, hi = prof["zoom"]["positions"]
     zp = b.get("zoom_positions", [])
-    if not isinstance(zp, list) or not all(isinstance(z, int) and lo <= z <= hi for z in zp) or len(zp) > 16:
+    if not isinstance(zp, list) or not all(isinstance(z, int) and not isinstance(z, bool) and lo <= z <= hi for z in zp) or len(zp) > 16:
         errs.append(f"calibration.zoom_positions: up to 16 whole numbers {lo}..{hi}")
     if "zoom" in _block(st, "setup") or "zoom_position" in _block(st, "setup"):
         if zp:
@@ -397,7 +397,7 @@ def stack_slices(st: dict, prof: dict) -> int | None:
     from . import optics
     b, setup = _block(st, "stack"), _block(st, "setup")
     zoom = setup.get("zoom")
-    if zoom is None and isinstance(setup.get("zoom_position"), int):
+    if zoom is None and isinstance(setup.get("zoom_position"), int) and not isinstance(setup.get("zoom_position"), bool):
         zoom = (optics.zoom_row(prof["zoom"]["table"], setup["zoom_position"]) or {}).get("zoom")
     fine = optics.z_step_um(zoom) if _num(zoom) else None
     if not fine or not _num(b.get("range_um")) or b["range_um"] <= 0:
@@ -418,7 +418,7 @@ def check_stack(st, prof) -> list[str]:
     if "compare" in b and not (isinstance(b["compare"], str) and b["compare"]):
         errs.append("stack.compare: the name of an efi study of this request")
     w = b.get("window_px")
-    if w is not None and not (isinstance(w, int) and 3 <= w <= 41 and w % 2):
+    if w is not None and not (isinstance(w, int) and not isinstance(w, bool) and 3 <= w <= 41 and w % 2):
         errs.append("stack.window_px: an odd whole number 3..41")
     lim = prof["limits"].get("z_travel_um") or 0
     if not errs and lim:
@@ -445,6 +445,6 @@ def order(studies: dict) -> list[str]:
     def k(name):
         st = studies[name] if isinstance(studies[name], dict) else {}
         parts = re.split(r"(\d+)", name)
-        return (st.get("order", 0) if isinstance(st.get("order"), int) else 0,
+        return (st.get("order", 0) if isinstance(st.get("order"), int) and not isinstance(st.get("order"), bool) else 0,
                 [int(p) if p.isdigit() else p for p in parts])
     return sorted(studies, key=k)

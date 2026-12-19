@@ -8,6 +8,7 @@ is back before its own brightness is put back (white paper 3.2: restore at the e
 from __future__ import annotations
 
 import json
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,7 +37,7 @@ class Study:
     spec: dict
     dir: Path
     result: dict = field(default_factory=dict)
-    t0: float = field(default_factory=time.time)
+    t0: float = field(default_factory=time.monotonic)
 
     @property
     def setup(self) -> dict:
@@ -70,10 +71,11 @@ class Run:
         self.live_off = False          # live off for the request until the first capture (Remote Desktop)
         self.stable_s = 0.05 if config.simulated() else 2.0
         self.scan_s = 5.0 if config.simulated() else 600.0      # the longest wait for a 3D scan's file
-        self.t0 = time.time()
+        self.t0 = time.time()           # wall-clock start: compared with dsxt-exit's st_mtime (lifecycle.exit_requested)
+        self._mono = time.monotonic()   # elapsed durations: monotonic (immune to NTP clock steps)
 
     def call(self, verb: str, args: dict | None = None) -> dict:
-        t = time.time()
+        t = time.monotonic()
         rec = {"verb": verb, "ok": False}
         out: dict = {}
         try:
@@ -87,7 +89,7 @@ class Run:
             out = getattr(ex, "answer", None) or {}
             raise
         finally:
-            rec["seconds"] = round(time.time() - t, 2)
+            rec["seconds"] = round(time.monotonic() - t, 2)
             self.calls.append(rec)
             self.log_call(verb, args, rec, out)
 
@@ -402,20 +404,20 @@ def heights(run: Run, s: Study) -> None:
 
 # ================================================================ series (phase 3)
 def _sleep_until(run: Run, t: float) -> None:
-    """Until time t, looking for STOP every half second."""
-    while time.time() < t:
+    """Until monotonic time t, looking for STOP every half second."""
+    while time.monotonic() < t:
         run.check_stop()
-        time.sleep(min(0.5, max(0.0, t - time.time())))
+        time.sleep(min(0.5, max(0.0, t - time.monotonic())))
 
 
 def series_captures(run: Run, s: Study) -> None:
     b = s.spec["series"]
     n, gap = int(b["count"]), float(b.get("interval_s", 0))
     s.result["expected_captures"] = n
-    t0 = time.time()
+    t0 = time.monotonic()
     for k in range(n):
         _sleep_until(run, t0 + k * gap)
-        capture_one(run, s, t_s=round(time.time() - t0, 1))
+        capture_one(run, s, t_s=round(time.monotonic() - t0, 1))
 
 
 def series_analysis(run: Run, s: Study) -> None:
@@ -481,7 +483,7 @@ def measure_compute(run: Run, s: Study) -> None:
     res = requests.result(src, b["study"])
     files = res.get("files") or []
     k = int(b.get("index", 0))
-    if k >= len(files):
+    if k < 0 or k >= len(files):
         raise StepFailed(f"{b['request']}/{b['study']} has no image {k} ({len(files)} images)")
     f = files[k]
     s.result["source"] = {"request": b["request"], "study": b["study"], "index": k,
@@ -620,7 +622,13 @@ def stack_captures(run: Run, s: Study) -> None:
         if len(zs) >= 2 and zs[-1] != zs[0]:        # the fine step as measured over the whole stack (whole-um readout)
             st["fine_um"] = round((zs[-1] - zs[0]) / ((len(zs) - 1) * presses), 2)
     finally:
-        _z_back(run, s, st)
+        unwinding = sys.exc_info()[0] is not None
+        try:
+            _z_back(run, s, st)
+        except Exception as ex:  # noqa: BLE001 - never mask Stopped or an earlier study failure; run.undo keeps Z position
+            st["back"] = {"ok": False, "error": str(ex)[:300]}
+            if not unwinding:
+                raise
     s.result["expected_captures"] = len(st["slices"])
     if st.get("stopped") and st["stopped"]["why"] != "limit":
         raise StepFailed(f"Z did not move at slice {st['stopped']['at_slice']} ({st['stopped']['why']}): the stack "

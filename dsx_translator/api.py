@@ -43,6 +43,15 @@ def _labt_version() -> str:
     return v
 
 
+REPORTING = ("dsxt's own judgements (`reliable`, `unreliable_because`, `warnings`, `about`) are its text: "
+             "quote them, and add none of your own about DSX-BSW, the optics or the sample.")
+
+
+def _reporting_note() -> str:
+    from lab_translator import reporting
+    return reporting.note(REPORTING)
+
+
 def study_format(kind: str | None = None) -> dict:
     fr = _facility().for_request({})                    # a facility user's: the account's limits & allowed kinds
     allowed = (fr.get("effective") or {}).get("kinds") if fr.get("mode") == "user" else None
@@ -185,6 +194,7 @@ def instrument(action: str = "status", verbose: bool = False) -> dict:
     for k in ("saved", "proposal"):
         if k in res:
             out[k] = res[k]
+    out["reporting"] = _reporting_note()
     return out
 
 
@@ -346,11 +356,11 @@ def study_status(request: str, wait_s: float = 0) -> dict:
     f = requests.find(request)
     if not f:
         return {"ok": False, "errors": [f"request {request!r} not found (jobs lists them)"]}
-    end = time.time() + min(float(wait_s or 0), 50)
+    end = time.monotonic() + min(float(wait_s or 0), 50)
     while True:
         st = requests.state(f)
         q = goahead.pending(f)
-        if st.get("state") in requests.FINISHED or q or time.time() >= end:
+        if st.get("state") in requests.FINISHED or q or time.monotonic() >= end:
             break
         time.sleep(0.2)
     out = {"ok": True, "request": f.name[4:], "state": st.get("state"), "stage": st.get("stage"),
@@ -366,6 +376,7 @@ def study_status(request: str, wait_s: float = 0) -> dict:
         out.update({k: st.get(k) for k in ("restored", "go_ahead", "stopped_from", "seconds")})
         out["results"] = {n: _summary(res) for n in requests.request(f).get("order", [])
                           if (res := requests.result(f, n))}
+    out["reporting"] = _reporting_note()
     return out
 
 
@@ -411,8 +422,10 @@ def get_image(request: str, study: str, index: int = 0, height: bool = False, fo
     """The PNG of a study's image (index among its captures), or with height its height map's (efi; a stack's
     reconstruction), or with focused a stack's all-in-focus image: its path, for the MCP server to send as an
     image."""
-    f = requests.find(request)
-    res = requests.result(f, study) if f else {}
+    f, refused = _own_request(request)
+    if refused:
+        return refused
+    res = requests.result(f, study)
     rec = (res.get("stack") or {}).get("reconstruction") or {}
     if focused or (height and rec):
         png = (rec.get("focused_png" if focused else "height_png") or {}).get("path")
@@ -421,7 +434,7 @@ def get_image(request: str, study: str, index: int = 0, height: bool = False, fo
                                             ": only a stack study's reconstruction makes one (dsxt reconstruct)"]}
         return {"ok": True, "path": png, "file": rec.get("height_tif")}
     files = res.get("files") or []
-    if not files or index >= len(files):
+    if not files or index < 0 or index >= len(files):
         return {"ok": False, "errors": [f"no image {index} in {request}/{study} (images: true makes PNGs)"]}
     png = (files[index].get("height_png" if height else "png") or {}).get("path")
     if not png or not Path(png).exists():
@@ -470,7 +483,8 @@ def reconstruct(request: str, study: str, window_px: int | None = None, tilt: bo
     st = res.get("stack") or {}
     if res.get("kind", requests.studies(f).get(study, {}).get("kind")) != "stack" or not st.get("slices"):
         return {"ok": False, "errors": [f"{request}/{study} is not a stack study with slices"]}
-    if window_px is not None and not (isinstance(window_px, int) and 3 <= window_px <= 41 and window_px % 2):
+    if window_px is not None and not (isinstance(window_px, int) and not isinstance(window_px, bool)
+                                      and 3 <= window_px <= 41 and window_px % 2):
         return {"ok": False, "errors": ["window_px: an odd whole number 3..41"]}
     old = st.get("reconstruction") or {}
     opts = {**focusstack.DEFAULTS, **(old.get("settings") or {})}

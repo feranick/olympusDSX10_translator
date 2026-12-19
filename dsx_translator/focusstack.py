@@ -35,7 +35,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import analysis, dsximage
+from . import analysis, dsximage, store
 
 DEFAULTS = {"window_px": 21, "min_ratio": 1.3, "align": True, "tilt": False}   # 21: S1b and S4 at the DSX, 2026-12-18
 DARK_GREY = 15             # no height where the sharpest image's neighbourhood is darker (of 255): S4 at the DSX,
@@ -68,72 +68,124 @@ def focus_measure(g: np.ndarray, window_px: int) -> np.ndarray:
     return box_mean(ml, max(0, int(window_px) // 2)).astype(np.float32)
 
 
-def fourier_shift(a: np.ndarray, dx: float, dy: float) -> np.ndarray:
+def _shift_phase(h: int, w: int, dx: float, dy: float) -> np.ndarray:
+    """Fourier phase ramp for shifting a real (h, w) image by (-dx, -dy) in rfft2 space."""
+    ky = np.fft.fftfreq(h)[:, None]
+    kx = np.fft.rfftfreq(w)[None, :]
+    return np.exp(2j * np.pi * (kx * dx + ky * dy))
+
+
+def fourier_shift(a: np.ndarray, dx: float, dy: float, phase: np.ndarray | None = None) -> np.ndarray:
     """a moved by (-dx, -dy): a feature found dx right and dy down of where it is in the reference goes back."""
     h, w = a.shape
-    ky = np.fft.fftfreq(h)[:, None]
-    kx = np.fft.fftfreq(w)[None, :]
-    return np.real(np.fft.ifft2(np.fft.fft2(a) * np.exp(2j * np.pi * (kx * dx + ky * dy))))
+    ph = _shift_phase(h, w, dx, dy) if phase is None else phase
+    return np.fft.irfft2(np.fft.rfft2(a) * ph, s=(h, w))
 
 
 # ---------------------------------------------------------------- the reconstruction
-def _curvature(L: np.ndarray, z: np.ndarray, best: np.ndarray, half: int) -> tuple[np.ndarray, list]:
-    """Per pixel, the log-parabola's curvature (least squares over best-half..best+half, repeated edge slices
-    left out) and the slices' offsets from best: (a, [(index, offset, weight)...])."""
-    n = len(z)
-    rows = []
+def _curvature_at(L: np.ndarray, z: np.ndarray, sy: np.ndarray, sx: np.ndarray, bs: np.ndarray,
+                  half: int, scale: float) -> np.ndarray:
+    """Per-pixel log-parabola curvature over best-half..best+half, evaluated only on the 1D selected pixels (sy, sx)
+    by closed-form 3x3 normal equations (no (h, w, 3, 3) tensor allocation)."""
+    n, m = len(z), len(bs)
+    zb = z[bs]
+    inv = 1.0 / scale
+    s0 = np.zeros(m, dtype=np.float64)
+    s1 = np.zeros(m, dtype=np.float64)
+    s2 = np.zeros(m, dtype=np.float64)
+    s3 = np.zeros(m, dtype=np.float64)
+    s4 = np.zeros(m, dtype=np.float64)
+    t0 = np.zeros(m, dtype=np.float64)
+    t1 = np.zeros(m, dtype=np.float64)
+    t2 = np.zeros(m, dtype=np.float64)
     for d in range(-half, half + 1):
-        k = best + d
+        k = bs + d
         ok = (k >= 0) & (k < n)
         kc = np.clip(k, 0, n - 1)
-        rows.append((kc, np.where(ok, z[kc] - z[best], 0.0), ok.astype(np.float64)))
-    s = {p: sum(w * zc ** p for _, zc, w in rows) for p in range(5)}
-    t = {p: sum(w * zc ** p * np.take_along_axis(L, kc[None], 0)[0] for kc, zc, w in rows) for p in range(3)}
-    a_mat = np.stack([np.stack([s[4], s[3], s[2]], -1), np.stack([s[3], s[2], s[1]], -1),
-                      np.stack([s[2], s[1], s[0]], -1)], -2)
-    b_vec = np.stack([t[2], t[1], t[0]], -1)[..., None]
-    with np.errstate(invalid="ignore"):
-        sol = np.linalg.solve(a_mat + 1e-9 * np.eye(3), b_vec)[..., 0]
-    return sol[..., 0], rows
+        zc = np.where(ok, (z[kc] - zb) * inv, 0.0)
+        w = ok.astype(np.float64)
+        lk = L[kc, sy, sx].astype(np.float64)
+        w1 = w * zc
+        w2 = w1 * zc
+        s0 += w
+        s1 += w1
+        s2 += w2
+        s3 += w2 * zc
+        s4 += w2 * zc * zc
+        t0 += w * lk
+        t1 += w1 * lk
+        t2 += w2 * lk
+    d0 = s0 + 1e-9
+    d2 = s2 + 1e-9
+    d4 = s4 + 1e-9
+    c00 = d2 * d0 - s1 * s1
+    c10 = s1 * s2 - s3 * d0
+    c20 = s3 * s1 - d2 * s2
+    det = d4 * c00 + s3 * c10 + s2 * c20
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return ((t2 * c00 + t1 * c10 + t0 * c20) / det) * (inv * inv)
 
 
 def peak_z(fm: np.ndarray, z: np.ndarray, best: np.ndarray, sure: np.ndarray) -> tuple[np.ndarray, dict]:
     """The Z of best focus per pixel: a log-parabola (a Gaussian focus curve) whose width is the stack's own (the
     median curvature over the pixels `sure` of their peak) and whose centre is fitted per pixel, by least squares
     over the slices within about half the curve's width of the peak (1 to 3 on each side)."""
-    eps = 1e-6 * max(float(np.percentile(fm.max(axis=0), 99)), 1e-12)
-    L = np.log(fm.astype(np.float64) + eps)
+    n = len(z)
+    zb0 = z[best].astype(np.float64)
+    sy, sx = np.nonzero(sure)
+    if len(sy) < 50:                                # too few clear peaks for a width: the slice's own Z
+        return zb0, {"how": "slice", "why": "too few clear focus peaks for a curve width"}
+    eps = np.float32(1e-6 * max(float(np.percentile(fm.max(axis=0), 99)), 1e-12))
+    L = np.log(fm.astype(np.float32, copy=False) + eps)
     step = float(np.median(np.diff(z)))
-    a1, _ = _curvature(L, z, best, 1)
-    use = sure & (a1 < 0)
-    if use.sum() < 50:                              # too few clear peaks for a width: the slice's own Z
-        return z[best].astype(np.float64), {"how": "slice", "why": "too few clear focus peaks for a curve width"}
-    fwhm = 2 * math.sqrt(math.log(2) / -float(np.median(a1[use])))
+    scale = step if step > 0 else 1.0
+    bs = best[sy, sx]
+    a1 = _curvature_at(L, z, sy, sx, bs, 1, scale)
+    neg1 = a1[a1 < 0]
+    if len(neg1) < 50:                              # too few clear peaks for a width: the slice's own Z
+        return zb0, {"how": "slice", "why": "too few clear focus peaks for a curve width"}
+    fwhm = 2 * math.sqrt(math.log(2) / -float(np.median(neg1)))
     half = int(min(3, max(1, round(fwhm / (2 * step)))))
-    a_h, rows = _curvature(L, z, best, half) if half > 1 else (a1, _curvature(L, z, best, 1)[1])
-    use = sure & (a_h < 0)
-    a = float(np.median(a_h[use])) if use.sum() >= 50 else float(np.median(a1[sure & (a1 < 0)]))
+    if half > 1:
+        a_h = _curvature_at(L, z, sy, sx, bs, half, scale)
+        negh = a_h[a_h < 0]
+        a = float(np.median(negh)) if len(negh) >= 50 else float(np.median(neg1))
+    else:
+        a = float(np.median(neg1))
     fwhm = 2 * math.sqrt(math.log(2) / -a)
-    # a fixed: L - a zc^2 = beta zc + gamma, least squares per pixel
-    s0 = sum(w for _, _, w in rows)
-    s1 = sum(w * zc for _, zc, w in rows)
-    s2 = sum(w * zc * zc for _, zc, w in rows)
-    r = [np.take_along_axis(L, kc[None], 0)[0] - a * zc * zc for kc, zc, _ in rows]
-    t0 = sum(w * ri for (_, _, w), ri in zip(rows, r))
-    t1 = sum(w * zc * ri for (_, zc, w), ri in zip(rows, r))
+    # a fixed: L - a zc^2 = beta zc + gamma, least squares per pixel (streamed over offsets)
+    s0 = np.zeros(best.shape, dtype=np.float64)
+    s1 = np.zeros(best.shape, dtype=np.float64)
+    s2 = np.zeros(best.shape, dtype=np.float64)
+    t0 = np.zeros(best.shape, dtype=np.float64)
+    t1 = np.zeros(best.shape, dtype=np.float64)
+    lo = np.full(best.shape, np.inf, dtype=np.float64)
+    hi = np.full(best.shape, -np.inf, dtype=np.float64)
+    for d in range(-half, half + 1):
+        k = best + d
+        ok = (k >= 0) & (k < n)
+        kc = np.clip(k, 0, n - 1)
+        zc = np.where(ok, z[kc] - zb0, 0.0)
+        lk = np.take_along_axis(L, kc[None], 0)[0].astype(np.float64)
+        ri = np.where(ok, lk - a * zc * zc, 0.0)
+        s0 += ok
+        s1 += zc
+        s2 += zc * zc
+        t0 += ri
+        t1 += zc * ri
+        lo = np.where(ok, np.minimum(lo, zc), lo)
+        hi = np.where(ok, np.maximum(hi, zc), hi)
     det = s0 * s2 - s1 * s1
     with np.errstate(invalid="ignore", divide="ignore"):
         beta = np.where(det > 0, (s0 * t1 - s1 * t0) / det, 0.0)
-    lo = np.min([np.where(w > 0, zc, np.inf) for _, zc, w in rows], axis=0)
-    hi = np.max([np.where(w > 0, zc, -np.inf) for _, zc, w in rows], axis=0)
     v = np.clip(np.nan_to_num(-beta / (2 * a)), lo, hi)
-    return z[best] + v, {"how": "log-parabola, the stack's width, centre per pixel", "points_each_side": half,
-                         "focus_fwhm_um": round(fwhm, 1), "step_um": round(step, 2),
-                         "slices_per_fwhm": round(fwhm / step, 2)}
+    return zb0 + v, {"how": "log-parabola, the stack's width, centre per pixel", "points_each_side": half,
+                     "focus_fwhm_um": round(fwhm, 1), "step_um": round(step, 2),
+                     "slices_per_fwhm": round(fwhm / step, 2)}
 
 
-def reconstruct(paths: list, z_um: list, window_px: int = 9, min_ratio: float = 1.3, align: bool = True,
-                tilt: bool = False) -> dict:
+def reconstruct(paths: list, z_um: list, window_px: int = DEFAULTS["window_px"], min_ratio: float = 1.3,
+                align: bool = True, tilt: bool = False) -> dict:
     """The height map (um above the lowest slice; nan: no height), the all-in-focus RGB image and what was done."""
     if len(paths) != len(z_um) or len(paths) < 3:
         raise ValueError("a stack needs 3 images or more, each with its Z")
@@ -143,23 +195,42 @@ def reconstruct(paths: list, z_um: list, window_px: int = 9, min_ratio: float = 
     if np.any(np.diff(z) <= 0):
         raise ValueError(f"two slices at the same Z ({z.tolist()}): the readout did not move between them")
     n, mid = len(paths), len(paths) // 2
-    ref = analysis.gray(dsximage.pixels(paths[mid]))
+    ref_img = dsximage.pixels(paths[mid])
+    ref = analysis.gray(ref_img)
     h, w = ref.shape
     shifts, fm = [], np.empty((n, h, w), dtype=np.float32)
+    best = np.zeros((h, w), dtype=np.intp)
+    best_fm = np.full((h, w), -np.inf, dtype=np.float32)
+    aif = np.zeros((h, w, 3), dtype=np.uint8)
     for k, p in enumerate(paths):
-        g = ref if k == mid else analysis.gray(dsximage.pixels(p))
-        if g.shape != ref.shape:
-            raise ValueError(f"{p.name} is {g.shape[1]} x {g.shape[0]}, the stack's middle slice {w} x {h}")
+        img = ref_img if k == mid else dsximage.pixels(p)
+        if img.shape[:2] != (h, w):
+            raise ValueError(f"{p.name} is {img.shape[1]} x {img.shape[0]}, the stack's middle slice {w} x {h}")
+        g = ref if k == mid else analysis.gray(img)
         sh = {"dx_px": 0.0, "dy_px": 0.0, "match": 1.0, "applied": False}
+        ph = None
         if align and k != mid:
             d = analysis.drift(ref, g)
             sh = {**d, "applied": bool(d["match"] >= 0.5 and 0.25 <= math.hypot(d["dx_px"], d["dy_px"]) <= 40)}
             if sh["applied"]:
-                g = fourier_shift(g, d["dx_px"], d["dy_px"])
+                ph = _shift_phase(h, w, d["dx_px"], d["dy_px"])
+                g = fourier_shift(g, d["dx_px"], d["dy_px"], phase=ph)
         shifts.append(sh)
-        fm[k] = focus_measure(g, window_px)
-    best = fm.argmax(axis=0)
-    fmax = np.take_along_axis(fm, best[None], 0)[0].astype(np.float64)
+        fmk = focus_measure(g, window_px)
+        fm[k] = fmk
+        better = fmk > best_fm
+        if better.any():
+            best_fm[better] = fmk[better]
+            best[better] = k
+            if ph is not None:
+                aif[better, 0] = np.clip(fourier_shift(img[..., 0].astype(np.float64), sh["dx_px"],
+                                                       sh["dy_px"], phase=ph)[better], 0, 255).astype(np.uint8)
+                aif[better, 1] = np.clip(g[better], 0, 255).astype(np.uint8)
+                aif[better, 2] = np.clip(fourier_shift(img[..., 2].astype(np.float64), sh["dx_px"],
+                                                       sh["dy_px"], phase=ph)[better], 0, 255).astype(np.uint8)
+            else:
+                aif[better] = img[better]
+    fmax = best_fm.astype(np.float64)
     mean = fm.mean(axis=0, dtype=np.float64)
     ratio = fmax / np.maximum(mean, 1e-12)
     inner = (best > 0) & (best < n - 1)
@@ -170,16 +241,6 @@ def reconstruct(paths: list, z_um: list, window_px: int = 9, min_ratio: float = 
     edge = np.zeros((h, w), dtype=bool)
     if margin:
         edge[:margin], edge[-margin:], edge[:, :margin], edge[:, -margin:] = True, True, True, True
-    aif = np.zeros((h, w, 3), dtype=np.uint8)
-    for k, p in enumerate(paths):
-        m = best == k
-        if not m.any():
-            continue
-        img = dsximage.pixels(p)
-        if shifts[k]["applied"]:
-            img = np.dstack([np.clip(fourier_shift(img[..., c].astype(np.float64), shifts[k]["dx_px"],
-                                                   shifts[k]["dy_px"]), 0, 255) for c in range(3)]).astype(np.uint8)
-        aif[m] = img[m]
     dark = box_mean(analysis.gray(aif), max(0, int(window_px) // 2)) < DARK_GREY
     ok = (ratio >= min_ratio) & inner & textured & ~edge & ~dark
     height = np.where(ok, zb - z[0], np.nan)
@@ -272,15 +333,17 @@ def write_outputs(folder: Path, rec: dict, pixel_um: float | None, meta: dict) -
     except (ImportError, AttributeError):          # labt before 2026.12.17.8: no map page
         write_map = None
     if write_map and pixel_um:
-        x, y, z = map_cells(rec["height"], pixel_um)
-        write_map(folder / "plot.html", meta.get("title") or "Height from the focus stack", "um", "x (um)", "y (um)",
-                  x, y, z, {**{k: v for k, v in meta.items() if k != "title"}, "about": ABOUT},
-                  meta.get("tool") or "dsxt")
-        out["plot_html"] = str(folder / "plot.html")
-    (folder / "stack.json").write_text(json.dumps({
+        try:
+            x, y, z = map_cells(rec["height"], pixel_um)
+            write_map(folder / "plot.html", meta.get("title") or "Height from the focus stack", "um", "x (um)", "y (um)",
+                      x, y, z, {**{k: v for k, v in meta.items() if k != "title"}, "about": ABOUT},
+                      meta.get("tool") or "dsxt")
+            out["plot_html"] = str(folder / "plot.html")
+        except Exception as ex:  # noqa: BLE001 - a plot-page error never aborts a finished reconstruction
+            out["plot_html_error"] = f"{type(ex).__name__}: {ex}"[:300]
+    store.write_json(folder / "stack.json", {
         "z_um": rec["z"], "files": rec["files"], "shifts": rec["shifts"], "plane": rec["plane"], "fit": rec["fit"],
-        "counts": rec["counts"], "settings": rec["settings"], "height": st, "pixel_um": pixel_um, "about": ABOUT},
-        indent=1), encoding="utf-8")
+        "counts": rec["counts"], "settings": rec["settings"], "height": st, "pixel_um": pixel_um, "about": ABOUT})
     return out
 
 

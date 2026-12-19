@@ -162,7 +162,7 @@ def finish_study(run: Run, s: Study, skip: str | None, error: str | None) -> Non
         s.result.update(checks=found, **checks.verdict(found, extra),
                         warnings=[c["warning"] for c in found if c.get("warning")] + getattr(run, "warnings", []))
     ga = {k: run.go_ahead.get(k) for k in ("answer", "answered_in", "waited_s")} if run.go_ahead else None
-    s.result.update(error=error, seconds=round(time.time() - s.t0, 1), go_ahead=ga, found=run.found,
+    s.result.update(error=error, seconds=round(time.monotonic() - s.t0, 1), go_ahead=ga, found=run.found,
                     execution={"calls": run.calls[-40:]})
     requests.write_result(run.f, s.name, s.result)
 
@@ -197,7 +197,7 @@ def usage(run: Run, outcome: str, results: dict[str, dict] | None = None) -> Non
         req = {**run.req, "studies": run.studies,
                "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(run.req.get("created") or time.time()))}
         vals = results.values() if results is not None else (requests.result(run.f, n) for n in run.order)
-        FAC.record_usage(FAC.request_usage(run.f, req, outcome, acquisition_s=time.time() - run.t0,
+        FAC.record_usage(FAC.request_usage(run.f, req, outcome, acquisition_s=time.monotonic() - run._mono,
                                            images=sum(saved_images(res) for res in vals),
                                            **({"session": run.req["session"]["id"]} if run.req.get("session") else {})))
     except Exception:  # noqa: BLE001 - a record only
@@ -228,7 +228,7 @@ def run(folder: Path, call=None) -> dict:
                for n, res in results.items()}
     usage(r, outcome, results=results)
     return r.progress(state=outcome, error=error, stopped_from=stopped, restored=r.restored, studies_done=summary,
-                      go_ahead=r.go_ahead, finished=time.time(), seconds=round(time.time() - r.t0, 1),
+                      go_ahead=r.go_ahead, finished=time.time(), seconds=round(time.monotonic() - r._mono, 1),
                       stage="done")
 
 

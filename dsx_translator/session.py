@@ -37,11 +37,21 @@ LOG_LINES = 6
 
 # ---------------------------------------------------------------- what the window shows (plain functions)
 def _log_tail(folder: Path, n: int = LOG_LINES) -> list[str]:
+    if n <= 0:
+        return []
+    max_bytes = max(4096, int(n) * 512)
     try:
-        with open(folder / "bridge.log", encoding="utf-8") as f:
-            return [ln.rstrip() for ln in f.readlines()[-n:]]
+        with open(folder / "bridge.log", "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - max_bytes))
+            data = f.read().decode("utf-8", "replace")
     except OSError:
         return []
+    lines = data.splitlines()
+    if size > max_bytes and len(lines) > 1:
+        lines = lines[1:]
+    return [ln.rstrip() for ln in lines[-n:]]
 
 
 def _request() -> dict:
@@ -57,10 +67,10 @@ def _request() -> dict:
             "study": st.get("study"), "folder": str(f) if f else None}
 
 
-def snapshot(folder: Path) -> dict:
+def snapshot(folder: Path, include_log: bool = True) -> dict:
     """Everything the window shows, from the bridge's own files."""
     return {"heartbeat": store.read_json(folder / "heartbeat.json"), "request": _request(),
-            "log": _log_tail(folder)}
+            "log": _log_tail(folder) if include_log else []}
 
 
 def _dsx_line(d: dict) -> str:
@@ -191,14 +201,14 @@ def _window(s: Session, minimized: bool, close_after: float | None, until_free: 
     def finish():
         """After STOP: the request puts DSX-BSW back through this bridge, then lets the instrument go; then the
         bridge stops (H7, 2026-12-09: stopping it at once left Auto save on and live view off)."""
-        if bridge.request_running() and time.time() - ending["t0"] < bridge.RESTORE_WAIT_S:
+        if bridge.request_running() and time.monotonic() - ending["t0"] < bridge.RESTORE_WAIT_S:
             root.after(500, finish)
             return
         s.stop()
         root.destroy()
 
     def end():
-        if ending["t0"]:
+        if ending["t0"] is not None:
             return
         ask = (f"Request {state['request']['request']} is running. Stop it now? DSX-BSW is put back first, then "
                "this window closes." if until_free else
@@ -206,7 +216,7 @@ def _window(s: Session, minimized: bool, close_after: float | None, until_free: 
                "back first.") if state["request"] else ""
         if state["request"] and not messagebox.askyesno("dsxt session", ask):
             return
-        ending["t0"] = time.time()
+        ending["t0"] = time.monotonic()
         if state["request"] or bridge.request_running():
             stop_request()
             vals["Request"].config(text="stopping: DSX-BSW is being put back, then the session ends")
@@ -235,8 +245,8 @@ def _window(s: Session, minimized: bool, close_after: float | None, until_free: 
         for label, text in lines(snap):
             vals[label].config(text=text)
         log.config(text="\n".join(snap["log"]) or "(none yet)")
-        stop_btn.config(state="normal" if snap["request"] and not ending["t0"] else "disabled")
-        if ending["t0"] and snap["request"]:
+        stop_btn.config(state="normal" if snap["request"] and ending["t0"] is None else "disabled")
+        if ending["t0"] is not None and snap["request"]:
             vals["Request"].config(text="stopping: DSX-BSW is being put back, then the session ends")
         if s.raise_asked():
             root.deiconify()

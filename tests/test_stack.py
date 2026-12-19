@@ -423,3 +423,84 @@ def test_a_study_on_a_featureless_field_warns_and_names_the_lighting(sim_bridge)
     s = api.study_status(r["request"], wait_s=30)
     w = s["results"]["i"].get("warnings") or []
     assert any("fine detail" in x and "MIX or DF" in x for x in w), w
+
+
+def test_reconstruct_default_window_matches_defaults_and_write_outputs_guards_plotpage(tmp_path, monkeypatch):
+    import inspect
+    import json
+    from lab_translator import plotpage
+    assert inspect.signature(focusstack.reconstruct).parameters["window_px"].default == focusstack.DEFAULTS["window_px"]
+    zs = [50440 + 35.7 * k for k in range(4)]
+    paths, _ = _stack_files(tmp_path, zs, px=96)
+    rec = focusstack.reconstruct(paths, zs)
+    monkeypatch.setattr(plotpage, "write_map", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    out = focusstack.write_outputs(tmp_path, rec, 2.0, {"title": "t"})
+    assert "plot_html" not in out and "disk full" in out["plot_html_error"]
+    assert (tmp_path / "stack.json").exists() and json.loads((tmp_path / "stack.json").read_text())["pixel_um"] == 2.0
+
+
+def test_z_back_error_during_stop_does_not_mask_stop(sim_bridge, monkeypatch):
+    """If STOP hits mid-stack and _z_back() raises a bridge error, Stopped still wins (request stops; next study does not run)."""
+    from dsx_translator import bridge_client, steps
+    sim_bridge.b.fault("surface", {"px": 96})
+    orig_z_back = steps._z_back
+    orig_cap = steps.capture_one
+    caps = {"n": 0}
+
+    def cap_then_stop(run, s, **note):
+        out = orig_cap(run, s, **note)
+        caps["n"] += 1
+        if caps["n"] == 1:
+            requests.cancel(run.f, "test stop")
+        return out
+
+    def failing_z_back(run, s, st):
+        raise bridge_client.BridgeError("bridge gone during _z_back")
+
+    monkeypatch.setattr(steps, "capture_one", cap_then_stop)
+    monkeypatch.setattr(steps, "_z_back", failing_z_back)
+    studies = {"1_stack": STUDY["s"], "2_after": {"kind": "image"}}
+    r = api.run_studies(studies, wait_s=2, inline=True)
+    _answer_when_asked(r["request"], "yes")
+    s = api.study_status(r["request"], wait_s=60)
+    assert s["state"] == "stopped" and s["stopped_from"] == "test stop", s
+    assert "2_after" not in s["results"]
+    assert "bridge gone" in (requests.result(requests.find(r["request"]), "1_stack")["stack"]["back"]["error"])
+    assert orig_z_back is not None
+
+
+def test_reconstruct_decodes_each_slice_once_and_aligns_rgb(tmp_path, monkeypatch):
+    """Single-pass AIF + shared rfft2 phase ramp: every .dsx slice is decoded exactly once, even with drift."""
+    zs = [50440 + 35.7 * k for k in range(6)]
+    paths, _ = _stack_files(tmp_path, zs, px=96)
+    img5 = dsximage.pixels(paths[5])
+    dsximage.write_test(paths[5], {"Zposition": zs[5]}, w=96, h=96,
+                        pattern=lambda x, y: np.roll(img5[..., 1].astype(float) - 128, 3, axis=1))
+    seen: dict[str, int] = {}
+    orig = dsximage.pixels
+
+    def counted(p):
+        key = str(p)
+        seen[key] = seen.get(key, 0) + 1
+        return orig(p)
+
+    monkeypatch.setattr(dsximage, "pixels", counted)
+    rec = focusstack.reconstruct(paths, zs)
+    assert seen == {str(p): 1 for p in paths}, seen
+    assert rec["shifts"][5]["applied"] and rec["aif"].shape == (96, 96, 3) and rec["aif"].dtype == np.uint8
+    # fourier_shift with precomputed phase matches direct call
+    ph = focusstack._shift_phase(96, 96, 2.5, -1.25)
+    g = img5[..., 1].astype(np.float64)
+    assert np.allclose(focusstack.fourier_shift(g, 2.5, -1.25, phase=ph), focusstack.fourier_shift(g, 2.5, -1.25))
+
+
+def test_peak_z_half_one_and_uneven_steps():
+    """Closed-form 1D curvature fit works for half=1 (~2 slices/FWHM) and uneven Z steps without re-solving."""
+    rng = np.random.default_rng(7)
+    truth = rng.uniform(120, 180, (40, 40))
+    sig = 100.0 / 2.3548
+    z = np.array([0.0, 50.0, 102.0, 149.0, 201.0, 250.0, 300.0])
+    fm = np.stack([0.05 + 0.95 * np.exp(-(zz - truth) ** 2 / (2 * sig ** 2)) for zz in z]).astype(np.float32)
+    zb, fit = focusstack.peak_z(fm, z, fm.argmax(0), np.ones(truth.shape, bool))
+    assert fit["points_each_side"] == 1
+    assert np.median(np.abs(zb - truth)) < 1.0

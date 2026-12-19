@@ -143,7 +143,7 @@ class UIA:
         """Records and (cached) elements of every window, in tree order."""
         cr = self.full_cr if full else self.light_cr
         recs, elems = [], []
-        t0 = time.time()
+        t0 = time.monotonic()
         for w, root in enumerate(roots):
             try:
                 top = root.BuildUpdatedCache(cr)
@@ -185,7 +185,7 @@ class UIA:
                         r["selection"] = [arr.GetElement(i).CurrentName for i in range(arr.Length)]
                     except Exception as ex:
                         r["selection_error"] = str(ex)[:120]
-        self.last_seconds = time.time() - t0
+        self.last_seconds = time.monotonic() - t0
         return recs, elems
 
 

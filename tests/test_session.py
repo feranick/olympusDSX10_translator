@@ -96,3 +96,15 @@ def test_a_stopped_request_puts_dsx_bsw_back_before_the_bridge_ends(sim_bridge):
     assert st["state"] == "stopped"
     assert st.get("restored") and all(x.get("ok", True) for x in st["restored"] if isinstance(x, dict)), st.get(
         "restored")
+
+
+def test_log_tail_seeks_eof_and_snapshot_can_skip_log(tmp_path):
+    assert session._log_tail(tmp_path) == []
+    log = tmp_path / "bridge.log"
+    lines_all = [f"2026-12-19 12:00:{i % 60:02d} line {i:04d} " + ("x" * 60) for i in range(400)]
+    log.write_text("\n".join(lines_all) + "\n", encoding="utf-8")
+    assert log.stat().st_size > 20000
+    assert session._log_tail(tmp_path, n=6) == lines_all[-6:]
+    assert session._log_tail(tmp_path, n=0) == []
+    assert session.snapshot(tmp_path, include_log=False)["log"] == []
+    assert session.snapshot(tmp_path, include_log=True)["log"] == lines_all[-session.LOG_LINES:]

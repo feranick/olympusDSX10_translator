@@ -274,7 +274,7 @@ no firewall rule: port 22 opened with `New-NetFirewallRule -Name sshd-any -Direc
 
 ## The discovery probe
 
-On the DSX PC (Windows, Python 3.8+): `pip install comtypes`, then `python tools/probe_dsx.py <command>`. Every
+On the DSX PC (Windows, Python 3.14; the standalone probe script runs on older Python 3 too): `pip install comtypes`, then `python tools/probe_dsx.py <command>`. Every
 command prints its progress; Ctrl+C ends any of them and still writes the results to
 `~/dsx_probe/<time>_<command>/` and a zip beside it. DSX-BSW must be open in its normal mode, not minimized.
 

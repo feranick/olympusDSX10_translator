@@ -24,7 +24,7 @@ import argparse
 import functools
 import inspect
 
-from . import api
+from . import __version__, api
 
 try:  # MCP Python SDK 2.x
     from mcp.server.mcpserver import Image, MCPServer as _Server
@@ -56,6 +56,14 @@ validate_studies and fix every error (each says the fix); run_studies; study_sta
 ends. Report each study's `reliable` and, when false, `unreliable_because` word for word; show images with
 get_image when the person wants to see them.
 
+Reporting: each value by itself, as returned, under its own name and unit: no link between two values, no cause,
+no "as expected" or "normal", no step in DSX-BSW that an answer does not give (every instrument and study_status
+answer repeats this in `reporting`: follow it). An error or a refusal: dsxt's words, as returned; do not guess its
+cause.
+compacted in an answer: those lists are evenly spaced items of longer ones (shown of how many, the first and the
+last among them), the full data in the request's results on the instrument PC: never present them as every value,
+nor compute a result from them as if complete.
+
 Plot pages: a result's plot_file is an interactive page dsxt wrote of that result, its data whole (a stack's height
 map: hover for x, y and height, zoom, the colour scale's range, contours, the CSV). When a result has one, offer it;
 to show it, get_file(request, plot_file) and give the person the page exactly as returned (in the Claude app: an
@@ -78,7 +86,11 @@ the instrument's admin: a refusal says so and whom to ask; never suggest a way a
 PC, in the desktop session where DSX-BSW runs); do not try to start it yourself. Past ~5 minutes of polling, say
 when the request should finish and stop polling."""
 
-server = _Server("dsx-translator", instructions=INSTRUCTIONS)
+try:  # serverInfo.version: dsxt's own (labt 2026.12.18.1's template: it was "")
+    server = _Server("dsx-translator", instructions=INSTRUCTIONS, version=__version__)
+except TypeError:  # SDK 1.x: FastMCP takes no version; its low-level server does (else it gives mcp's own)
+    server = _Server("dsx-translator", instructions=INSTRUCTIONS)
+    server._mcp_server.version = __version__
 # what a facility user's session serves (labt.sessions.MCPTools): every tool; instrument's discover answers admins only
 USER_TOOLS = ("study_format", "validate_studies", "instrument", "run_studies", "study_status", "confirm", "cancel",
               "jobs", "get_image", "get_file", "reconstruct")
@@ -100,6 +112,22 @@ def _errors_said(fn):
 
 def tool(fn):
     return server.tool()(_errors_said(fn))
+
+
+WHOLE_IN_CHAT = ("checks_failed", "unreliable_because", "warnings", "restored", "errors", "order", "studies",
+                 "answer_in", "results.*.calibration.rows")
+
+
+def _compacted(out: dict) -> dict:
+    """Long lists (e.g. a 100-frame series or a large stack's slices and files) cut to 30 evenly spaced items,
+    said in `compacted` (labt's compact); the full data stays in the request's folder and in the CLI's answer."""
+    from lab_translator import compact
+    from . import requests
+    full_in = out.get("folder") if isinstance(out, dict) else None
+    if not full_in and isinstance(out, dict) and out.get("request"):
+        f = requests.find(out["request"])
+        full_in = str(f) if f else None
+    return compact.answer(out, full_in=full_in, keep=WHOLE_IN_CHAT)
 
 
 def wait_cap(limit: float) -> float:
@@ -141,7 +169,7 @@ def instrument(action: str = "status", verbose: bool = False) -> dict:
 def run_studies(studies: dict, wait_s: float = 40) -> dict:
     """Validate {name: study} and start the request in its own process; returns within wait_s (<= 45) with the
     request id and its progress (or awaiting_confirmation, or the refusal with every error)."""
-    return api.run_studies(studies, wait_s=min(float(wait_s), wait_cap(45)), by="chat")
+    return _compacted(api.run_studies(studies, wait_s=min(float(wait_s), wait_cap(45)), by="chat"))
 
 
 @tool
@@ -149,7 +177,7 @@ def study_status(request: str, wait_s: float = 40) -> dict:
     """Progress (state, stage, study i of n, eta_s) or, once it ended, results per study (reliable,
     unreliable_because, setup read back, files with their recorded conditions, focus) and what was restored.
     awaiting_confirmation when the go-ahead waits. Waits up to wait_s (<= 50) for a change."""
-    return api.study_status(request, wait_s=min(float(wait_s), wait_cap(50)))
+    return _compacted(api.study_status(request, wait_s=min(float(wait_s), wait_cap(50))))
 
 
 @tool
@@ -201,7 +229,7 @@ def reconstruct(request: str, study: str, window_px: int | None = None, tilt: bo
     settings: window_px (odd 3..41, larger smoother; default 21), tilt (true: the best-fit plane removed), align;
     compare: an efi study of the same request on the same field (DSX-BSW's height map against dsxt's: the
     differences in um). No instrument; its plot page and pictures are written again."""
-    return api.reconstruct(request, study, window_px=window_px, tilt=tilt, align=align, compare=compare)
+    return _compacted(api.reconstruct(request, study, window_px=window_px, tilt=tilt, align=align, compare=compare))
 
 
 def main(argv=None) -> None:

@@ -3,7 +3,7 @@
 through Windows UI Automation. Phase 0 of a DSX translator: what can be read, what can be
 pressed, and from where.
 
-Needs: Windows, Python 3.8+, comtypes (pure Python: `pip install comtypes`).
+Needs: Windows, Python 3.14 (standalone: runs on older Python 3 too), comtypes (`pip install comtypes`).
 `dsxfile` alone runs anywhere with the standard library.
 
 Every command prints what it is doing as it goes; Ctrl+C ends any of them and still

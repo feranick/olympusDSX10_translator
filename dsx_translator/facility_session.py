@@ -25,7 +25,7 @@ class Panel:
         self.bs = bs
 
     def view(self) -> dict:
-        snap = session.snapshot(self.bs.folder)
+        snap = session.snapshot(self.bs.folder, include_log=False)
         rows = [r for r in session.lines(snap) if r[0] != "Request"]
         warnings = []
         if self.bs.thread is not None and not self.bs.thread.is_alive():
