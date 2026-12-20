@@ -49,3 +49,18 @@ def test_mcp_compacts_long_lists_but_keeps_diagnostics():
     assert "compacted" in out and "/tmp/run_20261219_000000_000_abcd" in out["compacted_note"]
     assert len(s["checks_failed"]) == 35 and len(s["warnings"]) == 35 and len(s["unreliable_because"]) == 35
     assert len(out["restored"]) == 40 and len(s["calibration"]["rows"]) == 35
+
+
+def test_a_compacted_files_list_keeps_each_image_s_index(sim_bridge):
+    """2026.12.19.5: study_status shortens a list over 30 items for the chat (2026.12.19.4); a 40-image series' files
+    keep their index among the captures, the number get_image takes, so a shortened list still names the image."""
+    from dsx_translator import api, mcp_server
+    r = api.run_studies({"s": {"kind": "series", "series": {"count": 40}, "images": True}}, wait_s=1, inline=True)
+    out = mcp_server._compacted(api.study_status(r["request"], wait_s=30))
+    files = out["results"]["s"]["files"]
+    assert len(files) == 30 and any(k.endswith("files") for k in out["compacted"]), out.get("compacted")
+    full = api.study_status(r["request"])["results"]["s"]["files"]
+    assert [f["index"] for f in full] == list(range(40))
+    for f in files:
+        assert full[f["index"]]["file"] == f["file"]
+        assert api.get_image(r["request"], "s", index=f["index"])["path"] == f["png"]

@@ -54,7 +54,8 @@ yourself: they bypass dsxt's checks and the operator. If no tool does it, say so
 Workflow: study_format once; instrument status (summary.can_image, warnings: report them); write {name: study};
 validate_studies and fix every error (each says the fix); run_studies; study_status(request, wait_s=40) until it
 ends. Report each study's `reliable` and, when false, `unreliable_because` word for word; show images with
-get_image when the person wants to see them.
+get_image when the person wants to see them (a file's `index` is get_image's, also when the files list is
+compacted).
 
 Reporting: each value by itself, as returned, under its own name and unit: no link between two values, no cause,
 no "as expected" or "normal", no step in DSX-BSW that an answer does not give (every instrument and study_status

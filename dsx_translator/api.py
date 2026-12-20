@@ -302,9 +302,10 @@ FILE_KEYS = ("ObservationMethod", "zoom", "pixel_um", "Zposition", "stage_x_um",
 FILE_KEYS_3D = ("ZStartPosition", "ZEndPosition", "ZPitchTravel", "ZSliceTotal", "ExtendMode")
 
 
-def _file_summary(f: dict) -> dict:
-    """A file as study_status shows it: its PNG, the main recorded conditions (a 3D scan's too), its image
-    statistics, and its height map's (efi)."""
+def _file_summary(f: dict, index: int | None = None) -> dict:
+    """A file as study_status shows it: its index among the study's captures (get_image's; kept when a long list is
+    shortened for the chat), its PNG, the main recorded conditions (a 3D scan's too), its image statistics, and its
+    height map's (efi)."""
     c = f["conditions"]
     three_d = bool(f.get("height"))
     if not three_d:
@@ -314,8 +315,8 @@ def _file_summary(f: dict) -> dict:
             from . import dsximage
             three_d = dsximage.is_3d(f["file"])
     keys = FILE_KEYS + (FILE_KEYS_3D if three_d else ())      # a 2D file carries the 3D panel's last settings too
-    out = {"file": f["file"], "png": (f.get("png") or {}).get("path"), "conditions": {k: c.get(k) for k in keys},
-           "image": f.get("image")}
+    out = {"index": index, "file": f["file"], "png": (f.get("png") or {}).get("path"),
+           "conditions": {k: c.get(k) for k in keys}, "image": f.get("image")}
     if f.get("height"):
         out.update(height=f["height"], height_png=(f.get("height_png") or {}).get("path"))
     return out
@@ -343,7 +344,7 @@ def _summary(res: dict) -> dict:
             "focus", "files", "after", "series", "calibration", "measure", "source", "efi", "stack", "plot_file")
     out = {k: res.get(k) for k in keep if res.get(k) is not None}
     if "files" in out:
-        out["files"] = [_file_summary(f) for f in out["files"]]
+        out["files"] = [_file_summary(f, k) for k, f in enumerate(out["files"])]
     if "stack" in out:
         out["stack"] = _stack_summary(out["stack"])
     out["checks_failed"] = [c for c in res.get("checks", []) if c.get("pass") is False]
